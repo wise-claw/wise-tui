@@ -2,9 +2,11 @@ import type { MessagePart } from "../types";
 
 /** 从 parts 提取全部 text 正文块（顺序与磁盘 JSONL blocksToParts 一致）。 */
 export function assistantTextBodiesFromParts(parts: readonly MessagePart[]): string[] {
-  return parts
-    .filter((p): p is Extract<MessagePart, { type: "text" }> => p.type === "text")
-    .map((p) => p.text);
+  const bodies: string[] = [];
+  for (const part of parts) {
+    if (part.type === "text") bodies.push(part.text);
+  }
+  return bodies;
 }
 
 /**
@@ -49,10 +51,10 @@ export function isLikelyStreamTextFragment(prev: string, next: string): boolean 
 }
 
 /** 碎片拼接时的软空格：CJK→拉丁，或 Title Case 词界（Fund+Detail）。 */
-function joinFragmentBodies(prev: string, next: string): string {
-  if (/[\u3400-\u9fff]$/.test(prev) && /^[A-Za-z0-9]/.test(next)) return `${prev} ${next}`;
-  if (/[a-z0-9]$/.test(prev) && /^[A-Z]/.test(next)) return `${prev} ${next}`;
-  return prev + next;
+function fragmentSeparator(prev: string, next: string): string {
+  if (/[\u3400-\u9fff]$/.test(prev) && /^[A-Za-z0-9]/.test(next)) return " ";
+  if (/[a-z0-9]$/.test(prev) && /^[A-Z]/.test(next)) return " ";
+  return "";
 }
 
 /** 去重比对键：抹掉全部空白，使「分段位置不同但正文相同」的两份判为同一内容。 */
@@ -87,42 +89,36 @@ export function sameAssistantTextIgnoringWhitespace(a: string, b: string): boole
  * （后到者通常来自 result 全文 / 磁盘快照等更权威来源，分段也更规整）。
  */
 export function joinAssistantTextPartBodies(bodies: readonly string[]): string {
-  const segments = bodies
-    .map((body, index) => {
-      if (!body.trim()) return "";
-      if (index === 0) return bodies.length === 1 ? body.trim() : body.trimEnd();
-      return index === bodies.length - 1 ? body.trim() : body.trim();
-    })
-    .filter((segment) => segment.length > 0);
-  if (segments.length === 0) return "";
-  if (segments.length === 1) return segments[0]!;
-
-  let out = segments[0]!;
-  let outKey = textDedupeKey(out);
-  for (let i = 1; i < segments.length; i += 1) {
-    const prevSeg = segments[i - 1]!;
-    const next = segments[i]!;
-    const nextKey = textDedupeKey(next);
-    if (
-      outKey.length >= TEXT_DEDUPE_MIN_KEY_LENGTH
-      && nextKey.length >= TEXT_DEDUPE_MIN_KEY_LENGTH
-    ) {
-      // 相等也走这支：后到者更权威、分段更规整，整体取代已累积结果。
-      if (nextKey.includes(outKey)) {
-        out = next;
-        outKey = nextKey;
-        continue;
+  let out = "";
+  let prevSeg = "";
+  let lastAppended = "";
+  let outKey: string | undefined;
+  for (let i = 0; i < bodies.length; i += 1) {
+    const body = bodies[i]!;
+    const next = i === 0 && bodies.length > 1 ? body.trimEnd() : body.trim();
+    if (!next) continue;
+    const previous = prevSeg;
+    prevSeg = next;
+    // 短 delta 不可能达到去重阈值，直到首个长段出现才需要构造累积键。
+    if (out && next.length >= TEXT_DEDUPE_MIN_KEY_LENGTH) {
+      const nextKey = textDedupeKey(next);
+      outKey ??= textDedupeKey(out);
+      if (outKey.length >= TEXT_DEDUPE_MIN_KEY_LENGTH && nextKey.length >= TEXT_DEDUPE_MIN_KEY_LENGTH) {
+        if (nextKey.includes(outKey)) {
+          out = lastAppended = next;
+          outKey = nextKey;
+          continue;
+        }
+        if (outKey.includes(nextKey)) continue;
       }
-      if (outKey.includes(nextKey)) continue;
+      outKey += nextKey;
+    } else if (outKey !== undefined) {
+      outKey += textDedupeKey(next);
     }
-    if (isLikelyStreamTextFragment(prevSeg, next)) {
-      out = joinFragmentBodies(out, next);
-    } else {
-      // segments 已裁掉尾部空白，后续段也已裁掉头部空白，无需重扫 out 去换行。
-      out = `${out}\n\n${next}`;
-    }
-    // 拼接仅增加空白分隔符；复用已归一化的键，避免每个片段重扫累积正文。
-    outKey += nextKey;
+    // 只对最后写入的段做词界检测。对增长中的 out 做正则会反复展开整条字符串。
+    if (out) out += isLikelyStreamTextFragment(previous, next) ? fragmentSeparator(lastAppended, next) : "\n\n";
+    out += next;
+    lastAppended = next;
   }
   return out;
 }
@@ -148,6 +144,7 @@ export function isAssistantFullTextSnapshotOfParts(
   existingParts: readonly MessagePart[],
   incoming: string,
 ): boolean {
+  if (incoming.length < TEXT_DEDUPE_MIN_KEY_LENGTH) return false;
   const incomingKey = textDedupeKey(incoming);
   if (incomingKey.length < TEXT_DEDUPE_MIN_KEY_LENGTH) return false;
   const existingKey = textDedupeKey(assistantTextJoinedFromParts(existingParts));

@@ -198,3 +198,35 @@ test("completion observers see every committed status without waiting for React 
   publishClaudeSessions([{ ...stubSession("after-unsubscribe", 1), status: "completed" }]);
   expect(transitions).toEqual(["instant"]);
 });
+
+test("结构键区分同长度重排、替换与清空，同时保留流式正文更新", () => {
+  const a = stubSession("position-a", 1);
+  const b = stubSession("position-b", 1);
+  publishClaudeSessions([a, b]);
+  const initial = getClaudeSessionsStructureKey();
+  publishClaudeSessions([b, a]);
+  const reordered = getClaudeSessionsStructureKey();
+  expect(reordered).not.toBe(initial);
+  const updated = stubSession("position-a", 3);
+  publishClaudeSessions([b, updated]);
+  expect(getClaudeSessionSnapshot(a.id)).toBe(updated);
+  expect(getClaudeSessionsStructureKey()).toBe(reordered);
+  publishClaudeSessions([b, stubSession("position-c", 1)]);
+  expect(getClaudeSessionsStructureKey()).not.toBe(reordered);
+  publishClaudeSessions([]);
+  expect(getClaudeSessionsStructureKey()).toBe("n:0");
+});
+
+test("同步监听器嵌套发布正文后仍提交新会话的结构键", () => {
+  publishClaudeSessions([]);
+  const unsubscribe = subscribeClaudeSessionStatusChanges(() => {
+    publishClaudeSessions([stubSession("reentrant", 3)]);
+  });
+  try {
+    publishClaudeSessions([stubSession("reentrant", 1)]);
+    expect(getClaudeSessionsStructureKey()).toContain("reentrant");
+    expect(getClaudeSessionSnapshot("reentrant")?.messages).toHaveLength(3);
+  } finally {
+    unsubscribe();
+  }
+});

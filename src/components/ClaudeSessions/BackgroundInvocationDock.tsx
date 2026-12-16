@@ -294,20 +294,18 @@ function BackgroundInvocationDockInner({ session }: { session: ClaudeSession }) 
     }, intervalMs);
   }, [flushKeyFromBuffers, stopFlushTimer]);
 
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
   const attachTauriBuffersForKey = useCallback(
     (invocationKey: string) => {
+      // 注册也可能晚于 complete、会话重载或同 key 重试。每轮只允许一对监听写入。
+      detachListenersForKey(invocationKey);
+      const slot: Array<() => void> = [];
+      unsubsByKeyRef.current[invocationKey] = slot;
+      const current = () => unsubsByKeyRef.current[invocationKey] === slot;
       void (async () => {
         try {
           const [uo, ue] = await collectTauriListeners([
             listen<string>(claudeInvocationStreamEvent("output", invocationKey), (ev) => {
+              if (!current()) return;
               const buf = buffersRef.current[invocationKey];
               if (!buf) return;
               const line = String(ev.payload ?? "");
@@ -317,6 +315,7 @@ function BackgroundInvocationDockInner({ session }: { session: ClaudeSession }) 
               }
             }),
             listen<string>(claudeInvocationStreamEvent("error", invocationKey), (ev) => {
+              if (!current()) return;
               const buf = buffersRef.current[invocationKey];
               if (!buf) return;
               const line = String(ev.payload ?? "");
@@ -326,19 +325,19 @@ function BackgroundInvocationDockInner({ session }: { session: ClaudeSession }) 
               }
             }),
           ]);
-          if (!mountedRef.current || !buffersRef.current[invocationKey]) {
+          if (!current()) {
             safeUnlisten(uo);
             safeUnlisten(ue);
             return;
           }
-          unsubsByKeyRef.current[invocationKey] = [...(unsubsByKeyRef.current[invocationKey] ?? []), uo, ue];
+          slot.push(uo, ue);
           ensureFlushTimer();
         } catch {
-          /* 浏览器 / 无 Tauri */
+          if (current()) delete unsubsByKeyRef.current[invocationKey];
         }
       })();
     },
-    [ensureFlushTimer],
+    [detachListenersForKey, ensureFlushTimer],
   );
 
   const handleInvocationStarted = useCallback(
@@ -502,7 +501,7 @@ function BackgroundInvocationDockInner({ session }: { session: ClaudeSession }) 
       if (detail.phase === "progress") {
         const invocationKey = detail.invocationKey;
         const nextPrompt = detail.dispatchPrompt?.trim();
-        if (nextPrompt) {
+        if (nextPrompt && buffersRef.current[invocationKey]) {
           metaByKeyRef.current[invocationKey] = {
             ...metaByKeyRef.current[invocationKey],
             dispatchPrompt: nextPrompt,
@@ -732,27 +731,27 @@ function BackgroundInvocationDockInner({ session }: { session: ClaudeSession }) 
   }, [invocationMap, selectedKey, sortedInvocationKeys]);
 
   const activeLineBuffers = useMemo(() => {
-    if (!selectedKey || !active) return { stdoutLines: [] as string[], stderrLines: [] as string[] };
+    if (!drawerOpen || !selectedKey || !active) return { stdoutLines: [] as string[], stderrLines: [] as string[] };
     return readLineBuffersForKey(selectedKey, active);
-  }, [active, selectedKey, bufferDisplayNonce, readLineBuffersForKey]);
+  }, [drawerOpen, active, selectedKey, bufferDisplayNonce, readLineBuffersForKey]);
 
   const stdoutParts = useMemo(
-    () =>
+    () => !drawerOpen ? [] :
       assemblePartsFromStdoutLinesForDisplay(
         activeLineBuffers.stdoutLines.slice(-MAX_STDOUT_LINES_FOR_STREAM_PARTS),
       ),
-    [activeLineBuffers.stdoutLines],
+    [drawerOpen, activeLineBuffers.stdoutLines],
   );
   const stderrParts = useMemo(
-    () =>
+    () => !drawerOpen ? [] :
       assemblePartsFromStdoutLines(
         activeLineBuffers.stderrLines.slice(-Math.floor(MAX_STDOUT_LINES_FOR_STREAM_PARTS / 2)),
       ),
-    [activeLineBuffers.stderrLines],
+    [drawerOpen, activeLineBuffers.stderrLines],
   );
 
   const drawerTabItems = useMemo(() => {
-    if (!active) return [];
+    if (!drawerOpen || !active) return [];
     const stdoutLabel = `标准输出 (${activeLineBuffers.stdoutLines.length})`;
     const stderrLabel = `标准错误 (${activeLineBuffers.stderrLines.length})`;
     const stdoutChild: ReactNode =
@@ -785,7 +784,7 @@ function BackgroundInvocationDockInner({ session }: { session: ClaudeSession }) 
       { key: "stdout", label: stdoutLabel, children: stdoutChild },
       { key: "stderr", label: stderrLabel, children: stderrChild },
     ];
-  }, [active, activeLineBuffers.stderrLines, activeLineBuffers.stdoutLines, stdoutParts, stderrParts]);
+  }, [drawerOpen, active, activeLineBuffers.stderrLines, activeLineBuffers.stdoutLines, stdoutParts, stderrParts]);
 
   if (sortedInvocationKeys.length === 0 && !drawerOpen) return null;
 
@@ -798,6 +797,7 @@ function BackgroundInvocationDockInner({ session }: { session: ClaudeSession }) 
         placement="right"
         size={Math.min(720, typeof window !== "undefined" ? window.innerWidth - 24 : 720)}
         open={drawerOpen}
+        destroyOnHidden
         onClose={() => {
           setDrawerOpen(false);
         }}

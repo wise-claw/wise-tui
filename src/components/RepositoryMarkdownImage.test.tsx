@@ -3,10 +3,11 @@ import { createElement, type ComponentType } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 
 const readProjectRelativeFileBase64 = mock(async (_root: string, _relative: string) => "PHN2Zy8+");
-mock.module("../services/projectRelativeFiles", () => ({ readProjectRelativeFileBase64 }));
+const projectFiles = { ...await import("../services/projectRelativeFiles") };
+mock.module("../services/projectRelativeFiles", () => ({ ...projectFiles, readProjectRelativeFileBase64 }));
 
 const { createRepositoryMarkdownImageComponent } = await import("./RepositoryMarkdownImage");
-const { clearRepositoryMarkdownImageCache } = await import("../utils/repositoryMarkdownImages");
+const { clearRepositoryMarkdownImageCache, loadRepositoryMarkdownImage } = await import("../utils/repositoryMarkdownImages");
 
 const ROOT = "/repo/ai-agent-book";
 const FROM = "docs/chapter1.md";
@@ -31,6 +32,21 @@ afterEach(() => {
 });
 
 describe("repository markdown image", () => {
+  test("大图缓存按总体积淘汰旧图，重复请求复用最近的结果", async () => {
+    const payload = "a".repeat(7 * 1024 * 1024);
+    readProjectRelativeFileBase64.mockImplementation(async () => payload);
+    const load = (name: string) => loadRepositoryMarkdownImage(ROOT, name, "image/png");
+    await load("a.png");
+    await load("b.png");
+    await load("c.png");
+    await load("a.png");
+    await load("d.png");
+    await load("a.png");
+    expect(readProjectRelativeFileBase64).toHaveBeenCalledTimes(4);
+    await load("b.png");
+    expect(readProjectRelativeFileBase64).toHaveBeenCalledTimes(5);
+  });
+
   test("相对路径 SVG 从仓库读取并内联成 data: URL", async () => {
     const Image = ImageComponent();
     await act(async () => {

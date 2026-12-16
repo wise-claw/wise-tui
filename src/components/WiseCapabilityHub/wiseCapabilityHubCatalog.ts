@@ -159,17 +159,6 @@ export function buildWiseCapabilityHubCatalog(
       secondaryLabel: "通道广播",
       secondaryAction: { kind: "broadcast" },
     },
-    {
-      id: "wb:writing",
-      category: "workbench",
-      categoryLabel: CAPABILITY_HUB_CATEGORY_LABELS.workbench,
-      title: "写作工坊",
-      subtitle: "多引擎 AI 分步写作、质量检查、沉淀为仓库产物与一键通道发布",
-      keywords: ["writing", "article", "markdown", "写作", "文章", "文档", "发布"],
-      primaryAction: { kind: "workbench", workbench: "writing" },
-      secondaryLabel: "新建文章",
-      secondaryAction: { kind: "workbench", workbench: "writing", action: "new-article" },
-    },
   );
 
   // 2. 能力中心与质量闭环

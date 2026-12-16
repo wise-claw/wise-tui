@@ -468,6 +468,7 @@ pub fn cleanup_aux_main_workspace_window_assets(app: &AppHandle, window_label: &
         return;
     }
     if let Ok(path) = wise_paths::wise_tabs_json_for_window(Some(window_label)) {
+        crate::app_state_commands::forget_tabs_file_cache(&path);
         if path.exists() {
             let _ = fs::remove_file(path);
         }
@@ -712,6 +713,10 @@ unsafe fn find_wkwebview_subview(
     if view.is_null() {
         return std::ptr::null();
     }
+    let hidden: bool = objc2::msg_send![view, isHidden];
+    if hidden {
+        return std::ptr::null();
+    }
     // wry 把 webview 注册为 WKWebView 的子类 WryWebView，类名不含 "WKWebView"，
     // 必须用 isKindOfClass 沿继承链匹配，不能比类名字符串。
     extern "C" {
@@ -741,6 +746,15 @@ unsafe fn find_wkwebview_subview(
     std::ptr::null()
 }
 
+// NSWindow.firstResponder is an NSResponder, not necessarily an NSView.
+// Closing a child webview can leave the window itself as first responder.
+// Only reclaim an empty responder slot or the window/content root. A field
+// editor, another webview or a controller may have acquired focus meanwhile.
+#[cfg(any(target_os = "macos", test))]
+fn web_focus_is_vacant<T>(current: *const T, window: *const T, content: *const T) -> bool {
+    current.is_null() || current == window || current == content
+}
+
 #[cfg(target_os = "macos")]
 fn restore_webview_first_responder(win: &tauri::Window) {
     use objc2::runtime::AnyObject;
@@ -760,30 +774,15 @@ fn restore_webview_first_responder(win: &tauri::Window) {
                 return;
             }
             let content: *const AnyObject = objc2::msg_send![ns_window, contentView];
-            let webview = find_wkwebview_subview(content);
-            if webview.is_null() {
-                fs_debug_log("restore: WKWebView not found in hierarchy");
+            let current: *const AnyObject = objc2::msg_send![ns_window, firstResponder];
+            if !web_focus_is_vacant(current, ns_window, content) {
                 return;
             }
-            let current: *const AnyObject = objc2::msg_send![ns_window, firstResponder];
-            let current_class = if current.is_null() {
-                "null".to_string()
-            } else {
-                let name: *const AnyObject = objc2::msg_send![current, className];
-                let utf8: *const std::os::raw::c_char = objc2::msg_send![name, UTF8String];
-                std::ffi::CStr::from_ptr(utf8).to_string_lossy().into_owned()
-            };
-            if !current.is_null() {
-                let already_inside: bool = objc2::msg_send![current, isDescendantOf: webview];
-                if already_inside || current == webview {
-                    fs_debug_log(&format!("restore: focus already in webview ({current_class})"));
-                    return;
-                }
+            let webview = find_wkwebview_subview(content);
+            if webview.is_null() || current == webview {
+                return;
             }
-            let ok: bool = objc2::msg_send![ns_window, makeFirstResponder: webview];
-            fs_debug_log(&format!(
-                "restore: makeFirstResponder from {current_class} -> {ok}"
-            ));
+            let _: bool = objc2::msg_send![ns_window, makeFirstResponder: webview];
         }
     });
 }
@@ -870,6 +869,19 @@ pub fn sync_fullscreen_focus_on_resized(window: &tauri::Window) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn web_focus_restore_accepts_window_without_messaging_non_view_responders() {
+        let window = 1u8;
+        let content = 2u8;
+        let editor = 3u8;
+        let child_webview = 4u8;
+        assert!(web_focus_is_vacant(std::ptr::null(), &window, &content));
+        assert!(web_focus_is_vacant(&window, &window, &content));
+        assert!(web_focus_is_vacant(&content, &window, &content));
+        assert!(!web_focus_is_vacant(&editor, &window, &content));
+        assert!(!web_focus_is_vacant(&child_webview, &window, &content));
+    }
 
     #[test]
     fn recognizes_main_workspace_labels() {

@@ -9,6 +9,16 @@ type Listener = () => void;
 
 const goalBySession = new Map<string, CodexThreadGoal>();
 const listeners = new Set<Listener>();
+// Even a thread without a goal needs a negative lookup marker. Keep one per live tab.
+const hydratedThreadBySession = new Map<string, string>();
+
+export function hasHydratedCodexGoal(sessionId: string, threadId: string): boolean {
+  return hydratedThreadBySession.get(sessionId.trim()) === threadId;
+}
+
+export function markCodexGoalHydrated(sessionId: string, threadId: string): void {
+  hydratedThreadBySession.set(sessionId.trim(), threadId);
+}
 
 function notify(): void {
   for (const listener of listeners) {
@@ -61,6 +71,9 @@ export function subscribeCodexThreadGoal(listener: Listener): () => void {
 
 /** 会话关闭/裁剪时丢弃目标投影，避免历史 session id 常驻。 */
 export function pruneCodexThreadGoalSessions(liveSessionIds: ReadonlySet<string>): boolean {
+  for (const key of hydratedThreadBySession.keys()) {
+    if (!liveSessionIds.has(key)) hydratedThreadBySession.delete(key);
+  }
   let changed = false;
   for (const key of goalBySession.keys()) {
     if (liveSessionIds.has(key)) continue;
@@ -73,6 +86,7 @@ export function pruneCodexThreadGoalSessions(liveSessionIds: ReadonlySet<string>
 
 /** 测试用：清空会话记忆。 */
 export function clearCodexThreadGoalStoreForTests(): void {
+  hydratedThreadBySession.clear();
   goalBySession.clear();
   notify();
 }

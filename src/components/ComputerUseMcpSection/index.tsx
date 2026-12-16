@@ -35,6 +35,7 @@ import {
 } from "../../services/computerUse";
 import { getClaudeMcpStatus } from "../../services/claude";
 import "../shared/AutomationSettings.css";
+import { GroundingSettings } from "./GroundingSettings";
 import "./index.css";
 
 interface Props {
@@ -141,10 +142,12 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
           if (gw) setGatewayStatus(gw);
         }
         message.success("桌面控制配置已保存。");
+        return true;
       } catch (e) {
         const fallback = await getComputerUseConfig().catch(() => DEFAULT_COMPUTER_USE_CONFIG);
         setConfig(fallback);
         message.error(e instanceof Error ? e.message : String(e));
+        return false;
       } finally {
         setSavingConfig(false);
       }
@@ -247,8 +250,8 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
         setGatewayStatus(nextGateway);
         message.info(
           nextPaused
-            ? "已暂停桌面自动操作，请完成人工操作后点击恢复"
-            : "已恢复桌面自动操作",
+            ? "已暂停，排队中的操作已取消"
+            : "已恢复，可发起新操作",
         );
       } catch (e) {
         message.error(e instanceof Error ? e.message : String(e));
@@ -409,7 +412,7 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               <span className="app-automation-settings__note">
                 {gatewayStatus.paused
-                  ? "你可以手动完成登录、验证码或敏感确认，完成后点击下方按钮继续自动执行。"
+                  ? "已发出的动作或脚本可能仍会完成。请核对窗口后再接管，恢复后旧任务不会自动继续。"
                   : "如遇敏感弹窗或需手动操作，可一键暂停并由你接管。"}
               </span>
               <div style={{ display: "flex", gap: 6 }}>
@@ -420,7 +423,7 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
                     loading={pauseBusy}
                     onClick={() => void handleTogglePaused(false)}
                   >
-                    已完成，恢复自动执行
+                    允许新的桌面操作
                   </Button>
                 ) : (
                   <Button
@@ -501,6 +504,15 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
           {isHybrid ? (
             <div className="app-automation-settings__fields">
               <div className="app-automation-settings__row">
+                <span title="加速原生文本框读写、按钮点击和文字校验。预热期间或没有辅助功能权限时使用原有驱动。">原生控件加速</span>
+                <Switch
+                  size="small"
+                  checked={config.nativeAxActions}
+                  disabled={busy}
+                  onChange={(checked) => void persistConfig({ ...config, nativeAxActions: checked })}
+                />
+              </div>
+              <div className="app-automation-settings__row">
                 <span>增量快照加速（Diff）</span>
                 <Switch
                   size="small"
@@ -518,8 +530,13 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
                   onChange={(checked) => void persistConfig({ ...config, autoVisualRegionsOnEmptyAx: checked })}
                 />
               </div>
+              <GroundingSettings
+                value={config.grounding}
+                disabled={busy}
+                onSave={(grounding) => persistConfig({ ...config, grounding })}
+              />
               <div className="app-automation-settings__row">
-                <span>动作后自动校验（L3）</span>
+                <span>动作失败后自动恢复</span>
                 <Switch
                   size="small"
                   disabled={busy}

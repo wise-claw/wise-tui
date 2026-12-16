@@ -13,7 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
@@ -344,8 +344,10 @@ const SOURCEMAP_FETCH_TIMEOUT: Duration = Duration::from_millis(800);
 const SOURCEMAP_MAX_BYTES: usize = 2_000_000;
 const SOURCEMAP_CACHE_CAP: usize = 48;
 
-fn sourcemap_bytes_cache() -> &'static Mutex<HashMap<String, Option<Vec<u8>>>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, Option<Vec<u8>>>>> = OnceLock::new();
+type SourceMapCache = HashMap<String, Option<Arc<[u8]>>>;
+
+fn sourcemap_bytes_cache() -> &'static Mutex<SourceMapCache> {
+    static CACHE: OnceLock<Mutex<SourceMapCache>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -408,7 +410,26 @@ fn shared_synthetic_http_client() -> Result<&'static reqwest::Client, String> {
         .map_err(Clone::clone)
 }
 
-async fn fetch_map_bytes(map_url: &str) -> Option<Vec<u8>> {
+// Enforce the existing cap while streaming, including chunked and compressed responses.
+async fn read_map_bytes(mut response: reqwest::Response) -> Option<Arc<[u8]>> {
+    if !response.status().is_success()
+        || response
+            .content_length()
+            .is_some_and(|n| n > SOURCEMAP_MAX_BYTES as u64)
+    {
+        return None;
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if chunk.len() > SOURCEMAP_MAX_BYTES - body.len() {
+            return None;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    (!body.is_empty()).then(|| Arc::from(body))
+}
+
+async fn fetch_map_bytes(map_url: &str) -> Option<Arc<[u8]>> {
     {
         let cache = sourcemap_bytes_cache().lock().ok()?;
         if let Some(hit) = cache.get(map_url) {
@@ -417,10 +438,9 @@ async fn fetch_map_bytes(map_url: &str) -> Option<Vec<u8>> {
     }
     let client = shared_sourcemap_http_client()?;
     let bytes = match client.get(map_url).send().await {
-        Ok(resp) if resp.status().is_success() => resp.bytes().await.ok().map(|b| b.to_vec()),
-        _ => None,
+        Ok(resp) => read_map_bytes(resp).await,
+        Err(_) => None,
     };
-    let bytes = bytes.filter(|b| !b.is_empty() && b.len() <= SOURCEMAP_MAX_BYTES);
     if let Ok(mut cache) = sourcemap_bytes_cache().lock() {
         if cache.len() >= SOURCEMAP_CACHE_CAP {
             cache.clear();
@@ -546,7 +566,7 @@ struct MonitorSession {
     run_id: u64,
     child: Option<Child>,
     cancel_tx: watch::Sender<bool>,
-    cmd_tx: Option<mpsc::UnboundedSender<MonitorCmd>>,
+    cmd_tx: Option<mpsc::Sender<MonitorCmd>>,
     /// Extension mode has no CDP loop; reload goes through the localhost bridge.
     extension_mode: bool,
     task: Option<tokio::task::JoinHandle<()>>,
@@ -1194,10 +1214,39 @@ pub fn save_page_monitor_jpeg_evidence(
     write_jpeg_evidence(&dir, session_id, jpeg_base64).map(|p| p.to_string_lossy().into_owned())
 }
 
+const MAX_PENDING_SCREENSHOTS: usize = 8;
+const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(10);
+
 struct PendingScreenshot {
+    deadline: tokio::time::Instant,
     message: String,
     url: Option<String>,
     value: Option<f64>,
+}
+
+impl PendingScreenshot {
+    fn report(self, app: &AppHandle, session_id: &str, evidence_path: Option<String>) {
+        let mut message = self.message;
+        if let Some(path) = &evidence_path {
+            message = format!("{message} evidence: {path}");
+        }
+        emit_issue(
+            app,
+            ChromeDevtoolsIssue {
+                session_id: session_id.to_owned(),
+                kind: "blank-screen".into(),
+                message,
+                url: self.url,
+                method: None,
+                status: None,
+                metric: None,
+                value: self.value,
+                duration_ms: None,
+                resource_type: None,
+                evidence_path,
+            },
+        );
+    }
 }
 
 async fn run_cdp_loop(
@@ -1209,7 +1258,7 @@ async fn run_cdp_loop(
     vitals: VitalsThresholds,
     synthetic_interval_secs: u64,
     mut cancel_rx: watch::Receiver<bool>,
-    mut cmd_rx: mpsc::UnboundedReceiver<MonitorCmd>,
+    mut cmd_rx: mpsc::Receiver<MonitorCmd>,
 ) {
     let Ok((ws, _)) = connect_async(&ws_url).await else {
         emit_issue(
@@ -1277,9 +1326,19 @@ async fn run_cdp_loop(
 
     loop {
         tokio::select! {
-            _ = cancel_rx.changed() => {
-                if *cancel_rx.borrow() {
+            changed = cancel_rx.changed() => {
+                if changed.is_err() || *cancel_rx.borrow() {
                     break;
+                }
+            }
+            _ = async {
+                if let Some(deadline) = pending_shots.values().map(|shot| shot.deadline).min() {
+                    tokio::time::sleep_until(deadline).await;
+                }
+            }, if !pending_shots.is_empty() => {
+                let now = tokio::time::Instant::now();
+                for (_, shot) in pending_shots.extract_if(|_, shot| shot.deadline <= now) {
+                    shot.report(&app, &session_id, None);
                 }
             }
             cmd = cmd_rx.recv() => {
@@ -1312,23 +1371,7 @@ async fn run_cdp_loop(
                             .pointer("/result/data")
                             .and_then(|v| v.as_str())
                             .and_then(|data| save_page_monitor_jpeg_evidence(&session_id, data).ok());
-                        let mut message = pending.message;
-                        if let Some(path) = evidence_path.as_ref() {
-                            message = format!("{message} evidence: {path}");
-                        }
-                        emit_issue(&app, ChromeDevtoolsIssue {
-                            session_id: session_id.clone(),
-                            kind: "blank-screen".into(),
-                            message,
-                            url: pending.url,
-                            method: None,
-                            status: None,
-                            metric: None,
-                            value: pending.value,
-                            duration_ms: None,
-                            resource_type: None,
-                            evidence_path,
-                        });
+                        pending.report(&app, &session_id, evidence_path);
                     }
                     continue;
                 }
@@ -1541,11 +1584,16 @@ async fn run_cdp_loop(
                                     continue;
                                 }
                                 let pending = PendingScreenshot {
+                                    deadline: tokio::time::Instant::now() + SCREENSHOT_TIMEOUT,
                                     message: with_trail(message, &trail),
                                     url: payload.url,
                                     value: payload.value,
                                 };
                                 let id = next_id.fetch_add(1, Ordering::Relaxed);
+                                if pending_shots.len() >= MAX_PENDING_SCREENSHOTS {
+                                    pending.report(&app, &session_id, None);
+                                    continue;
+                                }
                                 pending_shots.insert(id, pending);
                                 let msg = json!({
                                     "id": id,
@@ -1554,19 +1602,7 @@ async fn run_cdp_loop(
                                 });
                                 if write.send(Message::Text(msg.to_string())).await.is_err() {
                                     if let Some(pending) = pending_shots.remove(&id) {
-                                        emit_issue(&app, ChromeDevtoolsIssue {
-                                            session_id: session_id.clone(),
-                                            kind: "blank-screen".into(),
-                                            message: pending.message,
-                                            url: pending.url,
-                                            method: None,
-                                            status: None,
-                                            metric: None,
-                                            value: pending.value,
-                                            duration_ms: None,
-                                            resource_type: None,
-                                            evidence_path: None,
-                                        });
+                                        pending.report(&app, &session_id, None);
                                     }
                                     break;
                                 }
@@ -1838,10 +1874,13 @@ pub async fn chrome_devtools_monitor_start(
     };
 
     let (cancel_tx, cancel_rx) = watch::channel(false);
-    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    let (cmd_tx, cmd_rx) = mpsc::channel(1);
     let run_id = NEXT_MONITOR_RUN_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let app_clone = app.clone();
     let session_clone = session_id.clone();
+    // A failed connection can finish immediately. Register under the same lock
+    // used by cleanup_finished_run so it never misses the child process.
+    let mut guard = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
     let monitor_url = url.clone();
     let task = tokio::spawn(async move {
         run_cdp_loop(
@@ -1861,10 +1900,6 @@ pub async fn chrome_devtools_monitor_start(
         }
     });
 
-    let mut guard = state
-        .sessions
-        .lock()
-        .map_err(|_| "Chrome 监控状态锁失败".to_string())?;
     if let Some(mut overwritten) = guard.insert(
         session_id,
         MonitorSession {
@@ -1908,9 +1943,13 @@ pub async fn chrome_devtools_monitor_reload(
     let Some(tx) = cmd_tx else {
         return Err("当前监控会话不支持刷新".into());
     };
-    tx.send(MonitorCmd::Reload)
-        .map_err(|_| "页面刷新指令发送失败（监控连接可能已断开）".to_string())?;
-    Ok(())
+    // One queued reload already covers repeated clicks while the CDP loop is busy.
+    match tx.try_send(MonitorCmd::Reload) {
+        Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => Ok(()),
+        Err(mpsc::error::TrySendError::Closed(_)) => {
+            Err("页面刷新指令发送失败（监控连接可能已断开）".into())
+        }
+    }
 }
 
 #[tauri::command]
@@ -2130,6 +2169,29 @@ mod tests {
             vitals_poor_alert_with("cls", 0.1, &custom).as_deref(),
             Some("CLS 0.1 exceeds 0.1")
         );
+    }
+
+    #[tokio::test]
+    async fn source_map_read_stops_at_the_size_limit() {
+        use super::{read_map_bytes, SOURCEMAP_MAX_BYTES};
+        use futures_util::StreamExt;
+        let small = reqwest::Response::from(axum::http::Response::new("abc".to_owned()));
+        assert_eq!(
+            read_map_bytes(small).await.as_deref(),
+            Some(b"abc".as_slice())
+        );
+        let chunks = futures_util::stream::iter([
+            Ok::<_, std::io::Error>(vec![0u8; SOURCEMAP_MAX_BYTES]),
+            Ok(vec![1]),
+        ])
+        .chain(futures_util::stream::pending());
+        let response = reqwest::Response::from(axum::http::Response::new(
+            reqwest::Body::wrap_stream(chunks),
+        ));
+        // A reader waiting for EOF would hang on the pending tail.
+        let result =
+            tokio::time::timeout(std::time::Duration::from_secs(1), read_map_bytes(response)).await;
+        assert!(result.unwrap().is_none());
     }
 
     #[test]

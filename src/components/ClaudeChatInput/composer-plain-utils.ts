@@ -1,7 +1,7 @@
 import type { Content } from "@douyinfe/semi-ui/lib/es/aiChatInput/interface";
 import type { Prompt } from "../../types";
 import { serializePromptPartsToClaudeString } from "../../utils/serializeClaudePrompt";
-import type { TriggerInfo } from "./slash-trigger";
+import type { ComposerTrigger, TriggerInfo } from "./slash-trigger";
 
 export function contentsToPlain(contents: Content[]): string {
   let out = "";
@@ -77,13 +77,13 @@ function matchInlineAtTrigger(currentLine: string): RegExpMatchArray | null {
 export function detectAtSlashTrigger(
   plain: string,
   cursor: number,
-): { mode: "at" | "slash"; query: string; triggerStart: number } | null {
+): ComposerTrigger | null {
   const text = plain.includes("\u200B") ? plain.replace(/\u200B/g, "") : plain;
   const safeCursor = Math.max(0, Math.min(cursor, text.length));
   const lineStart = text.lastIndexOf("\n", safeCursor - 1) + 1;
   const currentLine = text.substring(lineStart, safeCursor);
 
-  const atMatch = matchInlineAtTrigger(currentLine);
+  const atMatch = currentLine.includes("@") && matchInlineAtTrigger(currentLine);
   if (atMatch) {
     const tokenLen = atMatch[0].length;
     return {
@@ -93,6 +93,7 @@ export function detectAtSlashTrigger(
     };
   }
 
+  if (!currentLine.includes("/")) return null;
   const slashMatch = matchInlineSlashTrigger(currentLine);
   if (slashMatch) {
     return {

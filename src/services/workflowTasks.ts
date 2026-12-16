@@ -19,6 +19,14 @@ export async function listWorkflowTasks(creator?: string): Promise<WorkflowTaskI
   return invoke<WorkflowTaskItem[]>("list_workflow_tasks", { creator });
 }
 
+export function loadSessionWorkflowSnapshot(creator: string): Promise<{
+  tasks: WorkflowTaskItem[];
+  eventEntries: [string, WorkflowTaskEventItem[]][];
+  pendingEntries: [string, TaskPendingEmployeeItem[]][];
+}> {
+  return invoke("load_session_workflow_snapshot", { creator });
+}
+
 /** Claude 标签 id 合并后同步 SQLite：`tasks.creator`、`workflow_runs` 与 payload 内 `sessionId`，供 OMC/团队监控与执行详情跳转。 */
 export async function migrateWorkflowSessionTabReferences(input: {
   fromTabId: string;

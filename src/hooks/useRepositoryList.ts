@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { runWhenIdle } from "../utils/deferIdle";
+import { runAfterWorkspaceSwitch } from "../utils/deferIdle";
 import { useFinderRepositoryImport } from "./useFinderRepositoryImport";
 import type { AddRepositoryOptions, ProjectItem, Repository, RepositoryAcquireParams } from "../types";
 import {
@@ -153,11 +153,11 @@ export function useRepositoryList() {
       activeProjectIdPersistRef.current = projectId;
       activeProjectPersistPendingRef.current = true;
       cancelPersistActiveProjectIdle();
-      persistActiveProjectIdleCleanupRef.current = runWhenIdle(() => {
+      persistActiveProjectIdleCleanupRef.current = runAfterWorkspaceSwitch(() => {
         persistActiveProjectIdleCleanupRef.current = null;
         activeProjectPersistPendingRef.current = false;
         void persistActiveProjectId(activeProjectIdPersistRef.current);
-      }, { timeoutMs: 3000 });
+      });
     },
     [cancelPersistActiveProjectIdle],
   );
@@ -383,11 +383,11 @@ export function useRepositoryList() {
     }
     selectionPersistIdleCleanupRef.current?.();
     selectionPersistPendingRef.current = true;
-    selectionPersistIdleCleanupRef.current = runWhenIdle(() => {
+    selectionPersistIdleCleanupRef.current = runAfterWorkspaceSwitch(() => {
       selectionPersistIdleCleanupRef.current = null;
       selectionPersistPendingRef.current = false;
       writeSelectionPersistSnapshot();
-    }, { timeoutMs: 1200 });
+    });
     return () => {
       // 依赖变更时只取消 idle；pending 保留，卸载时由顶层 effect flush。
       selectionPersistIdleCleanupRef.current?.();

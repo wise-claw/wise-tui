@@ -5,6 +5,8 @@ import { createRoot } from "react-dom/client";
 import type { ClaudeSession } from "../../types";
 
 const rendered: string[] = [];
+const prefetch = mock((_path: string, _id?: string) => {});
+mock.module("../../services/repositorySessionPrefetch", () => ({ prefetchRepositorySession: prefetch }));
 mock.module("../ProgressMonitorPanel/historySessionDrawerChrome", () => ({ getSessionPreview: (session: ClaudeSession) => session.id }));
 mock.module("./WorkspaceSessionRowStatus", () => ({ WorkspaceSessionRowStatusSlot: () => null }));
 mock.module("./CodexResidentSessionStatus", () => ({
@@ -16,6 +18,7 @@ mock.module("./CodexResidentSessionStatus", () => ({
 mock.module("../../hooks/useWorkspaceSidebarRowPreviewLimit", () => ({ useWorkspaceSidebarRowPreviewLimit: () => 100 }));
 mock.module("../../stores/sidebarSessionPreferencesStore", () => ({
   useSidebarSessionPreferences: () => ({}),
+  resolveSidebarSessionTitle: (_preference: unknown, title: string) => title,
   sidebarSessionPreferenceKey: (_path: string, session: ClaudeSession) => session.id,
   updateSidebarSessionPreference: async () => {},
   getPinnedSidebarSessionIds: () => new Set<string>(),
@@ -48,12 +51,28 @@ test("30 history rows reuse unchanged controls across selection and receive curr
     await act(async () => render("history-1"));
     expect(rendered.sort()).toEqual(["history-0", "history-1"]);
     expect(container.querySelectorAll(".app-workspace-session-tree__row--active")).toHaveLength(1);
-    const replacement = (id: string) => { selected = `updated:${id}`; };
+    const replacement = mock((id: string) => { selected = `updated:${id}`; });
     rendered.length = 0;
     await act(async () => render("history-1", replacement));
     expect(rendered).toHaveLength(0);
     await act(async () => (container.querySelector(".app-workspace-session-tree__row--active") as HTMLButtonElement).click());
     expect(selected).toBe("updated:history-1");
+    const row = container.querySelector(".app-workspace-session-tree__row:not(.app-workspace-session-tree__row--active)")!;
+    await act(async () => {
+      row.dispatchEvent(new window.PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+      row.dispatchEvent(new window.MouseEvent("click", { bubbles: true, detail: 1 }));
+    });
+    expect(replacement).toHaveBeenCalledTimes(2); // 一次键盘激活，一次鼠标点击
+    expect(selected).toBe("updated:history-29");
+    const hover = () => row.dispatchEvent(new window.PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }));
+    hover();
+    row.dispatchEvent(new window.PointerEvent("pointerout", { bubbles: true }));
+    await new Promise((done) => setTimeout(done, 100));
+    expect(prefetch).not.toHaveBeenCalled();
+    hover();
+    await new Promise((done) => setTimeout(done, 100));
+    expect(prefetch.mock.calls).toEqual([["/test", "history-29"]]);
+    expect(replacement).toHaveBeenCalledTimes(2);
   } finally {
     await act(async () => root.unmount());
     window.happyDOM.abort();

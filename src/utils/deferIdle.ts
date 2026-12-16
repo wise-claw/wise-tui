@@ -7,3 +7,15 @@ export function runWhenIdle(task: () => void, options?: { timeoutMs?: number }):
   const id = requestIdleCallback(task, { timeout: options?.timeoutMs ?? 2500 });
   return () => cancelIdleCallback(id);
 }
+
+/** 连续切换时只处理最后一次选中。先让首帧和正文读取通过，再占用空闲时间。 */
+export function runAfterWorkspaceSwitch(task: () => void): () => void {
+  let cancelIdle: (() => void) | undefined;
+  const timer = window.setTimeout(() => {
+    cancelIdle = runWhenIdle(task, { timeoutMs: 600 });
+  }, 120);
+  return () => {
+    window.clearTimeout(timer);
+    cancelIdle?.();
+  };
+}

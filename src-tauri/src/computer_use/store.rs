@@ -124,12 +124,14 @@ pub fn sync_router_skill_with_config(config: &ComputerUseConfig) -> Result<PathB
     } else {
         "- Keep `includeScreenshot: false` on `desktop_inspect` unless visual verification is required."
     };
-    let grounding_rule = if config.grounding.provider != crate::computer_use::GroundingProvider::Disabled
+    let grounding_rule = if super::grounding::local_batch_endpoint(&config.grounding).is_ok() {
+        "- The local MLX adapter is configured. For up to six icon or canvas targets on an unchanged window, call `desktop_locate_many` once with `useLocalModel: true` and `includeScreenshot: true`. Use `desktop_locate_visual` for a single target. Verify each proposal on its original frame. A target may be absent. Reinspect after each change."
+    } else if config.grounding.provider != crate::computer_use::GroundingProvider::Disabled
         && !config.grounding.model.trim().is_empty()
     {
-        "- **Visual Grounding VLM Enabled (`desktop_locate_visual`)**: When AX tree & Apple Vision OCR cannot locate an icon/canvas control, call `desktop_locate_visual({{ app, target }})` (backed by the configured VLM grounding model) to resolve exact window coordinates before clicking."
+        "- **Visual Grounding VLM Enabled (`desktop_locate_visual`)**: When AX tree & Apple Vision OCR cannot locate an icon/canvas control, call `desktop_locate_visual({{ app, target, includeScreenshot: true }})`. Check the proposed point against the returned image. When `requiresVerification` is true the target may be absent. Only click a verified target with its matching `captureId`."
     } else {
-        "- **Zero-Config Native Apple Vision OCR (`visual_click` / `desktop_locate_visual`)**: For Canvas/Electron/Qt/custom-rendered UIs where AX nodes are missing or unreliable, use `{{\"action\": \"visual_click\", \"target\": \"<visible_label>\", \"nth\": 0}}` inside `desktop_act_batch` (or attach `fallbackVisualTarget` to `click` for automatic L3 OCR self-healing), or call `desktop_locate_visual({{ app, target }})` (~50ms on Apple Neural Engine, returns exact screenshot pixel coordinates + `captureId`)."
+        "- **Zero-Config Native Apple Vision OCR (`visual_click` / `desktop_locate_visual`)**: For Canvas/Electron/Qt/custom-rendered UIs where AX nodes are missing or unreliable, use `{{\"action\": \"visual_click\", \"target\": \"<visible_label>\", \"nth\": 0}}` inside `desktop_act_batch` (or attach `fallbackVisualTarget` to `click` for automatic L3 OCR self-healing), or call `desktop_locate_visual({{ app, target }})` (returns candidate coordinates, matched text and `captureId`)."
     };
     let content = format!(
         r#"---
@@ -162,16 +164,25 @@ Follow this strict fast-to-slow, zero-focus-steal execution protocol on macOS:
      - Whole-line/paragraph selection: use `triple_click`; shortcuts (`Cmd+S`, `Cmd+C`): use `hotkey` (`keys: ["cmd", "s"]`).
    - **Compile Multi-Step Flows into ONE `desktop_act_batch`**:
      - Target elements either by fresh `elementToken` (`s0000002a:14`) from `desktop_inspect` (auto-cached with semantic & coordinate anchors for zero-roundtrip stale-token recovery), OR directly by semantic `(role, name)` (e.g. `{{"action": "click", "role": "button", "name": "Submit"}}`) which dynamically resolves across newly opened dialogs inside one batch!
+     - For an exact macOS document position, use `{{"action":"scroll_to","name":"…","percent":75}}`. Omit name only for a sole top-level scroll area. Optional axis is horizontal or vertical (default). Use durationMs for smooth motion, omit it for an instant jump. Reinspect before pixel actions. Use scroll for relative movement.
+     - To set a native checkbox to a known state, use `{{"action":"set_checked","name":"…","checked":true}}` with its exact unique label. A verified no-op returns `stateChanged: false`. Never substitute another click if the result is uncertain.
+     - For visual clicks give the complete visible label. If labels repeat, inspect first, then select by zero-based `nth` in reading order. Check `matchedText` before using suggested coordinates.
+     - A failed batch can have a successful prefix. Inspect `steps`, `completedSteps` and the observed window. Never resend completed actions. On `ACTION_OUTCOME_UNKNOWN`, verify the effect before deciding whether to continue.
+     - On `COMPUTER_USE_PAUSED`, stop and wait for the user. Resume accepts new requests only. Reinspect the window before continuing. On `WINDOW_MODAL`, inspect the dialog before acting on the parent.
+     - A bound pixel click consumes its capture. For immediate AX changes of unknown shape, set `expectChange: true` on a click. If the check fails the click may already have landed, so inspect before continuing.
      - Attach `wait_for` and `assert_state` right inside `steps` so the native daemon polls and verifies in a single round-trip; pass `skipObserve: true` on intermediate batches when chaining without needing an intermediate diff.
+   - **Work across windows**: Use `desktop_run_workflow` for known semantic steps across multiple already-open windows. Resolve each `pid` and `windowId` first. Each stage has its own `steps`, e.g. set a named field, click a named button and wait for the result. For user-requested field transfers only, `copyPrevious: {{sourceLabel, destinationLabel}}` on a later stage copies one unambiguous plain text field from the preceding window without the clipboard. If stopped, inspect `stoppedAtStage` and the completed steps. Never replay a completed stage.
    - **Tiny Icons, Dense Grids & Spreadsheets (`desktop_zoom` + `fromZoom: true`)**:
      - Never guess cell or icon coordinates from raw window bounds: `desktop_inspect(includeScreenshot: true)` returns a scaled screenshot with a `capture_id` (auto-inherited by `desktop_act_batch` for `(x, y)` steps, or pass `captureId` explicitly). For dense spreadsheets/grids (WPS, Excel) or tiny icons, ALWAYS call `desktop_zoom({{ x1, y1, x2, y2 }})` first and then pass `fromZoom: true`, and verify the active cell/Name Box after selection.
+     - For several visible targets in one window, use `desktop_locate_many` with `targets` and `includeScreenshot: true`. Verify candidates against the shared frame and locate again after the UI changes.
+     - For icon-only controls with an accessible label, try `desktop_locate_visual` with the exact label and `includeScreenshot: true`. Verify the returned point on that frame before clicking, and prefer its `elementToken` when available.
      {grounding_rule}
    - **Unstable AX Fields & Spreadsheets (WPS / Excel / Qt)**:
      - For local `.xlsx`/`.csv`/`.docx` edits that do not require GUI interaction, prefer **R0** (Python `openpyxl` / `python-docx` / CLI) over GUI automation.
      - In WPS/Qt apps where the Name Box (`AXTextField`) is intermittently missing or `set_value` fails to commit navigation, NEVER blindly `paste` without confirming focus—otherwise `Cmd+V` lands in the selected grid cell (e.g. triggering merged-cell paste errors). Verify focus/Name Box read-back first, or navigate via `desktop_zoom` + `fromZoom: true` / `invoke_menu`.
    - **Multi-Window Same-PID Apps, `off_space_or_ax_unresolved` & Guest-Mode Bounce**:
      - Always pass explicit `windowId` or `window` title when an app has multiple windows (e.g. document window + login/home popup) so AX does not bind to the wrong window.
-     - If background input is rejected with `off_space_or_ax_unresolved` / `background_unavailable`, retry that batch with `foregroundFallback: true` (or step `deliveryMode: "foreground"`).
+     - If background input is rejected with `off_space_or_ax_unresolved` / `background_unavailable`, verify the completed prefix and retry only the rejected step with `foregroundFallback: true` (or step `deliveryMode: "foreground"`).
      - If a guest-mode document tab (e.g. WPS) bounces back to the Home screen, re-open the document directly via `desktop_windows({{ action: "launch_app", app: ..., urls: ["<file_path>"] }})` instead of clicking around on Home.
    - **Electron / Catalyst Input**: If `warnings` report `effect=unverifiable` or `suspected_noop` on Electron/Monaco/Slack inputs, use `paste` or `type` with `(x, y)` coordinates to focus and input cleanly.
    - **Collapse Loops / Branches / Popups into ONE `desktop_run_script`**:

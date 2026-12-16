@@ -5,6 +5,7 @@ import {
   useMultiRepoWorkspaceStore,
 } from "../../stores/multiRepoWorkspaceStore";
 import { memo, Suspense, useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { useRepositoryShortcutHints } from "../../hooks/useRepositoryShortcutHints";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { getKnownOpenAppIcon } from "../OpenAppMenu/openAppIcons";
 import { UserOutlined } from "@ant-design/icons";
@@ -30,6 +31,7 @@ import {
 } from "../../services/externalTerminalPreExecCommand";
 import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { reorderRepositoryIdsForDrop } from "./repositoryReorder";
+import { useWorkspaceHoverPrefetch } from "./useWorkspaceHoverPrefetch";
 import { prefetchRepositoryWorkspace } from "../../services/repositoryWorkspacePrefetch";
 import { pickFolder } from "../../services/repository";
 import {
@@ -637,12 +639,15 @@ function RepositoryRowInner({
     if (await copy(repository.path)) message.success("仓库路径已复制");
   };
   const runCommandRunning = useIsRepositoryRunCommandRunning(repository.id);
+  const hoverPrefetch = useWorkspaceHoverPrefetch(() => prefetchRepositoryWorkspace(repository.path), repository.path);
   const [editorMenuOpen, setEditorMenuOpen] = useState(false);
   const [terminalPreExecOpen, setTerminalPreExecOpen] = useState(false);
   const harnessEvolutionEnabled = useRepoHarnessEvolutionEnabled(repository.path);
   const harnessPendingReviewCount = useRepoPendingReviewCount(repository.path);
   const workspaceTrellisEnabled = project.sddMode !== "project_owned" || trellisReady;
+  const shortcutHints = useRepositoryShortcutHints();
   const moreItems = buildProjectRepositoryMoreMenuItems({
+    directoryShortcut: isActiveRepository ? shortcutHints.directory : undefined,
     trellisEnabled: workspaceTrellisEnabled,
     trellisReady,
     trellisRootActionEnabled: false,
@@ -686,9 +691,7 @@ function RepositoryRowInner({
     >
       <div
         className={`app-repository-item app-repository-item--repo${showActiveRepository ? " app-repository-item--repo-active" : ""}${terminalPreExecOpen || editorMenuOpen ? " app-repository-item--popover-open" : ""}`}
-        onPointerEnter={() => {
-          prefetchRepositoryWorkspace(repository.path);
-        }}
+        {...hoverPrefetch}
         onPointerDown={(event) => {
           handleRepositoryRowPointerDown(event, () => onRepositorySelect(repository.id));
         }}
@@ -1015,6 +1018,7 @@ function FloatingRepositoryRowInner({
 
   const trellisEnabled = repositoryTrellisEntrypointsEnabled(repository, trellisReady);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const hoverPrefetch = useWorkspaceHoverPrefetch(() => prefetchRepositoryWorkspace(repository.path), repository.path);
   const [editorMenuOpen, setEditorMenuOpen] = useState(false);
   const [terminalPreExecOpen, setTerminalPreExecOpen] = useState(false);
   const [removeConfirmOpen, setRemoveConfirmOpen] = useState(false);
@@ -1052,7 +1056,9 @@ function FloatingRepositoryRowInner({
   const joinableMultiRepoWorkspaces = multiRepoStore.workspaces
     .filter((ws) => !ws.repositoryIds.includes(repository.id))
     .map((ws) => ({ id: ws.id, name: ws.name }));
+  const shortcutHints = useRepositoryShortcutHints();
   const moreItems = buildFloatingRepositoryMoreMenuItems({
+    directoryShortcut: isActiveRepository ? shortcutHints.directory : undefined,
     joinableProjects,
     trellisEnabled,
     trellisReady,
@@ -1122,9 +1128,7 @@ function FloatingRepositoryRowInner({
             : undefined
         }
         onDragEnd={rowDragEnabled ? repositoryReorder?.onDragEndHandle : undefined}
-        onPointerEnter={() => {
-          prefetchRepositoryWorkspace(repository.path);
-        }}
+        {...hoverPrefetch}
         onPointerDown={(event) => {
           handleRepositoryRowPointerDown(event, () => onRepositorySelect(repository.id), {
             preserveDefaultForDrag: rowDragEnabled,

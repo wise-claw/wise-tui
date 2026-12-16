@@ -47,6 +47,7 @@ export type PageMonitorRuntimeState = {
 };
 
 type SessionInternals = {
+  pendingStart?: Promise<void>;
   url: string;
   autoFixEnabled: boolean;
   issueTail: string;
@@ -423,6 +424,8 @@ export async function startPageMonitor(input: {
     return;
   }
 
+  const status = stateBySessionId.get(sessionId)?.status;
+  if (status === "starting" || status === "stopping") return;
   const mode = normalizePageMonitorChromeMode(input.mode);
   const debugPort = normalizePageMonitorDebugPort(input.debugPort);
   const internals = getOrCreateInternals(sessionId);
@@ -445,6 +448,16 @@ export async function startPageMonitor(input: {
         ? "正在启动扩展桥（等待 Chrome 扩展附着）…"
         : "正在启动独立 Chrome 监控…";
 
+  // 在通知订阅者之前记录启动操作，停止命令必须等原生端注册完会话。
+  const pendingStart = startChromeDevtoolsMonitor({
+    sessionId,
+    url: normalized,
+    mode,
+    debugPort: mode === "attach" ? debugPort : undefined,
+    vitals: input.vitals,
+    syntheticIntervalSecs: input.syntheticIntervalSecs,
+  });
+  internals.pendingStart = pendingStart;
   patchState(sessionId, {
     status: "starting",
     statusHint: startingHint,
@@ -455,14 +468,8 @@ export async function startPageMonitor(input: {
   });
 
   try {
-    await startChromeDevtoolsMonitor({
-      sessionId,
-      url: normalized,
-      mode,
-      debugPort: mode === "attach" ? debugPort : undefined,
-      vitals: input.vitals,
-      syntheticIntervalSecs: input.syntheticIntervalSecs,
-    });
+    await pendingStart;
+    if (stateBySessionId.get(sessionId)?.status !== "starting") return;
     const modeHint =
       mode === "attach"
         ? `附着 :${debugPort}`
@@ -476,22 +483,27 @@ export async function startPageMonitor(input: {
         : `监控中（${modeHint}）：${normalized}`,
     });
   } catch (error) {
+    if (stateBySessionId.get(sessionId)?.status !== "starting") return;
+    clearIdleTimer(internals);
     const msgText = error instanceof Error ? error.message : String(error);
     patchState(sessionId, {
       status: "idle",
       statusHint: `启动失败：${msgText}`,
     });
     message.error(`页面监控启动失败：${msgText}`);
+  } finally {
+    if (internals.pendingStart === pendingStart) delete internals.pendingStart;
   }
 }
 
 export async function stopPageMonitor(sessionId: string): Promise<void> {
   const id = sessionId.trim();
-  if (!id) return;
+  if (!id || stateBySessionId.get(id)?.status === "stopping") return;
   const internals = internalsBySessionId.get(id);
   if (internals) clearIdleTimer(internals);
   patchState(id, { status: "stopping", statusHint: "停止中…" });
   try {
+    if (internals?.pendingStart) await internals.pendingStart.catch(() => {});
     await stopChromeDevtoolsMonitor(id);
     patchState(id, {
       status: "idle",

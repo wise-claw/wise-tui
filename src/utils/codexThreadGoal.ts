@@ -9,13 +9,14 @@ const STATUS_LABELS: Record<CodexThreadGoalStatus, string> = {
   complete: "已完成",
 };
 
-export function codexGoalStatusLabel(status: string): string {
+export function codexGoalStatusLabel(status: string, sessionRunning = true): string {
+  if (status === "active" && !sessionRunning) return "待继续";
   return STATUS_LABELS[status as CodexThreadGoalStatus] ?? status;
 }
 
 /** 目标是否仍在推进（用于 chip 配色与「继续」按钮可用性）。 */
-export function isCodexGoalAdvancing(status: string): boolean {
-  return status === "active";
+export function isCodexGoalAdvancing(status: string, sessionRunning: boolean): boolean {
+  return status === "active" && sessionRunning;
 }
 
 export function formatCodexGoalTokens(goal: CodexThreadGoal): string {

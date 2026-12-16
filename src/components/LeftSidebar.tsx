@@ -41,7 +41,7 @@ import {
   shouldKeepProjectFocusWhenSwitchingSession,
 } from "../utils/workspaceSelectionState";
 import { runWhenIdle } from "../utils/deferIdle";
-import { prefetchRepositoryWorkspace, prefetchNeighborRepositoryWorkspaces } from "../services/repositoryWorkspacePrefetch";
+import { prefetchRepositoryFiles, prefetchNeighborRepositoryWorkspaces } from "../services/repositoryWorkspacePrefetch";
 import {
   WISE_EXPLORER_FOCUS_REQUESTED,
   type ExplorerFocusRequestedDetail,
@@ -347,6 +347,7 @@ export function LeftSidebar({
   useRepositoryActionShortcuts({
     activeRepositoryId,
     repositories,
+    onOpenInFinder,
     onOpenInTerminal,
     openRepositoryInPreferredEditor,
   });
@@ -1088,14 +1089,10 @@ export function LeftSidebar({
         onRepositorySelect(null);
         return;
       }
-      const repository = repositories.find((item) => item.id === repositoryId);
-      if (repository?.path) {
-        prefetchRepositoryWorkspace(repository.path);
-      }
       setRepoPanelTreeSelection({ kind: "repository", repositoryId });
       onRepositorySelect(repositoryId);
     },
-    [onRepositorySelect, repositories],
+    [onRepositorySelect],
   );
 
   useEffect(() => {
@@ -1183,16 +1180,16 @@ export function LeftSidebar({
     [showSessionActivity, openSessionActivity, sessionsLiveRef, sessionsStructureKey, activeSessionId, handleSessionSelectAndSyncRepoPanel],
   );
 
-  const workspacePrefetchPathsKey = repositories
-    .map((item) => item.path.trim())
-    .filter(Boolean)
-    .join("\0");
+  const workspacePrefetchPathsKey = useMemo(
+    () => repositories.map((item) => item.path.trim()).filter(Boolean).join("\0"),
+    [repositories],
+  );
 
   useEffect(() => {
     setRepositoryFileTreeSearch("");
     const path = effectiveRepoPanelPath.trim();
     if (!path) return;
-    prefetchRepositoryWorkspace(path);
+    prefetchRepositoryFiles(path);
     return prefetchNeighborRepositoryWorkspaces(
       path,
       workspacePrefetchPathsKey ? workspacePrefetchPathsKey.split("\0") : [],

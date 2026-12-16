@@ -410,6 +410,9 @@ export function createRefRegistry() {
       }
       return entry.tree;
     },
+    retainPages(live) {
+      for (const key of store.keys()) if (!live.has(key)) store.delete(key);
+    },
     invalidate(pageKey) {
       store.delete(pageKey);
     },

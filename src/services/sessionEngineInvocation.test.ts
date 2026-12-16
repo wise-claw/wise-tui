@@ -8,7 +8,7 @@ let hangCancellation = false;
 const listeners = new Map<string, (event: { payload: unknown }) => void>();
 const invoke = mock(async (cmd: string, args?: Record<string, unknown>) => {
   if (cmd === "cancel_claude_invocation") return hangCancellation ? new Promise(() => {}) : false;
-  if (cmd === "shutdown_codex_rpc") return undefined;
+  if (cmd === "shutdown_codex_rpc") return hangCancellation ? new Promise(() => {}) : undefined;
   const rpcParams = args?.params as Record<string, unknown> | undefined;
   const invocationKey = typeof args?.invocationKey === "string"
     ? args.invocationKey
@@ -16,9 +16,10 @@ const invoke = mock(async (cmd: string, args?: Record<string, unknown>) => {
       ? rpcParams.invocationKey
       : undefined;
   if (!invocationKey) return undefined;
-  if (args?.prompt === "hung-spawn") return new Promise<void>((resolve) => { releaseSpawn = resolve; });
-  if (args?.prompt === "failed-spawn") throw new Error("spawn rejected");
-  if (args?.prompt === "never-complete" || rpcParams?.prompt === "never-complete") {
+  const prompt = rpcParams?.prompt ?? args?.prompt;
+  if (prompt === "hung-spawn") return new Promise<void>((resolve) => { releaseSpawn = resolve; });
+  if (prompt === "failed-spawn") throw new Error("spawn rejected");
+  if (prompt === "never-complete") {
     return undefined;
   }
   queueMicrotask(() => {
@@ -75,7 +76,7 @@ describe("sessionEngineInvocation", () => {
     hangCancellation = false;
   });
 
-  it("spawns codex oneshot and resolves on complete event", async () => {
+  it("isolates legacy codex oneshots on RPC and releases subscriptions on completion", async () => {
     const result = await executeSessionEngineAndWait({
       executionEngine: "codex",
       repositoryPath: "/tmp/repo",
@@ -83,14 +84,14 @@ describe("sessionEngineInvocation", () => {
       timeoutMs: 5_000,
     });
 
-    expect(invoke).toHaveBeenCalled();
-    expect(invoke.mock.calls.some((call) => call[0] === "execute_codex_code")).toBe(true);
-    const codexCall = invoke.mock.calls.find((call) => call[0] === "execute_codex_code");
-    expect(codexCall?.[1]).toMatchObject({
+    const codexCall = invoke.mock.calls.find((call) => call[0] === "execute_codex_rpc");
+    expect(codexCall?.[1]?.params).toMatchObject({
       projectPath: "/tmp/repo",
-      forceNewSession: true,
+      invocationKey: result.invocationKey,
+      tabSessionId: result.invocationKey,
       readOnly: true,
     });
+    expect(listeners.size).toBe(0);
     expect(result.success).toBe(true);
     expect(result.outputLines.some((line) => line.includes("fix: polish"))).toBe(true);
   });
@@ -182,34 +183,39 @@ describe("sessionEngineInvocation", () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
-  it("releases all subscriptions when spawn fails", async () => {
-    await expect(executeSessionEngineAndWait({
-      executionEngine: "codex", repositoryPath: "/tmp/repo", prompt: "failed-spawn",
-    })).rejects.toThrow("spawn rejected");
-    expect(listeners.size).toBe(0);
-  });
-
-  it("bounds startup IPC and retries cancellation when startup returns late", async () => {
-    const result = await executeSessionEngineAndWait({
-      executionEngine: "codex", repositoryPath: "/tmp/repo", prompt: "hung-spawn", timeoutMs: 10,
+  for (const [executionEngine, cancelCommand] of [
+    ["claude", "cancel_claude_invocation"],
+    ["codex", "shutdown_codex_rpc"],
+  ] as const) {
+    it(`${executionEngine} releases all subscriptions when spawn fails`, async () => {
+      await expect(executeSessionEngineAndWait({
+        executionEngine, repositoryPath: "/tmp/repo", prompt: "failed-spawn",
+      })).rejects.toThrow("spawn rejected");
+      expect(listeners.size).toBe(0);
     });
-    expect(result.success).toBe(false);
-    expect(listeners.size).toBe(0);
-    expect(invoke.mock.calls.filter(([cmd]) => cmd === "cancel_claude_invocation")).toHaveLength(1);
-    releaseSpawn?.();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(invoke.mock.calls.filter(([cmd]) => cmd === "cancel_claude_invocation")).toHaveLength(2);
-  });
 
-  it("returns timeout even if cancellation IPC never settles", async () => {
-    hangCancellation = true;
-    const result = await executeSessionEngineAndWait({
-      executionEngine: "codex", repositoryPath: "/tmp/repo", prompt: "never-complete", timeoutMs: 10,
+    it(`${executionEngine} bounds startup IPC and retries cancellation when startup returns late`, async () => {
+      const result = await executeSessionEngineAndWait({
+        executionEngine, repositoryPath: "/tmp/repo", prompt: "hung-spawn", timeoutMs: 10,
+      });
+      expect(result.success).toBe(false);
+      expect(listeners.size).toBe(0);
+      expect(invoke.mock.calls.filter(([cmd]) => cmd === cancelCommand)).toHaveLength(1);
+      releaseSpawn?.();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(invoke.mock.calls.filter(([cmd]) => cmd === cancelCommand)).toHaveLength(2);
     });
-    expect(result.success).toBe(false);
-    expect(result.errorLines.join(" ")).toContain("timeout");
-    expect(listeners.size).toBe(0);
-  }, 1000);
+
+    it(`${executionEngine} returns timeout even if cancellation IPC never settles`, async () => {
+      hangCancellation = true;
+      const result = await executeSessionEngineAndWait({
+        executionEngine, repositoryPath: "/tmp/repo", prompt: "never-complete", timeoutMs: 10,
+      });
+      expect(result.success).toBe(false);
+      expect(result.errorLines.join(" ")).toContain("timeout");
+      expect(listeners.size).toBe(0);
+    }, 1000);
+  }
 
   it("cleans late listener registrations and never spawns after setup times out", async () => {
     delayListenPrefix = "claude-error";

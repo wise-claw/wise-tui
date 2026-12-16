@@ -1,3 +1,4 @@
+import { parseDiskTranscript } from "../services/transcriptParser";
 import { useEffect, useState } from "react";
 import type { ClaudeSession } from "../types";
 import { CLAUDE_DISK_JSONL_TAIL_LINES_RELOAD } from "../constants/claudeMessageListWindow";
@@ -6,7 +7,6 @@ import { startAdaptiveInterval } from "../utils/adaptivePoll";
 import { isCurrentPrimaryMainWorkspaceWindowSync } from "../services/mainWindow";
 import {
   capSessionMessagesForMemory,
-  sessionMessagesFromJsonlLines,
   trimMessagePartsForMemory,
 } from "../utils/sessionMessagesMemory";
 
@@ -70,9 +70,10 @@ export function useSubagentDiskTranscript(params: {
           tailLines: CLAUDE_DISK_JSONL_TAIL_LINES_RELOAD,
         });
         if (cancelled) return;
-        const { messages, diskTranscriptPartial } = sessionMessagesFromJsonlLines(lines, {
+        const { messages, diskTranscriptPartial } = await parseDiskTranscript(lines, {
           tailRequestLines: CLAUDE_DISK_JSONL_TAIL_LINES_RELOAD,
         });
+        if (cancelled) return;
         if (messages.length === 0) {
           setSession(null);
           return;

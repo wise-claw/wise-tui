@@ -72,7 +72,7 @@ describe("P0: batch, snapshot flags, mcp argv parsing", () => {
     expect(parseWiseBrowseArgv(["snapshot", "--interactive", "--filter", "登录", "--max-nodes", "50"])).toEqual({
       kind: "rpc",
       method: "snapshot",
-      params: { filter: "登录", interactive: true, includeIframes: false, maxNodes: 50 },
+      params: { filter: "登录", interactive: true, includeIframes: false, diff: false, maxNodes: 50 },
       needsSession: true,
     });
 
@@ -118,7 +118,7 @@ describe("P0: non-blocking runtime holder & stdio RPC end-to-end", () => {
   test("snapshot -> @ref click/fill -> batch -> single-roundtrip envelope work in sidecar", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "wise-p0-rpc-"));
     try {
-      for (const name of ["cli", "argv", "assert", "auth", "ipc", "runtime", "updater", "refs", "diagnostics", "content"]) {
+      for (const name of ["cli", "argv", "assert", "auth", "ipc", "runtime", "updater", "refs", "diagnostics", "content", "security"]) {
         await copyFile(path.join(import.meta.dir, `../../stagehand-cli/${name}.mjs`), path.join(dir, `${name}.mjs`));
       }
       const sdk = path.join(dir, "node_modules/@browserbasehq/stagehand");

@@ -144,6 +144,44 @@ pub(crate) fn is_allowed_extension_cdp_method(method: &str) -> bool {
     )
 }
 
+#[derive(Default)]
+struct ExtensionCommands {
+    queue: VecDeque<ExtensionCommandRequest>,
+    waiters: HashMap<String, oneshot::Sender<ExtensionCommandReply>>,
+}
+
+// The HTTP future can be dropped on disconnect, before the timeout branch runs.
+struct PendingCommand<'a> {
+    commands: &'a Mutex<ExtensionCommands>,
+    id: String,
+}
+
+impl Drop for PendingCommand<'_> {
+    fn drop(&mut self) {
+        let mut commands = self.commands.lock().unwrap_or_else(|e| e.into_inner());
+        commands.waiters.remove(&self.id);
+        commands.queue.retain(|item| item.id != self.id);
+    }
+}
+
+fn enqueue_command(
+    commands: &Mutex<ExtensionCommands>,
+    request: ExtensionCommandRequest,
+) -> Option<(PendingCommand<'_>, oneshot::Receiver<ExtensionCommandReply>)> {
+    let mut state = commands.lock().unwrap_or_else(|e| e.into_inner());
+    // Count dispatched commands too. Publish a command only after its waiter exists.
+    if state.waiters.len() >= MAX_PENDING_EXTENSION_CMDS
+        || state.queue.len() >= MAX_PENDING_EXTENSION_CMDS
+    {
+        return None;
+    }
+    let (tx, rx) = oneshot::channel();
+    let id = request.id.clone();
+    state.waiters.insert(id.clone(), tx);
+    state.queue.push_back(request);
+    Some((PendingCommand { commands, id }, rx))
+}
+
 #[derive(Clone)]
 struct BridgeInner {
     app: AppHandle,
@@ -152,8 +190,7 @@ struct BridgeInner {
     active: Arc<Mutex<Option<ActiveExtensionMonitor>>>,
     reload_token: Arc<Mutex<u64>>,
     /// Pending CDP commands queued for the Chrome extension to execute on a logged-in tab.
-    cmd_queue: Arc<Mutex<VecDeque<ExtensionCommandRequest>>>,
-    cmd_waiters: Arc<Mutex<HashMap<String, oneshot::Sender<ExtensionCommandReply>>>>,
+    commands: Arc<Mutex<ExtensionCommands>>,
 }
 
 struct RunningBridge {
@@ -622,10 +659,8 @@ async fn post_extension_cmd(
                 .into_response(),
         );
     }
-    let id = Uuid::new_v4().to_string();
-    let (tx, rx) = oneshot::channel::<ExtensionCommandReply>();
     let req = ExtensionCommandRequest {
-        id: id.clone(),
+        id: Uuid::new_v4().to_string(),
         tab_url: payload.tab_url.filter(|s| !s.trim().is_empty()),
         method,
         params: if payload.params.is_null() {
@@ -634,30 +669,15 @@ async fn post_extension_cmd(
             payload.params
         },
     };
-    {
-        let Ok(mut q) = inner.cmd_queue.lock() else {
-            return with_cors(
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(serde_json::json!({ "ok": false, "error": "command queue lock poisoned" })),
-                )
-                    .into_response(),
-            );
-        };
-        if q.len() >= MAX_PENDING_EXTENSION_CMDS {
-            return with_cors(
-                (
-                    StatusCode::TOO_MANY_REQUESTS,
-                    Json(serde_json::json!({ "ok": false, "error": "extension command queue full" })),
-                )
-                    .into_response(),
-            );
-        }
-        q.push_back(req);
-    }
-    if let Ok(mut waiters) = inner.cmd_waiters.lock() {
-        waiters.insert(id.clone(), tx);
-    }
+    let Some((_pending, rx)) = enqueue_command(&inner.commands, req) else {
+        return with_cors(
+            (
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(serde_json::json!({ "ok": false, "error": "extension command queue full" })),
+            )
+                .into_response(),
+        );
+    };
     let wait_ms = payload.timeout_ms.unwrap_or(15_000).clamp(1_000, 30_000);
     match tokio::time::timeout(Duration::from_millis(wait_ms), rx).await {
         Ok(Ok(reply)) => with_cors(Json(reply).into_response()),
@@ -669,12 +689,6 @@ async fn post_extension_cmd(
                 .into_response(),
         ),
         Err(_) => {
-            if let Ok(mut waiters) = inner.cmd_waiters.lock() {
-                waiters.remove(&id);
-            }
-            if let Ok(mut q) = inner.cmd_queue.lock() {
-                q.retain(|item| item.id != id);
-            }
             with_cors(
                 (
                     StatusCode::GATEWAY_TIMEOUT,
@@ -691,10 +705,10 @@ async fn post_extension_cmd(
 
 async fn get_next_extension_cmd(AxumState(inner): AxumState<BridgeInner>) -> Response {
     let next = inner
-        .cmd_queue
+        .commands
         .lock()
         .ok()
-        .and_then(|mut q| q.pop_front());
+        .and_then(|mut state| state.queue.pop_front());
     match next {
         Some(cmd) => with_cors(Json(serde_json::json!({ "pending": true, "command": cmd })).into_response()),
         None => with_cors(Json(serde_json::json!({ "pending": false })).into_response()),
@@ -706,10 +720,10 @@ async fn post_extension_cmd_result(
     Json(reply): Json<ExtensionCommandReply>,
 ) -> Response {
     let sender = inner
-        .cmd_waiters
+        .commands
         .lock()
         .ok()
-        .and_then(|mut waiters| waiters.remove(reply.id.trim()));
+        .and_then(|mut state| state.waiters.remove(reply.id.trim()));
     if let Some(tx) = sender {
         let _ = tx.send(reply);
         return with_cors(Json(serde_json::json!({ "ok": true })).into_response());
@@ -751,15 +765,12 @@ pub async fn ensure_started(app: AppHandle) -> Result<u16, String> {
     let (listener, port) = bind_listener(DEFAULT_BRIDGE_PORT).await?;
     let active = Arc::new(Mutex::new(None::<ActiveExtensionMonitor>));
     let reload_token = Arc::new(Mutex::new(0u64));
-    let cmd_queue = Arc::new(Mutex::new(VecDeque::new()));
-    let cmd_waiters = Arc::new(Mutex::new(HashMap::new()));
     let inner = BridgeInner {
         app,
         port,
         active: active.clone(),
         reload_token: reload_token.clone(),
-        cmd_queue,
-        cmd_waiters,
+        commands: Arc::default(),
     };
 
     let router = Router::new()
@@ -1023,6 +1034,36 @@ pub fn download_extension(app: &AppHandle) -> Result<std::path::PathBuf, String>
         return Err("扩展下载不完整：缺少 manifest.json".into());
     }
     Ok(dest)
+}
+
+#[cfg(test)]
+mod extension_command_tests {
+    #[test]
+    fn cancelled_commands_release_payload_and_waiter_even_after_dispatch() {
+        use super::{
+            enqueue_command, ExtensionCommandRequest, ExtensionCommands, MAX_PENDING_EXTENSION_CMDS,
+        };
+        let commands = std::sync::Mutex::new(ExtensionCommands::default());
+        let request = |id: usize| ExtensionCommandRequest {
+            id: id.to_string(),
+            tab_url: None,
+            method: "Page.reload".into(),
+            params: serde_json::json!({}),
+        };
+        for id in 0..1000 {
+            let pending = enqueue_command(&commands, request(id)).unwrap();
+            drop(pending);
+        }
+        assert!(commands.lock().unwrap().queue.is_empty());
+        let mut active = Vec::new();
+        for id in 0..MAX_PENDING_EXTENSION_CMDS {
+            active.push(enqueue_command(&commands, request(id)).unwrap());
+            commands.lock().unwrap().queue.pop_front().unwrap();
+        }
+        assert!(enqueue_command(&commands, request(1001)).is_none());
+        drop(active);
+        assert!(commands.lock().unwrap().waiters.is_empty());
+    }
 }
 
 #[cfg(test)]

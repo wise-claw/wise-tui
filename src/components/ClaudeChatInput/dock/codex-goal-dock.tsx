@@ -8,6 +8,8 @@ import {
 } from "../../../services/codexRpc";
 import {
   getCodexThreadGoalSnapshot,
+  hasHydratedCodexGoal,
+  markCodexGoalHydrated,
   setCodexThreadGoalSnapshot,
   subscribeCodexThreadGoal,
 } from "../../../stores/codexThreadGoalStore";
@@ -25,8 +27,6 @@ interface CodexGoalDockProps {
   sessionBusy: boolean;
   onResumeGoal: (objective: string, displayPrompt?: string) => void | Promise<void>;
 }
-
-const hydratedThreadKeys = new Set<string>();
 
 function statusTagColor(status: CodexThreadGoalStatus): string {
   switch (status) {
@@ -67,15 +67,16 @@ export function CodexGoalDock({
   useEffect(() => {
     const tid = threadId?.trim() || "";
     const repo = repositoryPath.trim();
-    if (!tid || !repo) return;
-    if (getCodexThreadGoalSnapshot(sessionId)) return;
-    const key = `${sessionId}:${tid}`;
-    if (hydratedThreadKeys.has(key)) return;
-    hydratedThreadKeys.add(key);
+    if (!tid || !repo || sessionBusy) return;
+    const previous = getCodexThreadGoalSnapshot(sessionId);
+    if (previous?.threadId === tid) return;
+    if (hasHydratedCodexGoal(sessionId, tid)) return;
     let cancelled = false;
     void getCodexThreadGoal({ sessionId, threadId: tid, projectPath: repo })
       .then((fetched) => {
-        if (!cancelled && fetched) {
+        if (cancelled) return;
+        markCodexGoalHydrated(sessionId, tid);
+        if (getCodexThreadGoalSnapshot(sessionId) === previous) {
           setCodexThreadGoalSnapshot(sessionId, fetched);
         }
       })
@@ -85,16 +86,16 @@ export function CodexGoalDock({
     return () => {
       cancelled = true;
     };
-  }, [sessionId, threadId, repositoryPath]);
+  }, [sessionId, threadId, repositoryPath, sessionBusy]);
 
-  if (!goal) return null;
+  if (!goal || (threadId?.trim() && goal.threadId !== threadId.trim())) return null;
 
   const target = {
     sessionId,
     threadId: threadId?.trim() || goal.threadId || null,
     projectPath: repositoryPath.trim(),
   };
-  const advancing = isCodexGoalAdvancing(goal.status);
+  const advancing = isCodexGoalAdvancing(goal.status, sessionBusy);
   const completed = goal.status === "complete";
 
   const runAction = async (kind: "pause" | "resume" | "complete" | "clear") => {
@@ -133,10 +134,10 @@ export function CodexGoalDock({
     >
       <div className="app-claude-dock--codex-goal__main">
         <Tag
-          color={statusTagColor(goal.status)}
+          color={goal.status === "active" && !advancing ? "warning" : statusTagColor(goal.status)}
           className="app-claude-dock--codex-goal__tag"
         >
-          目标 · {codexGoalStatusLabel(goal.status)}
+          目标 · {codexGoalStatusLabel(goal.status, sessionBusy)}
         </Tag>
         <span
           className="app-claude-dock--codex-goal__objective"
@@ -150,7 +151,7 @@ export function CodexGoalDock({
           {formatCodexGoalTokens(goal)} · {formatCodexGoalDuration(goal.timeUsedSeconds)}
         </span>
         <span className="app-claude-dock--codex-goal__actions">
-          {advancing ? (
+          {goal.status === "active" ? (
             <Button
               size="small"
               type="text"
@@ -160,7 +161,8 @@ export function CodexGoalDock({
             >
               暂停
             </Button>
-          ) : !completed ? (
+          ) : null}
+          {!advancing && !completed ? (
             <Button
               size="small"
               type="text"

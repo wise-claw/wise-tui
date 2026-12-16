@@ -16,7 +16,7 @@ import {
 import { resolveAtMentionSelectedIndex } from "../../utils/atMentionDefaultSelection";
 import { keyboardEventToChord } from "../../utils/atMentionShortcutChord";
 import { beginKeyShortcutCapture, endKeyShortcutCapture } from "../../utils/keyShortcutCaptureLock";
-import type { TriggerInfo } from "./slash-trigger";
+import type { createComposerTriggerStore, TriggerInfo } from "./slash-trigger";
 import { listBuiltinSlashCommandsForEngine } from "../../constants/engineSlashCommands";
 import {
   buildSlashOptionSections,
@@ -60,7 +60,7 @@ export interface ComposerPlainSurface {
 interface SlashPopoverProps {
   conversationMode?: boolean;
   surfaceRef: React.MutableRefObject<ComposerPlainSurface | null>;
-  trigger: TriggerInfo;
+  trigger: TriggerInfo & { triggerStart?: number };
   onDismiss: () => void;
   onSelect: (option: SlashOption) => void;
   repositoryPath?: string;
@@ -160,6 +160,18 @@ function MentionKindTeamIcon() {
       <path d="M16 3.13a4 4 0 0 1 0 7.75" />
     </svg>
   );
+}
+
+/** 查询词变化只更新菜单，不重渲染会话输入区和编辑器。 */
+export function ComposerSlashPopover({
+  triggers,
+  ...props
+}: Omit<SlashPopoverProps, "trigger" | "onDismiss"> & {
+  triggers: ReturnType<typeof createComposerTriggerStore>;
+}) {
+  const trigger = React.useSyncExternalStore(triggers.subscribe, triggers.getSnapshot, triggers.getSnapshot);
+  if (!trigger) return null;
+  return <SlashPopover {...props} trigger={{ ...trigger, rect: null }} onDismiss={triggers.dismiss} />;
 }
 
 export function SlashPopover({
@@ -268,7 +280,8 @@ export function SlashPopover({
 
   useEffect(() => {
     if (mode !== "at" || !repositoryPath) {
-      setFileResults([]);
+      setFileResults((prev) => prev.length ? [] : prev);
+      setFileLoading(false);
       return;
     }
 
@@ -362,6 +375,7 @@ export function SlashPopover({
 
   const collabAgents = useCollabComposerAgents();
   const options = useMemo(() => {
+    if (!mode) return [];
     if (mode === "slash") {
       return slashFiltered.options;
     }
@@ -526,6 +540,7 @@ export function SlashPopover({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (recordingTarget) return;
+      if (!["Escape", "Tab", "ArrowDown", "ArrowUp", "Enter"].includes(e.key)) return;
       if (isImeComposingKeyEvent(e)) return;
       const root = surfaceRef.current?.anchorEl?.();
       const target = e.target as Node | null;
@@ -584,24 +599,49 @@ export function SlashPopover({
     selected?.scrollIntoView({ block: "nearest" });
   }, [mode, selectedIndex, optionsFingerprint]);
 
-  if (!mode) return null;
-  if (typeof document === "undefined") return null;
-
   const inline = layout === "inline";
-  const positionRoot = surfaceRef.current?.anchorEl();
-  const caretRect =
-    surfaceRef.current?.resolveTriggerAnchorRect?.() ?? trigger.rect ?? null;
-  const placement =
-    !inline && positionRoot && caretRect
-      ? computeSlashPopoverPlacement(positionRoot, caretRect)
-      : null;
-  if (!inline && !placement) return null;
+  const [layoutRevision, refreshLayout] = React.useReducer((n: number) => n + 1, 0);
+  // 会话补全跟随触发字符，查询词和选择项变化不必重测。其他编辑器仍跟随光标。
+  const anchorKey = trigger.triggerStart ?? trigger;
+  const anchor = useMemo(() => {
+    if (!mode || inline || typeof document === "undefined") return null;
+    const root = surfaceRef.current?.anchorEl();
+    const rect = surfaceRef.current?.resolveTriggerAnchorRect?.() ?? trigger.rect;
+    if (!root || !rect) return null;
+    return {
+      root,
+      placement: computeSlashPopoverPlacement(root, rect),
+      portalRoot: resolveSlashPopoverPortalRoot(root),
+      background: resolveSlashPopoverOpaqueBackground(root),
+    };
+  }, [mode, inline, surfaceRef, anchorKey, trigger.rect, layoutRevision]);
 
-  const hudPortalRoot = inline ? document.body : null;
-  const portalRoot = inline
-    ? hudPortalRoot
-    : resolveSlashPopoverPortalRoot(positionRoot ?? null);
-  const opaqueBackground = resolveSlashPopoverOpaqueBackground(positionRoot ?? null);
+  const root = anchor?.root;
+  useEffect(() => {
+    if (!root || trigger.triggerStart === undefined) return;
+    const onScroll = (event: Event) => {
+      const target = event.target;
+      // 排除菜单自身的 scrollIntoView 和无关消息区的流式滚动。
+      if (
+        target === document ||
+        (target instanceof Element && (target.contains(root) || root.contains(target)))
+      ) refreshLayout();
+    };
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(refreshLayout);
+    observer?.observe(root);
+    window.addEventListener("resize", refreshLayout);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", refreshLayout);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [root, trigger.triggerStart]);
+
+  if (!mode || typeof document === "undefined" || (!inline && !anchor)) return null;
+  const placement = anchor?.placement;
+  const portalRoot = anchor?.portalRoot ?? document.body;
+  const opaqueBackground = anchor?.background ?? "#ffffff";
 
   const popoverBaseStyle: React.CSSProperties = inline
     ? {

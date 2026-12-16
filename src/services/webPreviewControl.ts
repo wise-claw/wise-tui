@@ -184,7 +184,19 @@ export function handleWiseOpenWebRequest(
   request: WiseOpenWebPreviewRequest,
   openFile: (url: string) => void,
 ): { matchedExisting: number } {
-  const matched = findMatchingSurfaces(request.url);
+  // Opening a page targets its current route. The broader origin/initial-URL
+  // fallback used by "wise reload" could refresh an unrelated form here.
+  const route = (value: string) => {
+    try {
+      return new URL(value).href;
+    } catch {
+      return value.trim();
+    }
+  };
+  const target = route(request.url);
+  const matched = nonBlankSurfaces()
+    .map(({ controller }) => controller)
+    .filter((surface) => route(surface.getUrl()) === target);
   if (matched.length > 0) {
     for (const surface of matched) {
       applyToSurface(surface, {
@@ -192,7 +204,9 @@ export function handleWiseOpenWebRequest(
         intervalSeconds: request.intervalSeconds,
       });
     }
-    openFile(request.url);
+    // The editor indexes tabs by their initial URL. Calling openFile after
+    // an in-place navigation would open a duplicate of the active page.
+    if (!matched.some((surface) => surface.isActive())) openFile(request.url);
     return { matchedExisting: matched.length };
   }
   if (request.intervalSeconds !== undefined) {

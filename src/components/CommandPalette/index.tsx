@@ -11,7 +11,10 @@ import {
   listRepositoryExplorerChildren,
   searchRepositoryFileContents,
   searchRepositoryFiles,
+  type RepositoryExplorerEntry,
+  type RepositoryFileContentMatch,
 } from "../../services/repositoryFiles";
+import { FilenameResults, type FilenameResult } from "./FilenameResults";
 import { highlightMatchSegments } from "./highlightMatch";
 import {
   countContentFileGroupHits,
@@ -24,8 +27,7 @@ import "./index.css";
 
 export type CommandPaletteSearchMode = "filename" | "content";
 
-/** filename 模式防抖：120ms 平衡响应感与 IPC 频率（原 50ms 在低端机几乎每键触发搜索）。 */
-const FILENAME_SEARCH_DEBOUNCE_MS = 120;
+const FILENAME_SEARCH_DEBOUNCE_MS = 75;
 /** content 模式防抖：全文搜索更重，保留更长防抖。 */
 const CONTENT_SEARCH_DEBOUNCE_MS = 250;
 interface Props {
@@ -46,13 +48,11 @@ interface Props {
 /** content 模式每个文件最多展示的匹配预览行数。 */
 const MAX_CONTENT_HITS_PER_FILE = 12;
 
-interface FilenameResult {
-  kind: "filename";
-  path: string;
-  display: string;
-}
-
 type SearchResult = FilenameResult | ContentFileGroup;
+
+function isFilenameList(items: SearchResult[]): items is FilenameResult[] {
+  return items[0]?.kind === "filename";
+}
 
 const SEARCH_MODE_TABS: { mode: CommandPaletteSearchMode; label: string }[] = [
   { mode: "filename", label: "文件名" },
@@ -250,12 +250,9 @@ export const CommandPalette = memo(function CommandPalette({
   const [scopeDir, setScopeDir] = useState("");
   const [scopeTreeData, setScopeTreeData] = useState<ScopeTreeNode[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
-  const searchRequestIdRef = useRef(0);
-  // 键盘监听用 ref 持有可变值，避免 results/activeIndex 每次变化都重绑全局 keydown。
-  const resultsRef = useRef(results);
-  resultsRef.current = results;
-  const activeIndexRef = useRef(activeIndex);
-  activeIndexRef.current = activeIndex;
+  const scopeGeneration = useRef(0);
+  const selectedPath = useRef<string | undefined>(undefined);
+  const [searchError, setSearchError] = useState("");
 
   // 最近打开文件历史：按仓库隔离，query 为空时在结果区展示最近打开的文件，点击/Enter 直接打开。
   const searchHistoryStore = useMemo(
@@ -277,7 +274,7 @@ export const CommandPalette = memo(function CommandPalette({
   const loadScopeChildren = useCallback(
     async (parentDir: string): Promise<ScopeTreeNode[]> => {
       if (!repositoryPath) return [];
-      const entries = await listRepositoryExplorerChildren(repositoryPath, parentDir);
+      const entries = await listRepositoryExplorerChildren(repositoryPath, parentDir, true);
       return entries
         .filter((e) => e.isDir)
         .map((e) => {
@@ -291,7 +288,9 @@ export const CommandPalette = memo(function CommandPalette({
   const onLoadScopeTreeData = useCallback(
     async (node: { value?: string | number | null }) => {
       const parentDir = typeof node?.value === "string" ? node.value : "";
+      const generation = scopeGeneration.current;
       const children = await loadScopeChildren(parentDir);
+      if (scopeGeneration.current !== generation) return;
       setScopeTreeData((prev) => setChildrenAt(prev, parentDir, children));
     },
     [loadScopeChildren],
@@ -369,76 +368,66 @@ export const CommandPalette = memo(function CommandPalette({
   // - 两种搜索模式（文件名 / 内容）共用同一目录范围选择器。
   useEffect(() => {
     if (!open) return;
+    scopeGeneration.current++;
     setScopeDir(initialScopeDir ?? "");
     setScopeTreeData([createScopeTreeNode(scopeRootName, "")]);
-    let cancelled = false;
-    void loadScopeChildren("").then((children) => {
-      if (cancelled) return;
-      setScopeTreeData((prev) => setChildrenAt(prev, "", children));
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, initialScopeDir, loadScopeChildren, scopeRootName]);
+    // 首次展开下拉框时由 TreeSelect 调用 loadData，避免打开搜索框就列举根目录。
+  }, [open, initialScopeDir, repositoryPath, scopeRootName]);
 
   useEffect(() => {
-    if (!open || !repositoryPath) {
-      setResults([]);
-      setLoading(false);
-      return;
-    }
+    setResults([]);
+    setActiveIndex(0);
+    selectedPath.current = undefined;
+    setSearchError("");
     const q = query.trim();
-    // 抹掉所有前导 `/`，把 `/core/index` / `///core/index` 都退化为 `core/index`，
-    // 与仓库相对路径表达方式对齐；抹完后为空（仅 `/` / 纯空白）则按空查询短路。
-    const normalizedQuery = q.replace(/^\/+/, "");
-    if (!normalizedQuery) {
-      setResults([]);
+    const normalizedQuery = searchMode === "filename" ? q.replace(/^\/+/, "") : q;
+    if (!open || !repositoryPath || !normalizedQuery) {
       setLoading(false);
       return;
     }
 
-    let cancelled = false;
-    const requestId = ++searchRequestIdRef.current;
+    const controller = new AbortController();
+    const { signal } = controller;
     setLoading(true);
-
+    const show = (next: SearchResult[]) => {
+      if (signal.aborted) return;
+      // Preserve an explicit selection when the final ranking replaces the preview.
+      const path = selectedPath.current;
+      setActiveIndex(path ? Math.max(0, next.findIndex((item) => item.path === path)) : 0);
+      setResults(next);
+    };
     const timer = window.setTimeout(async () => {
-      if (cancelled) return;
       try {
         if (searchMode === "filename") {
-          const entries = await searchRepositoryFiles(
-            repositoryPath,
-            normalizedQuery,
-            scopeDir || undefined,
-          );
-          if (cancelled || requestId !== searchRequestIdRef.current) return;
-          setResults(
-            entries.map((entry) => ({
-              kind: "filename" as const,
-              path: entry.path,
-              display: entry.path,
-            })),
-          );
+          const showFiles = (entries: RepositoryExplorerEntry[]) =>
+            show(entries.map((entry) => ({ ...entry, kind: "filename" as const })));
+          showFiles(await searchRepositoryFiles(repositoryPath, normalizedQuery, scopeDir, {
+            signal, onProgress: showFiles,
+          }));
         } else {
-          const matches = await searchRepositoryFileContents(
-            repositoryPath,
-            normalizedQuery,
-            scopeDir || undefined,
-          );
-          if (cancelled || requestId !== searchRequestIdRef.current) return;
-          setResults(groupContentMatchesByFile(matches));
+          const showMatches = (matches: RepositoryFileContentMatch[]) =>
+            show(groupContentMatchesByFile(matches));
+          showMatches(await searchRepositoryFileContents(repositoryPath, normalizedQuery, scopeDir, {
+            signal, onProgress: showMatches,
+          }));
         }
-      } catch {
-        if (!cancelled && requestId === searchRequestIdRef.current) setResults([]);
+      } catch (error) {
+        if (!signal.aborted) setSearchError(error instanceof Error ? error.message : String(error));
       } finally {
-        if (!cancelled && requestId === searchRequestIdRef.current) setLoading(false);
+        if (!signal.aborted) setLoading(false);
       }
     }, searchMode === "content" ? CONTENT_SEARCH_DEBOUNCE_MS : FILENAME_SEARCH_DEBOUNCE_MS);
 
     return () => {
-      cancelled = true;
+      controller.abort();
       window.clearTimeout(timer);
     };
   }, [open, query, repositoryPath, searchMode, scopeDir]);
+
+  const selectResult = useCallback((index: number) => {
+    selectedPath.current = results[index]?.path;
+    setActiveIndex(index);
+  }, [results]);
 
   useEffect(() => {
     if (!open) return;
@@ -447,6 +436,7 @@ export const CommandPalette = memo(function CommandPalette({
     const listLen = results.length > 0 ? results.length : showingHistory ? history.length : 0;
 
     function handleKeyDown(e: KeyboardEvent) {
+      if (e.isComposing) return;
       if (e.key === "Escape") {
         e.preventDefault();
         onClose();
@@ -454,10 +444,10 @@ export const CommandPalette = memo(function CommandPalette({
       }
       if (e.key === "ArrowDown") {
         e.preventDefault();
-        setActiveIndex((i) => (listLen > 0 ? Math.min(i + 1, listLen - 1) : 0));
+        selectResult(Math.max(0, Math.min(activeIndex + 1, listLen - 1)));
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
-        setActiveIndex((i) => (listLen > 0 ? Math.max(i - 1, 0) : 0));
+        selectResult(Math.max(activeIndex - 1, 0));
       } else if (e.key === "Enter") {
         if (results.length > 0) {
           const item = results[activeIndex];
@@ -485,6 +475,7 @@ export const CommandPalette = memo(function CommandPalette({
   }, [
     open,
     results,
+    selectResult,
     activeIndex,
     history,
     showingHistory,
@@ -520,6 +511,7 @@ export const CommandPalette = memo(function CommandPalette({
           <CommandPaletteModeTabs searchMode={searchMode} onSearchModeChange={onSearchModeChange} />
           <div className="app-command-palette-scope">
             <TreeSelect
+              key={repositoryPath}
               className="app-command-palette-scope-select"
               value={scopeDir}
               onChange={(v) => setScopeDir(typeof v === "string" ? v : "")}
@@ -542,7 +534,7 @@ export const CommandPalette = memo(function CommandPalette({
               styles={{ popup: { root: { maxHeight: 400, overflowY: "auto", overflowX: "hidden" } } }}
               listHeight={360}
               listItemHeight={26}
-              popupMatchSelectWidth={false}
+              popupMatchSelectWidth={360}
               aria-label="搜索范围"
             />
           </div>
@@ -554,6 +546,7 @@ export const CommandPalette = memo(function CommandPalette({
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
+              if (results.length) setResults([]);
               setActiveIndex(0);
             }}
             autoCorrect="off"
@@ -564,93 +557,85 @@ export const CommandPalette = memo(function CommandPalette({
             autoFocus
           />
         </div>
-        {loading && query ? (
+        {loading && query && !results.length ? (
           <div className="app-command-palette-loading">
             <Spin size="small" />
           </div>
+        ) : isFilenameList(results) ? (
+          <FilenameResults
+            items={results}
+            activeIndex={activeIndex}
+            onSelect={selectResult}
+            onOpen={openSearchResultInApp}
+          />
         ) : results.length > 0 ? (
           <div className="app-command-palette-list">
             {results.map((item, index) => {
-              const isContentFile = item.kind === "content-file";
-              const fileParts = isContentFile ? splitFilePath(item.path) : null;
-              const visibleHits = isContentFile ? item.hits.slice(0, MAX_CONTENT_HITS_PER_FILE) : [];
-              const overflowHitCount = isContentFile
-                ? Math.max(0, item.hits.length - visibleHits.length)
-                : 0;
+              if (item.kind !== "content-file") return null;
+              const fileParts = splitFilePath(item.path);
+              const visibleHits = item.hits.slice(0, MAX_CONTENT_HITS_PER_FILE);
+              const overflowHitCount = item.hits.length - visibleHits.length;
               return (
-              <div
-                key={isContentFile ? item.path : item.path}
-                className={`app-command-palette-item${isContentFile ? " app-command-palette-item--content" : ""} ${index === activeIndex ? "app-command-palette-item--active" : ""}`}
-                onClick={() => {
-                  openSearchResultInApp(item);
-                }}
-                onMouseEnter={() => setActiveIndex(index)}
-              >
-                  {isContentFile && fileParts ? (
-                    <div className="app-command-palette-item-content">
-                      <div className="app-command-palette-item-head">
-                        <div className="app-command-palette-item-head-left">
-                          <ExplorerTreeFileIcon
-                            fileName={fileParts.name}
-                            className="app-command-palette-item-file-icon"
-                          />
-                          <span className="app-command-palette-item-name">{fileParts.name}</span>
-                        </div>
-                        <span className="app-command-palette-item-head-right">
-                          {fileParts.dir ? (
-                            <span className="app-command-palette-item-dir">{fileParts.dir}</span>
-                          ) : null}
-                          {item.hits.length > 1 ? (
-                            <span className="app-command-palette-item-hit-count">{item.hits.length} 处</span>
-                          ) : null}
-                        </span>
+                <div
+                  key={item.path}
+                  className={`app-command-palette-item app-command-palette-item--content ${index === activeIndex ? "app-command-palette-item--active" : ""}`}
+                  onClick={() => openSearchResultInApp(item)}
+                  onMouseMove={() => selectResult(index)}
+                >
+                  <div className="app-command-palette-item-content">
+                    <div className="app-command-palette-item-head">
+                      <div className="app-command-palette-item-head-left">
+                        <ExplorerTreeFileIcon
+                          fileName={fileParts.name}
+                          className="app-command-palette-item-file-icon"
+                        />
+                        <span className="app-command-palette-item-name">{fileParts.name}</span>
                       </div>
-                      <div className="app-command-palette-item-hits">
-                        {visibleHits.map((hit) => (
-                          <div
-                            key={hit.line}
-                            className="app-command-palette-item-preview-row"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              recordSearchHistory(item.path, hit.line);
-                              openContentFileInApp(item.path, hit.line);
-                            }}
-                          >
-                            <span className="app-command-palette-item-preview-line">:{hit.line}</span>
-                            <span className="app-command-palette-item-preview-text">
-                              <PreviewWithHighlight
-                                preview={hit.preview}
-                                matchStart={hit.matchStart}
-                                matchEnd={hit.matchEnd}
-                                query={query}
-                              />
-                            </span>
-                          </div>
-                        ))}
-                        {overflowHitCount > 0 ? (
-                          <div className="app-command-palette-item-preview-more">
-                            还有 {overflowHitCount} 处匹配未显示
-                          </div>
+                      <span className="app-command-palette-item-head-right">
+                        {fileParts.dir ? (
+                          <span className="app-command-palette-item-dir">{fileParts.dir}</span>
                         ) : null}
-                      </div>
+                        {item.hits.length > 1 ? (
+                          <span className="app-command-palette-item-hit-count">{item.hits.length} 处</span>
+                        ) : null}
+                      </span>
                     </div>
-                  ) : item.kind === "filename" ? (
-                    <span className="app-command-palette-item-label">
-                      <ExplorerTreeFileIcon
-                        fileName={splitFilePath(item.path).name}
-                        className="app-command-palette-item-file-icon"
-                      />
-                      <span className="app-command-palette-item-name">{splitFilePath(item.path).name}</span>
-                      {splitFilePath(item.path).dir ? <span className="app-command-palette-item-dir"> &mdash; {splitFilePath(item.path).dir}</span> : null}
-                    </span>
-                  ) : null}
-              </div>
-            );
+                    <div className="app-command-palette-item-hits">
+                      {visibleHits.map((hit) => (
+                        <div
+                          key={hit.line}
+                          className="app-command-palette-item-preview-row"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            recordSearchHistory(item.path, hit.line);
+                            openContentFileInApp(item.path, hit.line);
+                          }}
+                        >
+                          <span className="app-command-palette-item-preview-line">:{hit.line}</span>
+                          <span className="app-command-palette-item-preview-text">
+                            <PreviewWithHighlight
+                              preview={hit.preview}
+                              matchStart={hit.matchStart}
+                              matchEnd={hit.matchEnd}
+                              query={query}
+                            />
+                          </span>
+                        </div>
+                      ))}
+                      {overflowHitCount > 0 ? (
+                        <div className="app-command-palette-item-preview-more">
+                          还有 {overflowHitCount} 处匹配未显示
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+              );
             })}
           </div>
         ) : query ? (
           <div className="app-command-palette-empty">
-            {searchMode === "filename" ? "没有找到文件" : "没有找到匹配内容"}
+            {searchError || (searchMode === "filename" ? "没有找到文件" : "没有找到匹配内容")}
           </div>
         ) : history.length > 0 ? (
           <div className="app-command-palette-list app-command-palette-history">
@@ -714,7 +699,11 @@ export const CommandPalette = memo(function CommandPalette({
             <CommandPaletteShortcutHints />
           )}
           <span className="app-command-palette-footer-count">
-            {loading && query ? "搜索中…" : formatSearchResultCount(results)}
+            {loading && query
+              ? "搜索中…"
+              : searchError && results.length
+                ? "搜索未完成，仅显示部分结果"
+                : formatSearchResultCount(results)}
           </span>
         </div>
       </div>

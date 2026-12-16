@@ -104,3 +104,55 @@ describe("hybrid computer-use MCP registration", () => {
     });
   });
 });
+
+describe("visual grounding settings", () => {
+  const local = {
+    ...computerUse.DEFAULT_COMPUTER_USE_CONFIG.grounding,
+    provider: "openai_compat" as const,
+    baseUrl: " http://127.0.0.1:8080/v1/ ",
+    model: " MAI-UI-2B ",
+  };
+
+  test("saves deliberate local model selections without changing the default", () => {
+    const value = computerUse.prepareGroundingConfig(local);
+    expect(value.userConfigured).toBe(true);
+    expect(value.model).toBe("MAI-UI-2B");
+    expect(value.baseUrl).toBe("http://127.0.0.1:8080/v1");
+    expect(computerUse.groundingEndpoint(value).local).toBe(true);
+    expect(computerUse.DEFAULT_COMPUTER_USE_CONFIG.grounding.provider).toBe("disabled");
+  });
+
+  test("local preset uses the adapter contract and never carries a previous key", () => {
+    const draft = computerUse.localMaiGroundingPreset();
+    expect(computerUse.groundingEndpoint(draft)).toEqual({ local: true, origin: "http://127.0.0.1:48328" });
+    expect(draft.normalized1000).toBe(true);
+    expect(draft.model).toBe("MAI-UI-2B");
+    draft.apiKey = "draft only";
+    expect(computerUse.localMaiGroundingPreset().apiKey).toBe("");
+    expect(computerUse.localGtaGroundingPreset()).toMatchObject({
+      model: "GTA1-7B", baseUrl: "http://127.0.0.1:48328/v1", apiKey: "", normalized1000: false,
+    });
+  });
+
+  test("checks the adapter key and coordinate units without imposing keys on custom URLs", () => {
+    for (const preset of [computerUse.localMaiGroundingPreset(), computerUse.localGtaGroundingPreset()]) {
+      expect(() => computerUse.prepareGroundingConfig(preset)).toThrow("密钥");
+      const configured = { ...preset, apiKey: "test-local-service-key" };
+      expect(computerUse.prepareGroundingConfig(configured).userConfigured).toBe(true);
+      expect(() => computerUse.prepareGroundingConfig({
+        ...configured, normalized1000: !configured.normalized1000,
+      })).toThrow("坐标");
+      expect(computerUse.prepareGroundingConfig({ ...preset, baseUrl: "http://127.0.0.1:8080/v1" }).apiKey).toBe("");
+    }
+  });
+
+  test("distinguishes remote screenshot destinations and rejects insecure or ambiguous URLs", () => {
+    const check = (baseUrl: string) => computerUse.prepareGroundingConfig({ ...local, baseUrl });
+    expect(computerUse.groundingEndpoint(check("https://localhost.example.org/v1")).local).toBe(false);
+    expect(computerUse.groundingEndpoint(check("http://[::1]:8080/v1")).local).toBe(true);
+    for (const url of ["http://localhost.example.org/", "https://key@example.org", "file:///x", "https://host/v1?token=test"]) {
+      expect(() => check(url)).toThrow();
+    }
+    expect(() => computerUse.prepareGroundingConfig({ ...local, model: " " })).toThrow();
+  });
+});

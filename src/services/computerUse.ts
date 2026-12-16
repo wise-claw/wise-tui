@@ -12,6 +12,7 @@ export type ComputerUseMode = "hybrid" | "cua_only";
 export type GroundingProvider = "disabled" | "openai_compat" | "anthropic";
 
 export interface VisualGroundingConfig {
+  userConfigured?: boolean;
   provider: GroundingProvider;
   baseUrl: string;
   model: string;
@@ -27,6 +28,7 @@ export interface ComputerUseConfig {
   circuitBreakerThreshold: number;
   preferBrowserDomRoute: boolean;
   incrementalDiffReads: boolean;
+  nativeAxActions: boolean;
   autoVisualRegionsOnEmptyAx: boolean;
   allowForegroundFallback: boolean;
   safetyGuardEnabled: boolean;
@@ -95,6 +97,7 @@ export const DEFAULT_COMPUTER_USE_CONFIG: ComputerUseConfig = {
   circuitBreakerThreshold: 2,
   preferBrowserDomRoute: true,
   incrementalDiffReads: true,
+  nativeAxActions: true,
   autoVisualRegionsOnEmptyAx: true,
   allowForegroundFallback: false,
   safetyGuardEnabled: true,
@@ -137,6 +140,80 @@ export async function getComputerUseConfig(): Promise<ComputerUseConfig> {
 export async function saveComputerUseConfig(config: ComputerUseConfig): Promise<ComputerUseConfig> {
   if (!isTauri()) return config;
   return invoke<ComputerUseConfig>("computer_use_save_config", { config });
+}
+
+// This preset only fills the draft. It never starts a server, reuses a
+// different service's key, or enables network inference without saving.
+export function localMaiGroundingPreset(): VisualGroundingConfig {
+  return {
+    provider: "openai_compat",
+    baseUrl: "http://127.0.0.1:48328/v1",
+    model: "MAI-UI-2B",
+    apiKey: "",
+    normalized1000: true,
+    timeoutMs: 12000,
+  };
+}
+
+export function localGtaGroundingPreset(): VisualGroundingConfig {
+  return {
+    ...localMaiGroundingPreset(),
+    model: "GTA1-7B",
+    normalized1000: false,
+    timeoutMs: 30000,
+  };
+}
+
+export function isWiseMlxPreset(config: VisualGroundingConfig): boolean {
+  return config.provider === "openai_compat"
+    && config.baseUrl.trim().replace(/\/+$/, "") === localMaiGroundingPreset().baseUrl
+    && ["GTA1-7B", "MAI-UI-2B"].includes(config.model.trim());
+}
+
+export function groundingEndpoint(config: VisualGroundingConfig) {
+  let url: URL;
+  try {
+    url = new URL(config.baseUrl.trim());
+  } catch {
+    throw new Error("请输入完整的模型服务地址。");
+  }
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (url.protocol !== "https:" && !(local && url.protocol === "http:")) {
+    throw new Error("非本机模型服务请使用 HTTPS。");
+  }
+  if (url.username || url.password || url.search || url.hash) {
+    throw new Error("服务地址不能包含凭据、查询参数或片段。");
+  }
+  return { local, origin: url.origin };
+}
+
+export function prepareGroundingConfig(config: VisualGroundingConfig): VisualGroundingConfig {
+  if (config.provider === "disabled") return { ...config, userConfigured: true };
+  const { local } = groundingEndpoint(config);
+  if (!config.model.trim()) throw new Error("请输入视觉模型名称。");
+  if (isWiseMlxPreset(config)) {
+    if (!/^[\x20-\x7e]{16,}$/.test(config.apiKey.trim())) {
+      throw new Error("请填写启动本机 MLX 服务时设置的密钥，至少 16 个可打印 ASCII 字符。");
+    }
+    if (config.model.trim() === "MAI-UI-2B" && !config.normalized1000) {
+      throw new Error("本机 MAI-UI 使用归一化坐标，请切换坐标格式。");
+    }
+  }
+  if (local && config.provider === "openai_compat" && config.model.trim() === "GTA1-7B" && config.normalized1000) {
+    throw new Error("本机 GTA1 使用截图像素，请关闭归一化坐标。");
+  }
+  return {
+    ...config,
+    baseUrl: config.baseUrl.trim().replace(/\/+$/, ""),
+    model: config.model.trim(),
+    apiKey: config.apiKey.trim(),
+    userConfigured: true,
+  };
+}
+
+export async function testComputerUseGrounding(config: VisualGroundingConfig): Promise<number> {
+  if (!isTauri()) throw new Error("请在 Wise 桌面端测试视觉定位。");
+  return invoke<number>("computer_use_test_grounding", { config: prepareGroundingConfig(config) });
 }
 
 export async function getComputerUseGatewayStatus(): Promise<ComputerUseGatewayStatus> {

@@ -25,6 +25,7 @@ struct LiveMcpTransport {
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
     next_id: u64,
+    motion_sessions: std::collections::VecDeque<String>,
 }
 
 static GLOBAL_CUA_MCP: OnceLock<Mutex<Option<LiveMcpTransport>>> = OnceLock::new();
@@ -46,11 +47,16 @@ async fn write_jsonrpc_line(stdin: &mut ChildStdin, msg: &Value) -> Result<(), S
         .map_err(|e| format!("刷新 cua-driver MCP 管道失败：{e}"))
 }
 
+enum RpcReply {
+    Result(Value),
+    Rejected(String),
+}
+
 async fn read_jsonrpc_response(
     stdout: &mut BufReader<ChildStdout>,
     stdin: &mut ChildStdin,
     expected_id: u64,
-) -> Result<Value, String> {
+) -> Result<RpcReply, String> {
     for _ in 0..256 {
         let mut line = String::new();
         let n = stdout
@@ -64,7 +70,7 @@ async fn read_jsonrpc_response(
         if trimmed.is_empty() {
             continue;
         }
-        let msg: Value = match serde_json::from_str(trimmed) {
+        let mut msg: Value = match serde_json::from_str(trimmed) {
             Ok(v) => v,
             Err(_) => continue,
         };
@@ -95,11 +101,13 @@ async fn read_jsonrpc_response(
                 .get("message")
                 .and_then(Value::as_str)
                 .unwrap_or("MCP 工具返回错误");
-            return Err(format!("cua-driver MCP 错误：{err_msg}"));
+            return Ok(RpcReply::Rejected(format!(
+                "cua-driver MCP 错误：{err_msg}"
+            )));
         }
         return msg
-            .get("result")
-            .cloned()
+            .get_mut("result")
+            .map(|v| RpcReply::Result(v.take()))
             .ok_or_else(|| "cua-driver MCP 响应缺少 result 字段".to_string());
     }
     Err("cua-driver MCP 连续通知过多，未收到目标请求响应".to_string())
@@ -145,7 +153,10 @@ async fn spawn_initialized_transport(bin: &Path) -> Result<LiveMcpTransport, Str
             }),
         )
         .await?;
-        let _init_res = read_jsonrpc_response(&mut stdout, &mut stdin, 1).await?;
+        if let RpcReply::Rejected(error) = read_jsonrpc_response(&mut stdout, &mut stdin, 1).await?
+        {
+            return Err(error);
+        }
         write_jsonrpc_line(
             &mut stdin,
             &json!({
@@ -172,18 +183,29 @@ async fn spawn_initialized_transport(bin: &Path) -> Result<LiveMcpTransport, Str
         stdin,
         stdout,
         next_id: 2,
+        motion_sessions: Default::default(),
     })
 }
 
 /// Extracts structured JSON output from an MCP `tools/call` result envelope:
 /// prefers `structuredContent`, otherwise parses the first `content[type="text"].text` JSON payload,
 /// and surfaces `isError: true` cleanly as `Err(...)`.
-pub fn unpack_mcp_tool_call_result(tool_name: &str, result: Value) -> Result<Value, String> {
+pub fn unpack_mcp_tool_call_result(tool_name: &str, mut result: Value) -> Result<Value, String> {
     let is_error = result
         .get("isError")
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
+    // The driver marks a partial batch as an MCP error. Keep its exact committed
+    // prefix and failed phase, otherwise a retry could repeat the first action.
+    if is_error && tool_name == "run_steps" {
+        if let Some(sc) = result.get_mut("structuredContent") {
+            if sc.get("steps").is_some_and(Value::is_array) {
+                sc["ok"] = json!(false);
+                return Ok(sc.take());
+            }
+        }
+    }
     if is_error {
         let msg = result
             .get("structuredContent")
@@ -214,21 +236,25 @@ pub fn unpack_mcp_tool_call_result(tool_name: &str, result: Value) -> Result<Val
 
     // Extract inline base64 image block if present (e.g. `zoom` or `get_window_state` screenshot)
     let inline_image = result
-        .get("content")
-        .and_then(Value::as_array)
-        .and_then(|arr| {
-            arr.iter().find_map(|item| {
-                if item.get("type").and_then(Value::as_str) == Some("image") {
-                    item.get("data")
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                } else {
-                    None
+        .get_mut("content")
+        .and_then(Value::as_array_mut)
+        .and_then(|items| {
+            items.iter_mut().find_map(|item| {
+                if item.get("type")?.as_str()? != "image" {
+                    return None;
+                }
+                match item.get_mut("data")?.take() {
+                    Value::String(data) => Some(data),
+                    _ => None,
                 }
             })
         });
 
-    if let Some(mut sc) = result.get("structuredContent").cloned() {
+    if let Some(mut sc) = result
+        .get_mut("structuredContent")
+        .filter(|v| !v.is_null())
+        .map(Value::take)
+    {
         if let (Some(img), Some(obj)) = (inline_image, sc.as_object_mut()) {
             obj.entry("screenshot".to_string())
                 .or_insert_with(|| Value::String(img));
@@ -270,7 +296,7 @@ async fn invoke_on_live_transport(
     tool_name: &str,
     args: &Value,
     timeout: Duration,
-) -> Result<Value, String> {
+) -> Result<RpcReply, String> {
     if let Ok(Some(_status)) = transport.child.try_wait() {
         return Err("持久 cua-driver mcp 子进程已退出".to_string());
     }
@@ -292,67 +318,137 @@ async fn invoke_on_live_transport(
         read_jsonrpc_response(&mut transport.stdout, &mut transport.stdin, id).await
     })
     .await
-    .map_err(|_| format!("cua-driver `{tool_name}` 持久通道调用超时（>{}s）", timeout.as_secs()))??;
+    .map_err(|_| {
+        format!(
+            "cua-driver `{tool_name}` 持久通道调用超时（>{}ms）",
+            timeout.as_millis()
+        )
+    })??;
 
-    unpack_mcp_tool_call_result(tool_name, raw_result)
+    Ok(raw_result)
 }
 
-/// Calls a `cua-driver` MCP tool over the persistent warm stdio connection,
-/// automatically reconnecting once if the transport pipe closed or binary path changed.
-pub async fn call_cua_mcp_persistent(
+#[derive(Debug)]
+pub(super) enum McpFailure {
+    // No requested action was sent, or a read-only request lost its pipe.
+    Unavailable,
+    Failed(String),
+}
+
+pub(super) fn replay_safe(tool: &str) -> bool {
+    matches!(
+        tool,
+        "list_windows"
+            | "list_apps"
+            | "get_window_state"
+            | "verify_state"
+            | "zoom"
+            | "clipboard_read"
+            | "parse_visual_regions"
+            | "get_browser_state"
+    )
+}
+
+fn motion_profile(session: &str) -> Value {
+    json!({
+        "session": session, "style": "adaptive", "timing": "fixed",
+        "glide_duration_ms": 105, "dwell_after_click_ms": 12,
+        "effects": {"trail":"off", "glow":"off", "squish":"off"}
+    })
+}
+
+async fn prepare_motion(
+    live: &mut LiveMcpTransport,
+    tool: &str,
+    args: &Value,
+) -> Result<(), String> {
+    if !matches!(
+        tool,
+        "run_steps" | "click" | "run_script" | "invoke_menu" | "browser_click" | "browser_type"
+    ) {
+        return Ok(());
+    }
+    let Some(session) = args.get("session").and_then(Value::as_str) else {
+        return Ok(());
+    };
+    if live.motion_sessions.iter().any(|s| s == session) {
+        return Ok(());
+    }
+    // Only touch this Wise session. Older drivers can reject the optional tool.
+    invoke_on_live_transport(
+        live,
+        "set_agent_cursor_motion",
+        &motion_profile(session),
+        Duration::from_millis(750),
+    )
+    .await?;
+    if live.motion_sessions.len() >= 64 {
+        live.motion_sessions.pop_front();
+    }
+    live.motion_sessions.push_back(session.to_owned());
+    Ok(())
+}
+
+/// Keep a connection only after reading a complete reply. Cancellation during a
+/// partial write/read drops the child instead of poisoning the next request.
+pub(super) async fn call_cua_mcp_persistent(
     tool_name: &str,
     args: &Value,
     timeout: Duration,
-) -> Result<Value, String> {
+) -> Result<Value, McpFailure> {
     let bin = resolve_cua_driver_executable_cached()
         .await
-        .ok_or_else(|| "未检测到 cua-driver，请先在桌面控制设置中完成安装。".to_string())?;
+        .ok_or(McpFailure::Unavailable)?;
+    dispatch(transport_slot(), &bin, tool_name, args, timeout).await
+}
 
-    let mut guard = transport_slot().lock().await;
-
-    let needs_spawn = match guard.as_mut() {
-        None => true,
-        Some(existing) => {
-            existing.binary_path != bin || matches!(existing.child.try_wait(), Ok(Some(_)))
+async fn dispatch(
+    slot: &Mutex<Option<LiveMcpTransport>>,
+    bin: &Path,
+    tool_name: &str,
+    args: &Value,
+    timeout: Duration,
+) -> Result<Value, McpFailure> {
+    let mut guard = slot.lock().await;
+    super::control::check().map_err(McpFailure::Failed)?;
+    for attempt in 0..2 {
+        let available = guard.as_mut().is_some_and(|live| {
+            live.binary_path == bin && matches!(live.child.try_wait(), Ok(None))
+        });
+        let mut live = match guard.take() {
+            Some(live) if available => live,
+            _ => spawn_initialized_transport(bin)
+                .await
+                .map_err(|_| McpFailure::Unavailable)?,
+        };
+        if prepare_motion(&mut live, tool_name, args).await.is_err() {
+            return Err(McpFailure::Unavailable);
         }
-    };
-
-    if needs_spawn {
-        if let Some(mut old) = guard.take() {
-            let _ = old.child.kill().await;
+        if let Err(error) = super::control::check() {
+            *guard = Some(live);
+            return Err(McpFailure::Failed(error));
         }
-        *guard = Some(spawn_initialized_transport(&bin).await?);
+        match invoke_on_live_transport(&mut live, tool_name, args, timeout).await {
+            Ok(RpcReply::Result(raw)) => {
+                *guard = Some(live);
+                drop(guard);
+                return unpack_mcp_tool_call_result(tool_name, raw).map_err(McpFailure::Failed);
+            }
+            Ok(RpcReply::Rejected(err)) => {
+                *guard = Some(live);
+                return Err(McpFailure::Failed(err));
+            }
+            Err(err) if !replay_safe(tool_name) => {
+                return Err(McpFailure::Failed(format!(
+                    "[ACTION_OUTCOME_UNKNOWN] {err}。操作可能已生效，请先核对窗口状态，勿重复执行。"
+                )));
+            }
+            Err(err) if err.contains("超时") => return Err(McpFailure::Failed(err)),
+            Err(_) if attempt == 0 => continue,
+            Err(_) => return Err(McpFailure::Unavailable),
+        }
     }
-
-    let first_attempt = {
-        let live = guard.as_mut().expect("initialized transport");
-        invoke_on_live_transport(live, tool_name, args, timeout).await
-    };
-
-    match first_attempt {
-        Ok(val) => Ok(val),
-        Err(err) => {
-            // If pipe broke or process exited mid-call, respawn once and retry idempotent/safe recovery.
-            let broken_pipe = err.contains("管道")
-                || err.contains("已关闭")
-                || err.contains("已退出")
-                || err.contains("读取 cua-driver MCP 输出失败");
-            if !broken_pipe {
-                return Err(err);
-            }
-            if let Some(mut old) = guard.take() {
-                let _ = old.child.kill().await;
-            }
-            let mut fresh = spawn_initialized_transport(&bin).await?;
-            let retry_res = invoke_on_live_transport(&mut fresh, tool_name, args, timeout).await;
-            if retry_res.is_ok() {
-                *guard = Some(fresh);
-            } else {
-                let _ = fresh.child.kill().await;
-            }
-            retry_res
-        }
-    }
+    unreachable!()
 }
 
 /// Pre-warms the persistent `cua-driver mcp` stdio pipe in the background so the first desktop
@@ -426,5 +522,85 @@ mod tests {
         });
         let err = unpack_mcp_tool_call_result("get_window_state", raw).unwrap_err();
         assert!(err.contains("window_id_not_found"));
+    }
+
+    #[test]
+    fn reconnect_replay_is_allowlisted_for_reads_only() {
+        for tool in [
+            "click",
+            "run_steps",
+            "type_text",
+            "run_script",
+            "clipboard_write",
+            "browser_navigate",
+            "unknown",
+        ] {
+            assert!(!replay_safe(tool));
+        }
+        assert!(replay_safe("get_window_state"));
+        assert!(replay_safe("list_windows"));
+    }
+
+    #[tokio::test]
+    async fn pause_while_waiting_for_transport_never_falls_back_to_cli() {
+        let gate = crate::computer_use::control::Control::default();
+        let slot = Mutex::new(None);
+        let held = slot.lock().await;
+        let args = json!({"steps":[]});
+        let job = gate.run(dispatch(
+            &slot, Path::new("nonexistent-test-driver"), "run_steps", &args, Duration::from_secs(1)
+        ));
+        tokio::pin!(job);
+        tokio::select! {
+            biased;
+            _ = &mut job => panic!("transport should be locked"),
+            _ = tokio::task::yield_now() => (),
+        }
+        gate.pause(true);
+        gate.pause(false);
+        drop(held);
+        assert!(matches!(job.await, Ok(Err(McpFailure::Failed(msg))) if msg.contains("COMPUTER_USE_PAUSED")));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn lost_reply_after_write_is_not_replayed_or_sent_to_cli() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("calls");
+        let bin = Path::new("/bin/sh");
+        let mut child = tokio::process::Command::new(bin)
+            .args([
+                "-c",
+                r#"IFS= read -r line && printf '%s' "$line" > "$1""#,
+                "fixture",
+            ])
+            .arg(&log)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let slot = Mutex::new(Some(LiveMcpTransport {
+            binary_path: bin.to_owned(),
+            stdin: child.stdin.take().unwrap(),
+            stdout: BufReader::new(child.stdout.take().unwrap()),
+            child,
+            next_id: 2,
+            motion_sessions: Default::default(),
+        }));
+        let result = dispatch(
+            &slot,
+            bin,
+            "run_steps",
+            &json!({"steps":[]}),
+            Duration::from_secs(2),
+        )
+        .await;
+        assert!(
+            matches!(result, Err(McpFailure::Failed(ref msg)) if msg.contains("ACTION_OUTCOME_UNKNOWN"))
+        );
+        let sent: Value = serde_json::from_slice(&std::fs::read(log).unwrap()).unwrap();
+        assert_eq!(sent["params"]["name"], "run_steps");
+        assert!(slot.lock().await.is_none());
     }
 }

@@ -1285,19 +1285,19 @@ impl CodexRpcSession {
     }
 
     /// 目标模式：设置持久目标后由 app-server 自动开启 turn。
-    /// 返回空 turn id —— 真实 id 由 `turn/started` 通知回填（见 execute_codex_rpc 事件循环）。
+    /// 返回服务端确认的目标快照，真实 turn id 由 `turn/started` 通知回填。
     pub async fn start_goal_turn(
         &mut self,
         objective: &str,
         token_budget: Option<u64>,
-    ) -> Result<String> {
+    ) -> Result<ThreadGoal> {
         let thread_id = self
             .current_thread_id
             .clone()
             .ok_or_else(|| anyhow!("No active thread for thread/goal/set"))?;
         // 同时把目标置为 active：app-server 只在目标由暂停/完成重新激活，
         // 或首次设置目标时自动开启回合；仅更新 objective 可能不会触发执行。
-        self.set_thread_goal(
+        let goal = self.set_thread_goal(
             &thread_id,
             Some(objective),
             Some("active"),
@@ -1305,7 +1305,7 @@ impl CodexRpcSession {
         )
         .await?;
         self.current_turn_id = None;
-        Ok(String::new())
+        Ok(goal)
     }
 
     /// 服务端主动开启的 turn（目标模式）回填 id，供 turn/interrupt 使用。
@@ -1738,7 +1738,8 @@ done
         assert_eq!(thread_id, "goal-thread");
 
         let dispatched = session.start_goal_turn("完成登录页", Some(50_000)).await.unwrap();
-        assert!(dispatched.is_empty(), "目标模式的 turn id 只能由通知回填");
+        assert_eq!(dispatched.status, "active");
+        assert_eq!(dispatched.token_budget, Some(50_000));
         assert!(session.current_turn_id().is_none());
 
         let mut events = session.take_events();

@@ -47,7 +47,7 @@ import type {
 } from "../../types";
 import { PromptProvider, clearPromptContextSessionKey, usePrompt } from "./prompt-context";
 import { useComposerImageDraft } from "../../stores/composerImageDraftStore";
-import type { TriggerInfo } from "./slash-trigger";
+import { createComposerTriggerStore } from "./slash-trigger";
 import type { ComposerPlainSurface } from "./slash-popover";
 import {
   buildComposerAtPathMentionsInsertion,
@@ -68,7 +68,7 @@ import {
   type ComposerProseMirrorEditor,
 } from "./composer-trigger-anchor";
 import { ContextItems } from "./context-items";
-import { SlashPopover } from "./slash-popover";
+import { ComposerSlashPopover } from "./slash-popover";
 import { composerTokenHighlightExtensions } from "./composerTokenHighlightExtension";
 import { syncComposerHighlightMarksOnEditor } from "./composerTokenHighlight";
 import { shouldSkipStaleComposerSetContent } from "./composerSetContentGuard";
@@ -454,11 +454,8 @@ function isComposerFileLikeDrag(e: React.DragEvent): boolean {
 function resolveAtSlashTriggerAnchorRect(
   aiChat: InstanceType<typeof AIChatInput> | null,
   shell: HTMLDivElement | null,
-  plain: string,
-  cursor: number,
+  triggerStart: number,
 ): DOMRect | null {
-  const detected = detectAtSlashTrigger(plain, cursor);
-  if (!detected) return null;
   const rawEd = aiChat?.getEditor?.();
   const view = resolveComposerProseMirrorView(rawEd);
   if (
@@ -470,7 +467,7 @@ function resolveAtSlashTriggerAnchorRect(
   ) {
     const caret = getComposerEditorCaretRectAtPlainOffset(
       { state: (rawEd as ComposerProseMirrorEditor).state, view },
-      detected.triggerStart,
+      triggerStart,
     );
     if (caret) return caret;
   }
@@ -832,8 +829,6 @@ function ComposerInner({
   /** macOS WKWebView 输入法组合态及刚结束时间戳，用于拦截候选确认时的误发送。 */
   const imeCompositionStateRef = useRef({ composing: false, lastCompositionEndAt: 0 });
   const cursorRef = useRef(0);
-  /** @ / 指令触发锚点矩形缓存：按 (mode, triggerStart) 复用，避免 @query 逐字符扩展时每键 getBoundingClientRect 强制回流。 */
-  const triggerRectCacheRef = useRef<{ key: string; rect: DOMRect | null } | null>(null);
   const dragOverLoggedRef = useRef(false);
   /** 权限/追问 dock 是否待处理：发送后重聚焦 effect 据此让出焦点给弹窗。值在渲染体回填。 */
   const showQuestionChromeRef = useRef(false);
@@ -863,7 +858,8 @@ function ComposerInner({
       executionEngine: sessionExecutionEngine,
     });
   }, [session.repositoryPath, composerDefaultInstruction, sessionExecutionEngine]);
-  const [trigger, setTrigger] = useState<TriggerInfo>({ mode: null, query: "", rect: null });
+  const [triggers] = useState(createComposerTriggerStore);
+  const triggerMode = useSyncExternalStore(triggers.subscribe, triggers.getMode, triggers.getMode);
   const hudRepoSelect = useHudOverlaySelectOpen(hudChrome);
   const [dragOverNativeFiles, setDragOverNativeFiles] = useState(false);
   const [historyIndex, setHistoryIndex] = useState(-1);
@@ -1027,9 +1023,8 @@ function ComposerInner({
   plainSurfaceRef.current = {
     anchorEl: () => shellRef.current,
     resolveTriggerAnchorRect: () => {
-      const plain = plainSurfaceRef.current?.getPlain() ?? promptToDisplayPlain(prompt);
-      const cursor = plainSurfaceRef.current?.getCursor() ?? cursorRef.current;
-      return resolveAtSlashTriggerAnchorRect(aiChatRef.current, shellRef.current, plain, cursor);
+      const trigger = triggers.getSnapshot();
+      return trigger && resolveAtSlashTriggerAnchorRect(aiChatRef.current, shellRef.current, trigger.triggerStart);
     },
     getPlain: () => {
       const live = lastEditorPlainRef.current;
@@ -1084,6 +1079,7 @@ function ComposerInner({
 
   useEffect(() => {
     lastEditorPlainRef.current = "";
+    triggers.dismiss();
     // 会话切换/draftBucketKey 变化：旧会话遗留的 rAF 写入与 resetting 标记全部作废，
     // 避免新会话在 onContentChange 仍被 resetting 误吞，或被 stale pending 卡住 canSend。
     pendingSetContentRef.current = 0;
@@ -1098,7 +1094,7 @@ function ComposerInner({
     // settle，因上方已归零 pendingSetContentRef 并清理 composerResettingRef），不再把旧 prompt 写进新会话编辑器。
     composerSessionGenerationRef.current += 1;
     return () => { composerSessionGenerationRef.current += 1; };
-  }, [session.id, draftBucketKey]);
+  }, [session.id, draftBucketKey, triggers]);
 
   /**
    * 空格在「可滚动容器 / 底栏按钮」上会触发滚动或点击发送，表现为输入框失焦。
@@ -1251,7 +1247,11 @@ function ComposerInner({
     let c = plain.length;
     if (ed) {
       try {
-        c = ed.state.doc.textBetween(0, ed.state.selection.from, "\n").length;
+        // 末尾连续输入时 plain 已经是光标前全文，避免再次遍历所有段落。
+        const { doc, selection } = ed.state;
+        if (selection.from !== doc.content.size - 1) {
+          c = doc.textBetween(0, selection.from, "\n").length;
+        }
       } catch {
         c = plain.length;
       }
@@ -1260,53 +1260,21 @@ function ComposerInner({
     lastEditorPlainRef.current = plain;
     syncCanSendComposer(plain);
     debouncedPromptSyncRef.current(plain, c);
-    if (suppressAtTriggerAfterMentionInsertRef.current) {
-      setTrigger((prev) =>
-        prev.mode === null && prev.query === "" ? prev : { mode: null, query: "", rect: null },
-      );
-    } else if (
+    if (
+      suppressAtTriggerAfterMentionInsertRef.current ||
       isAtSlashTriggerSuppressedByPaste(suppressTriggerAfterPasteUntilRef.current, Date.now())
     ) {
-      // 粘贴后的短窗口：整块插入内容（邮箱/路径/单斜杠除法等）不应误开 @ / 指令弹出与文件搜索查询
-      setTrigger((prev) =>
-        prev.mode === null && prev.query === "" ? prev : { mode: null, query: "", rect: null },
-      );
+      triggers.dismiss();
     } else {
-      if (suppressTriggerAfterPasteUntilRef.current > 0) {
-        suppressTriggerAfterPasteUntilRef.current = 0;
-      }
-      const detected = detectAtSlashTrigger(plain, c);
-      // 锚点矩形只在 (mode, triggerStart) 变化时重算：@query 逐字符扩展时 @ 位置不变，
-      // 复用上次 rect，避免每键 getBoundingClientRect 强制回流（事件处理器内算，非渲染期副作用）。
-      if (detected) {
-        const rectKey = `${detected.mode}:${detected.triggerStart}`;
-        if (triggerRectCacheRef.current?.key !== rectKey) {
-          triggerRectCacheRef.current = {
-            key: rectKey,
-            rect: resolveAtSlashTriggerAnchorRect(aiChatRef.current, shellRef.current, plain, c),
-          };
-        }
-      }
-      const cachedRect = triggerRectCacheRef.current?.rect ?? null;
-      setTrigger((prev) => {
-        if (!detected) {
-          if (prev.mode === null && prev.query === "") return prev;
-          return { mode: null, query: "", rect: null };
-        }
-        if (prev.mode === detected.mode && prev.query === detected.query) return prev;
-        return {
-          mode: detected.mode,
-          query: detected.query,
-          rect: cachedRect,
-        };
-      });
+      suppressTriggerAfterPasteUntilRef.current = 0;
+      triggers.set(detectAtSlashTrigger(plain, c));
     }
     if (plain.endsWith(" ")) {
       queueMicrotask(() => {
         repairTiptapTrailingSpaceIfNeeded(aiChatRef.current, plain);
       });
     }
-  }, [syncCanSendComposer]);
+  }, [syncCanSendComposer, triggers]);
 
   useEffect(() => {
     const onSettingsChanged = () => {
@@ -1381,7 +1349,7 @@ function ComposerInner({
       shell: shellRef.current,
       engine: sessionExecutionEngine,
       busy: isSessionBusy,
-      completing: Boolean(triggerRef.current.mode),
+      completing: Boolean(triggers.getMode()),
       canSteer: canSteerSession,
       canSend: Boolean(livePlain.trim()) || canSendComposerRef.current,
       send: (mode) => { void handleSendRef.current(livePlain || undefined, mode === "steer" ? "steer" : undefined); },
@@ -1400,7 +1368,7 @@ function ComposerInner({
     ignoreNextContentSyncRef.current = true;
     canSendComposerRef.current = false;
     setCanSendComposer(false);
-    setTrigger({ mode: null, query: "", rect: null });
+    triggers.dismiss();
     postSendEscUndoRef.current = null;
     flushSync(() => {
       reset();
@@ -1408,7 +1376,7 @@ function ComposerInner({
     });
     scheduleComposerSetContent("");
     void clearPromptContextSessionKey(draftBucketKey);
-  }, [draftBucketKey, reset, scheduleComposerSetContent, setImages]);
+  }, [draftBucketKey, reset, scheduleComposerSetContent, setImages, triggers]);
 
   const {
     speechDictation,
@@ -1803,7 +1771,7 @@ function ComposerInner({
 
   const tryPromptHistoryNavigationRef = useRef<(direction: "up" | "down") => boolean>(() => false);
   tryPromptHistoryNavigationRef.current = (direction: "up" | "down"): boolean => {
-    if (triggerRef.current.mode) return false;
+    if (triggers.getMode()) return false;
     if (direction === "down") {
       if (!hasComposerPayloadRef.current) return false;
       clearComposerInputForSpeech();
@@ -1855,8 +1823,6 @@ function ComposerInner({
     return true;
   };
 
-  const triggerRef = useRef(trigger);
-  triggerRef.current = trigger;
   const hasComposerPayloadRef = useRef(hasComposerPayload);
   hasComposerPayloadRef.current = hasComposerPayload;
   const recordMissionMessage = useCallback(
@@ -1867,7 +1833,7 @@ function ComposerInner({
   const tryComposerEscapeRef = useRef<(target: EventTarget | null) => boolean>(() => false);
   tryComposerEscapeRef.current = (target: EventTarget | null) => {
     if (!isEscapeTargetInsideComposerRoot(composerEscapeRootRef.current, target)) return false;
-    if (triggerRef.current.mode) return false;
+    if (triggers.getMode()) return false;
     /** 必须先于 Tiptap undo：清空编辑器会产生可撤销步骤，若先 undo 只会还原正文、不会还原 React 侧缩略图 */
     if (!hasComposerPayloadRef.current) {
       const snap = postSendEscUndoRef.current;
@@ -2058,7 +2024,7 @@ function ComposerInner({
         debouncedPromptSyncRef.current.cancel();
         canSendComposerRef.current = false;
         setCanSendComposer(false);
-        setTrigger({ mode: null, query: "", rect: null });
+        triggers.dismiss();
         ignoreNextContentSyncRef.current = true;
         lastEditorPlainRef.current = "";
         cursorRef.current = 0;
@@ -3012,7 +2978,7 @@ function ComposerInner({
       set,
       restoreComposerDraft,
       contextAdd,
-      setTrigger,
+      triggers,
       employeeMentions,
       teamMentions,
       employeesForDispatchRoute,
@@ -3124,7 +3090,7 @@ function ComposerInner({
       | undefined;
 
     suppressAtTriggerAfterMentionInsertRef.current = true;
-    setTrigger({ mode: null, query: "", rect: null });
+    triggers.dismiss();
 
     if (ed?.chain) {
       try {
@@ -3139,7 +3105,7 @@ function ComposerInner({
           repairTiptapTrailingSpaceIfNeeded(aiChatRef.current, built.nextPlain);
           focusComposerAtPlainOffset(aiChatRef.current, built.nextCursor);
           suppressAtTriggerAfterMentionInsertRef.current = false;
-          setTrigger({ mode: null, query: "", rect: null });
+          triggers.dismiss();
         });
         return;
       } catch {
@@ -3150,9 +3116,9 @@ function ComposerInner({
     surface.setPlainAndCursor(built.nextPlain, built.nextCursor);
     queueMicrotask(() => {
       suppressAtTriggerAfterMentionInsertRef.current = false;
-      setTrigger({ mode: null, query: "", rect: null });
+      triggers.dismiss();
     });
-  }, [syncCanSendComposer]);
+  }, [syncCanSendComposer, triggers]);
 
   /** 添加结果只写回发起操作的会话，失败按文件提示并保留其它成功项。 */
   const importAttachments = useCallback(async (
@@ -3296,14 +3262,11 @@ function ComposerInner({
       // 弹出面板与文件搜索查询造成卡顿。仅当用户未处于主动 @ / 指令补全中才抑制——
       // 若已在补全（如已输入 `@src/` 想粘贴补全路径），保留 trigger 让 detect 扩展 query。
       // 取舍：粘贴的合法 `/cmd` 也按字面插入、不自动弹出补全（继续输入仍会正常触发）。
-      if (!triggerRef.current.mode) {
+      if (!triggers.getMode()) {
         suppressTriggerAfterPasteUntilRef.current = Date.now() + PASTE_TRIGGER_SUPPRESS_MS;
-        setTrigger((prev) =>
-          prev.mode === null && prev.query === "" ? prev : { mode: null, query: "", rect: null },
-        );
       }
     },
-    [addImageFilesFromList],
+    [addImageFilesFromList, triggers],
   );
 
   const inputAreaRef = useRef<HTMLDivElement>(null);
@@ -3375,8 +3338,11 @@ function ComposerInner({
   /** 可配置的 @ 提及插入 / 常用语发送快捷键（输入框聚焦时）。 */
   useEffect(() => {
     function onComposerShortcutKey(e: KeyboardEvent) {
+      // 常用语和 @ 快捷键都要求修饰键。普通打字无需逐窗查询焦点和解析所有绑定。
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) return;
+      if (isActiveImeCompositionEvent(e, imeCompositionStateRef.current.composing)) return;
       if (!isWiseAppFocused()) return;
-      if (triggerRef.current.mode) return;
+      if (triggers.getMode()) return;
       const shell = shellRef.current;
       if (!shell || !isProseMirrorFocused(shell)) return;
 
@@ -3406,7 +3372,7 @@ function ComposerInner({
     }
     window.addEventListener("keydown", onComposerShortcutKey, { capture: true });
     return () => window.removeEventListener("keydown", onComposerShortcutKey, { capture: true });
-  }, [session.id]);
+  }, [session.id, triggers]);
 
   const applyComposerCommonPhrase = useCallback((phrase: ComposerCommonPhrase) => {
     if (resolveComposerCommonPhraseAction(phrase) === "insert") {
@@ -3491,8 +3457,8 @@ function ComposerInner({
 
   useLayoutEffect(() => {
     if (!hudChrome) return;
-    onHudOverlayChange?.(Boolean(trigger.mode) || hudRepoSelect.overlayWanted);
-  }, [hudChrome, hudRepoSelect.overlayWanted, onHudOverlayChange, trigger.mode]);
+    onHudOverlayChange?.(Boolean(triggerMode) || hudRepoSelect.overlayWanted);
+  }, [hudChrome, hudRepoSelect.overlayWanted, onHudOverlayChange, triggerMode]);
 
   const repositoryPickerSelect = useMemo(() => {
     if (!dualPaneRepositoryPicker) return null;
@@ -3570,7 +3536,8 @@ function ComposerInner({
   }, [dualPaneRepositoryPicker, hudChrome, hudRepoSelect.open, hudRepoSelect.onOpenChange, hudRepoSelect.prepareOverlay]);
 
   /** 与 Semi 底栏同一行：左侧附件 / 截屏 */
-  const renderSemiComposerConfigureArea = useCallback(() => {
+  // Semi 每次输入都会调用两个 render prop。复用底栏 JSX，让 React 跳过未变化的控件。
+  const semiConfigureArea = useMemo(() => {
     if (hudChrome) {
       return <div className="app-claude-semi-footer-toolbar-left" />;
     }
@@ -3781,11 +3748,8 @@ function ComposerInner({
     );
   }, [
     conversationTarget,
-    backgroundContextCompactInFlight,
     composerFooterChrome,
-    composerBusy,
     showActionStopButton,
-    dualPaneRepositoryPicker,
     handleFileAttach,
     handleScreenshot,
     hudChrome,
@@ -3793,13 +3757,13 @@ function ComposerInner({
     isClaudeEngine,
     isCodexEngineFamily,
     isSessionBusy,
-    session.id,
-    session.codexReasoningEffort,
-    session.claudeReasoningEffort,
-    sessionExecutionEngine,
-    onUpdateSessionCodexReasoningEffort,
-    onUpdateSessionClaudeReasoningEffort,
     _onCancel,
+    voiceBubblePhase,
+    voiceLevelRef,
+    silenceIdleSecondsLabel,
+    speechDictation.cancel,
+    speechDictation.finalizeSegment,
+    speechDictation.stop,
     speechDictation.engine,
     speechDictation.listening,
     speechDictation.supported,
@@ -3809,7 +3773,6 @@ function ComposerInner({
     speechMenuOpen,
     speechPolishing,
     speechPreviewText,
-    speechPrefs.autoSendEndingText,
     speechPrefs.sendMode,
     voiceSettingsPanel,
     compactFooterChrome,
@@ -3820,6 +3783,7 @@ function ComposerInner({
     session.repositoryPath,
     session.repositoryName,
   ]);
+  const renderSemiComposerConfigureArea = useCallback(() => semiConfigureArea, [semiConfigureArea]);
   const codexPersistentControl = useMemo(
     () => (
       <Checkbox
@@ -3874,24 +3838,9 @@ function ComposerInner({
     sessionExecutionEngine,
   ]);
 
-  const renderSemiComposerActionArea = useCallback(
-    ({ menuItem, className }: { menuItem: React.ReactNode[]; className: string }) => (
-      <div
-        className={`${className} app-claude-semi-footer-toolbar-right`}
-        onMouseDown={(e) => e.stopPropagation()}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {hudChrome ? (
-          <>
-            {hudLeadingActions}
-            {repositoryPickerSelect}
-            {hudBeforeSendActions}
-            {menuItem.map(node => isValidElement<{ title?: string; "aria-label"?: string }>(node) && node.key === "send"
-              ? cloneElement(node, { title: "发送（Enter）；Shift+Enter 换行", "aria-label": "发送消息（Enter）" }) : node)}
-            {hudTrailingActions}
-          </>
-        ) : (
-          <>
+  const semiRuntimeControls = useMemo(
+    () => hudChrome ? null : (
+      <>
         {conversationTarget?.footer}
         {!conversationTarget && composerFooterChrome.showComposerFooterRuntimeSettings ? (
           <ComposerRuntimeSettingsTrigger
@@ -3961,47 +3910,12 @@ function ComposerInner({
             {!conversationTarget ? reasoningControl : null}
           </>
         )}
-        {menuItem.map((node) => {
-          if (!(isValidElement<{ title?: string; "aria-label"?: string }>(node) && node.key === "send")) {
-            return node;
-          }
-          if (showActionStopButton) {
-            return (
-              <HoverHint key="stop" title="结束当前运行（会话消息区内 Esc）" placement="top">
-                <button
-                  type="button"
-                  className="semi-aiChatInput-footer-action-button app-claude-semi-footer-action-stop"
-                  aria-label="结束当前运行"
-                  onClick={() => _onCancel()}
-                >
-                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                    <rect x="4" y="4" width="16" height="16" rx="3" />
-                  </svg>
-                </button>
-              </HoverHint>
-            );
-          }
-          return cloneElement(node, {
-            title: canSteerSession && isSessionBusy
-              ? "排队发送（Enter）；立即发送（Tab）；Shift+Enter 换行"
-              : sessionExecutionEngine === "codex" || sessionExecutionEngine === "codex-rpc"
-                ? "发送（Enter / Tab）；Shift+Enter 换行"
-                : "发送（Enter）；Shift+Enter 换行",
-            "aria-label": "发送消息（Enter）",
-          });
-        })}
-          </>
-        )}
-      </div>
+      </>
     ),
     [
       isSessionBusy,
-      showActionStopButton,
-      _onCancel,
-      canSteerSession,
       codexPersistentControl,
       reasoningControl,
-      session.connectionKind,
       defaultConnectionKind,
       onSessionConnectionKindChange,
       sessionExecutionEngine,
@@ -4025,10 +3939,73 @@ function ComposerInner({
       conversationTarget,
       compactFooterChrome,
       hudChrome,
+    ],
+  );
+
+  const renderSemiComposerActionArea = useCallback(
+    ({ menuItem, className }: { menuItem: React.ReactNode[]; className: string }) => (
+      <div
+        className={`${className} app-claude-semi-footer-toolbar-right`}
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {hudChrome ? (
+          <>
+            {hudLeadingActions}
+            {repositoryPickerSelect}
+            {hudBeforeSendActions}
+            {menuItem.map(node => isValidElement<{ title?: string; "aria-label"?: string }>(node) && node.key === "send"
+              ? cloneElement(node, { title: "发送（Enter）；Shift+Enter 换行", "aria-label": "发送消息（Enter）" }) : node)}
+            {hudTrailingActions}
+          </>
+        ) : (
+          <>
+            {semiRuntimeControls}
+            {menuItem.map((node) => {
+              if (!(isValidElement<{ title?: string; "aria-label"?: string }>(node) && node.key === "send")) {
+                return node;
+              }
+              if (showActionStopButton) {
+                return (
+                  <HoverHint key="stop" title="结束当前运行（会话消息区内 Esc）" placement="top">
+                    <button
+                      type="button"
+                      className="semi-aiChatInput-footer-action-button app-claude-semi-footer-action-stop"
+                      aria-label="结束当前运行"
+                      onClick={() => _onCancel()}
+                    >
+                      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <rect x="4" y="4" width="16" height="16" rx="3" />
+                      </svg>
+                    </button>
+                  </HoverHint>
+                );
+              }
+              return cloneElement(node, {
+                title: canSteerSession && isSessionBusy
+                  ? "排队发送（Enter）；立即发送（Tab）；Shift+Enter 换行"
+                  : sessionExecutionEngine === "codex" || sessionExecutionEngine === "codex-rpc"
+                    ? "发送（Enter / Tab）；Shift+Enter 换行"
+                    : "发送（Enter）；Shift+Enter 换行",
+                "aria-label": "发送消息（Enter）",
+              });
+            })}
+          </>
+        )}
+      </div>
+    ),
+    [
+      semiRuntimeControls,
+      hudChrome,
       hudLeadingActions,
       hudBeforeSendActions,
       hudTrailingActions,
       repositoryPickerSelect,
+      showActionStopButton,
+      _onCancel,
+      canSteerSession,
+      isSessionBusy,
+      sessionExecutionEngine,
     ],
   );
 
@@ -4217,7 +4194,7 @@ function ComposerInner({
             sessionId={session.id}
             threadId={session.claudeSessionId}
             repositoryPath={session.repositoryPath}
-            sessionBusy={isSessionBusy}
+            sessionBusy={session.status === "running" || session.status === "connecting"}
             onResumeGoal={dispatchCodexGoalTurn}
           />
         </div>
@@ -4265,11 +4242,10 @@ function ComposerInner({
           {/* Semi AIChatInput（替换原 contentEditable app-claude-editor） */}
           <SemiConfigProvider locale={semiLocaleZhCN}>
             <div ref={shellRef} className="app-claude-semi-chat-input-wrap" style={{ width: "100%" }}>
-              <SlashPopover
+              <ComposerSlashPopover
                 conversationMode={Boolean(conversationTarget)}
                 surfaceRef={plainSurfaceRef}
-                trigger={trigger}
-                onDismiss={() => setTrigger({ mode: null, query: "", rect: null })}
+                triggers={triggers}
                 onSelect={() => {}}
                 repositoryPath={session.repositoryPath}
                 employeeOptions={employeeMentions}

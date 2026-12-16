@@ -656,38 +656,65 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
     return isFileEditorTabDirty(activeFileEditorTab, pending);
   }, [activeFileEditorTab, contentSyncVersion, paneIndex]);
 
+  const [dirtyOwner] = useState(() => Symbol("pane editor"));
+  const dirtyRootsRef = useRef(new Set<string>());
   useEffect(() => {
-    const rootPath = repositoryPath?.trim() ?? "";
-    if (!rootPath) {
-      return;
-    }
-    // 多 pane 下只取本 pane 的 tab 集合，dirty 标记按 rootPath 隔离。
-    const dirtyPaths = new Set<string>();
-    const tabs = fileEditorTabsRef.current.get(paneIndex) ?? [];
-    for (const tab of tabs) {
+    const groups = new Map<string, Set<string>>();
+    for (const tab of fileEditorTabs) {
+      const root = tab.rootPath.trim() || repositoryPath?.trim();
+      if (!root) continue;
       const pending = pendingTabContentRef.current.get(pendingKey(paneIndex, tab.relativePath));
-      if (isFileEditorTabDirty(tab, pending)) {
-        dirtyPaths.add(tab.relativePath);
-      }
+      if (!isFileEditorTabDirty(tab, pending)) continue;
+      const paths = groups.get(root) ?? new Set<string>();
+      paths.add(tab.relativePath);
+      groups.set(root, paths);
     }
-    setRepositoryEditorDirtyPaths(rootPath, dirtyPaths);
-  }, [repositoryPath, paneIndex, fileEditorTabs, contentSyncVersion]);
+    for (const root of dirtyRootsRef.current) {
+      if (!groups.has(root)) setRepositoryEditorDirtyPaths(root, new Set(), dirtyOwner);
+    }
+    for (const [root, paths] of groups) setRepositoryEditorDirtyPaths(root, paths, dirtyOwner);
+    dirtyRootsRef.current = new Set(groups.keys());
+  }, [repositoryPath, paneIndex, fileEditorTabs, contentSyncVersion, dirtyOwner]);
+
+  useEffect(() => () => {
+    for (const root of dirtyRootsRef.current) setRepositoryEditorDirtyPaths(root, new Set(), dirtyOwner);
+    dirtyRootsRef.current.clear();
+  }, [dirtyOwner]);
 
   const [repositoryBinaryPreview, setRepositoryBinaryPreview] = useState<RepositoryBinaryPreviewState | null>(null);
   const repositoryBinaryPreviewRef = useRef<RepositoryBinaryPreviewState | null>(null);
-  repositoryBinaryPreviewRef.current = repositoryBinaryPreview;
   const binaryPreviewSeqRef = useRef(0);
+
+  // Keep ownership synchronous: React may batch or skip state updaters during unmount.
+  const releaseBinaryPreview = useCallback(() => {
+    const prev = repositoryBinaryPreviewRef.current;
+    repositoryBinaryPreviewRef.current = null;
+    if (prev?.kind === "pdf" || prev?.kind === "audio" || prev?.kind === "video") {
+      URL.revokeObjectURL(prev.blobUrl);
+    }
+  }, []);
+
+  const replaceBinaryPreview = useCallback((next: RepositoryBinaryPreviewState | null) => {
+    releaseBinaryPreview();
+    repositoryBinaryPreviewRef.current = next;
+    setRepositoryBinaryPreview(next);
+  }, [releaseBinaryPreview]);
 
   const closeRepositoryBinaryPreview = useCallback(() => {
     binaryPreviewSeqRef.current += 1;
-    repositoryBinaryPreviewRef.current = null;
-    setRepositoryBinaryPreview((prev) => {
-      if (prev?.kind === "pdf" || prev?.kind === "audio" || prev?.kind === "video") {
-        URL.revokeObjectURL(prev.blobUrl);
+    replaceBinaryPreview(null);
+  }, [replaceBinaryPreview]);
+
+  useEffect(() => () => {
+    // The pane owns its tabs. A temporary unmount of the file surface alone keeps them alive.
+    binaryPreviewSeqRef.current += 1;
+    releaseBinaryPreview();
+    for (const tabs of fileEditorTabsRef.current.values()) {
+      for (const tab of tabs) {
+        if (tab.webPreview) destroyWebPreview(tab.webPreview.id);
       }
-      return null;
-    });
-  }, []);
+    }
+  }, [releaseBinaryPreview]);
 
   const openRepositoryBinaryPreview = useCallback(
     async (relativePath: string, options?: GitPanelOpenFileOptions) => {
@@ -701,13 +728,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
 
       if (isLegacyDocFilePath(relativePath)) {
         const nextState: RepositoryBinaryPreviewState = { kind: "doc", relativePath, absolutePath: absPath };
-        repositoryBinaryPreviewRef.current = nextState;
-        setRepositoryBinaryPreview((prev) => {
-          if (prev?.kind === "pdf" || prev?.kind === "audio" || prev?.kind === "video") {
-            URL.revokeObjectURL(prev.blobUrl);
-          }
-          return nextState;
-        });
+        replaceBinaryPreview(nextState);
         return;
       }
 
@@ -730,11 +751,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
             absolutePath: absPath,
             byteLen: stat.byteLen,
           };
-          repositoryBinaryPreviewRef.current = nextState;
-          setRepositoryBinaryPreview((prev) => {
-            if (prev?.kind === "pdf" || prev?.kind === "audio" || prev?.kind === "video") URL.revokeObjectURL(prev.blobUrl);
-            return nextState;
-          });
+          replaceBinaryPreview(nextState);
           return;
         }
         if (isImageFilePath(relativePath)) {
@@ -756,13 +773,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
             currentIndex,
             loading: false,
           };
-          repositoryBinaryPreviewRef.current = nextState;
-          setRepositoryBinaryPreview((prev) => {
-            if (prev?.kind === "pdf" || prev?.kind === "audio" || prev?.kind === "video") {
-              URL.revokeObjectURL(prev.blobUrl);
-            }
-            return nextState;
-          });
+          replaceBinaryPreview(nextState);
           return;
         }
         if (isPdfFilePath(relativePath)) {
@@ -772,13 +783,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
           const blob = new Blob([buf], { type: "application/pdf" });
           const blobUrl = URL.createObjectURL(blob);
           const nextState: RepositoryBinaryPreviewState = { kind: "pdf", relativePath, blobUrl };
-          repositoryBinaryPreviewRef.current = nextState;
-          setRepositoryBinaryPreview((prev) => {
-            if (prev?.kind === "pdf" || prev?.kind === "audio" || prev?.kind === "video") {
-              URL.revokeObjectURL(prev.blobUrl);
-            }
-            return nextState;
-          });
+          replaceBinaryPreview(nextState);
           return;
         }
         if (isDocxFilePath(relativePath)) {
@@ -793,13 +798,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
             FORBID_TAGS: ["style", "script"],
           });
           const nextState: RepositoryBinaryPreviewState = { kind: "docx", relativePath, html };
-          repositoryBinaryPreviewRef.current = nextState;
-          setRepositoryBinaryPreview((prev) => {
-            if (prev?.kind === "pdf" || prev?.kind === "audio" || prev?.kind === "video") {
-              URL.revokeObjectURL(prev.blobUrl);
-            }
-            return nextState;
-          });
+          replaceBinaryPreview(nextState);
         }
       } catch (error) {
         if (binaryPreviewSeqRef.current !== seq) return;
@@ -807,7 +806,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
         message.error(`预览失败：${toUiErrorMessage(error)}`);
       }
     },
-    [repositoryPath],
+    [repositoryPath, replaceBinaryPreview],
   );
 
   const navigateRepositoryImagePreview = useCallback(
@@ -831,8 +830,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
         currentIndex: nextIndex,
         loading: true,
       };
-      repositoryBinaryPreviewRef.current = pendingState;
-      setRepositoryBinaryPreview(pendingState);
+      replaceBinaryPreview(pendingState);
 
       try {
         const b64 = await readProjectRelativeFileBase64(rootPath, nextRelativePath);
@@ -843,21 +841,19 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
           src: `data:${mime};base64,${b64}`,
           loading: false,
         };
-        repositoryBinaryPreviewRef.current = loadedState;
-        setRepositoryBinaryPreview(loadedState);
+        replaceBinaryPreview(loadedState);
       } catch (error) {
         if (binaryPreviewSeqRef.current !== seq) return;
         const failedState: RepositoryBinaryPreviewState = {
           ...pendingState,
           loading: false,
         };
-        repositoryBinaryPreviewRef.current = failedState;
-        setRepositoryBinaryPreview(failedState);
+        replaceBinaryPreview(failedState);
         console.error("Repository sibling image preview failed:", error);
         message.error(`预览失败：${toUiErrorMessage(error)}`);
       }
     },
-    [repositoryPath],
+    [repositoryPath, replaceBinaryPreview],
   );
 
   const openRepositoryExternalFile = useCallback(
@@ -2489,18 +2485,6 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
         clearTimeout(refreshTimerRef.current);
         refreshTimerRef.current = null;
       }
-    },
-    [],
-  );
-
-  useEffect(
-    () => () => {
-      setRepositoryBinaryPreview((prev) => {
-        if (prev?.kind === "pdf" || prev?.kind === "audio" || prev?.kind === "video") {
-          URL.revokeObjectURL(prev.blobUrl);
-        }
-        return null;
-      });
     },
     [],
   );

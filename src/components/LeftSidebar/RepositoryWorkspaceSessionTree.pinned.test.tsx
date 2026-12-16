@@ -11,6 +11,7 @@ mock.module("../../hooks/useWorkspaceSidebarRowPreviewLimit", () => ({ useWorksp
 let preferences: Record<string, { pinned?: boolean }> = {};
 mock.module("../../stores/sidebarSessionPreferencesStore", () => ({
   useSidebarSessionPreferences: () => preferences,
+  resolveSidebarSessionTitle: (_preference: unknown, title: string) => title,
   sidebarSessionPreferenceKey: (_path: string, session: ClaudeSession) => session.id,
   updateSidebarSessionPreference: async () => {},
   getPinnedSidebarSessionIds: () => new Set(Object.entries(preferences).filter(([, v]) => v.pinned).map(([k]) => k)),

@@ -537,7 +537,11 @@ export function composerLocalSlashDispatchesTurn(
   return action === "set" || action === "resume";
 }
 
-function formatCodexGoalMarkdown(goal: CodexThreadGoal | null, heading: string): string {
+function formatCodexGoalMarkdown(
+  goal: CodexThreadGoal | null,
+  heading: string,
+  sessionRunning: boolean,
+): string {
   if (!goal) {
     return [
       `## ${heading}`,
@@ -551,7 +555,7 @@ function formatCodexGoalMarkdown(goal: CodexThreadGoal | null, heading: string):
     `## ${heading}`,
     "",
     `- 目标：${goal.objective}`,
-    `- 状态：${codexGoalStatusLabel(goal.status)}`,
+    `- 状态：${codexGoalStatusLabel(goal.status, sessionRunning)}`,
     `- Token：${formatCodexGoalTokens(goal)}`,
     `- 用时：${formatCodexGoalDuration(goal.timeUsedSeconds)}`,
     `- 线程：${goal.threadId || "（未绑定）"}`,
@@ -592,6 +596,7 @@ async function executeGoalCommand(
     return formatCodexGoalMarkdown(
       getCodexThreadGoalSnapshot(deps.sessionId),
       "Codex 持久目标",
+      sessionRunning,
     );
   }
   // 没有线程就不存在服务端目标；避免为查询/暂停/清除冷启动空线程。
@@ -613,7 +618,7 @@ async function executeGoalCommand(
   if (isQuery) {
     const goal = await getCodexThreadGoal(target);
     setCodexThreadGoalSnapshot(deps.sessionId, goal);
-    return formatCodexGoalMarkdown(goal, "Codex 持久目标");
+    return formatCodexGoalMarkdown(goal, "Codex 持久目标", sessionRunning);
   }
 
   if (command.action === "set") {
@@ -624,7 +629,7 @@ async function executeGoalCommand(
     if (sessionRunning && threadId) {
       const goal = await setCodexThreadGoal(target, { objective, status: "active" });
       setCodexThreadGoalSnapshot(deps.sessionId, goal);
-      return formatCodexGoalMarkdown(goal, GOAL_ACTION_HEADINGS.set);
+      return formatCodexGoalMarkdown(goal, GOAL_ACTION_HEADINGS.set, sessionRunning);
     }
     // 空闲态由 app-server 自动开启 turn，必须走正常回合链路才能把输出流进会话。
     if (!deps.startCodexGoal) {
@@ -655,7 +660,11 @@ async function executeGoalCommand(
           : { tokenBudget: command.tokenBudget ?? null };
   const goal = await setCodexThreadGoal(target, patch);
   setCodexThreadGoalSnapshot(deps.sessionId, goal);
-  return formatCodexGoalMarkdown(goal, GOAL_ACTION_HEADINGS[command.action] ?? "Codex 持久目标");
+  return formatCodexGoalMarkdown(
+    goal,
+    GOAL_ACTION_HEADINGS[command.action] ?? "Codex 持久目标",
+    sessionRunning,
+  );
 }
 
 export async function executeComposerLocalSlashCommand(

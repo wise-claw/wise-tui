@@ -24,7 +24,6 @@ export type ViewMode =
   | { kind: "workflows" }
   | { kind: "scheduled-tasks" }
   | { kind: "channels" }
-  | { kind: "writing" }
   | { kind: "cockpit"; hubPane?: CockpitHubPane }
   | { kind: "author"; pane: AuthorPane }
   | { kind: "inspect"; tool: InspectTool };

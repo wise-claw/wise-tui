@@ -15,6 +15,9 @@ mock.module("./appSettingsStore", () => ({
 
 import {
   loadWiseDefaultConfig,
+  loadOpenDirectoryShortcutFromStore,
+  saveOpenDirectoryShortcutToStore,
+  WISE_OPEN_DIRECTORY_SHORTCUT_CHANGED,
   loadDynamicIslandNotificationsFromStore,
   loadHudDetailsDefaultsFromStore,
   loadShowThinkingMessagesFromStore,
@@ -147,6 +150,31 @@ describe("wiseDefaultConfigStore", () => {
       showLeftSidebarMonitorPanel: false,
       monitorPanelPlacement: "left",
     });
+  });
+
+  test("directory shortcut is opt-in, normalized, persisted and cleared independently", async () => {
+    const settings = new Map([
+      [WISE_REQUIREMENTS_PANEL_DEFAULT_HIDDEN_MIGRATION_KEY, "1"],
+      [WISE_MONITOR_PANEL_DEFAULT_HIDDEN_MIGRATION_KEY, "1"],
+      [WISE_DEFAULT_CONFIG_KEY, JSON.stringify({
+        version: 1, connectionKind: "streaming", openInEditorShortcut: "Alt+KeyE",
+      })],
+    ]);
+    getAppSetting.mockImplementation(async (key: string) => settings.get(key) ?? null);
+    setAppSetting.mockImplementation(async (key: string, value: string) => { settings.set(key, value); });
+    const changes: string[] = [];
+    window.addEventListener(WISE_OPEN_DIRECTORY_SHORTCUT_CHANGED, (event) => {
+      changes.push((event as CustomEvent<{ chord: string }>).detail.chord);
+    });
+    expect(await loadOpenDirectoryShortcutFromStore()).toBe("");
+    await saveOpenDirectoryShortcutToStore(" option + keyd ");
+    await saveWiseDefaultConfig({ openInTerminalShortcut: "Alt+KeyT" });
+    expect(await loadOpenDirectoryShortcutFromStore()).toBe("Alt+KeyD");
+    await saveOpenDirectoryShortcutToStore("");
+    expect(await loadWiseDefaultConfig()).toMatchObject({
+      openDirectoryShortcut: "", openInEditorShortcut: "Alt+KeyE", openInTerminalShortcut: "Alt+KeyT",
+    });
+    expect(changes).toEqual(["Alt+KeyD", ""]);
   });
 
   test("load upgrades persisted oneshot default to streaming once", async () => {

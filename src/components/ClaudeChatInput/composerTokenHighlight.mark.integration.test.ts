@@ -12,6 +12,7 @@ const schema = new Schema({
     doc: { content: "block+" },
     paragraph: { group: "block", content: "inline*" },
     text: { group: "inline" },
+    pill: { group: "inline", inline: true, atom: true },
   },
   marks: {
     wiseComposerAtHighlight: {
@@ -23,6 +24,7 @@ const schema = new Schema({
       ],
     },
     wiseComposerSlashHighlight: {
+      inclusive: false,
       parseDOM: [{ tag: "span.app-composer-token-highlight--slash" }],
       toDOM: () => [
         "span",
@@ -99,5 +101,51 @@ describe("composer highlight mark sync", () => {
     };
     syncComposerHighlightMarksOnEditor(editor);
     expect(docHasAtHighlightMark(state)).toBe(true);
+  });
+});
+
+describe("incremental composer highlights", () => {
+  test("续写命令只标记新增字符，保留其他段落和原有提及", () => {
+    const first = schema.node("paragraph", null, [schema.text("@终端 说明")]);
+    let state = EditorState.create({
+      doc: schema.node("doc", null, [first, schema.node("paragraph", null, [schema.text("/h")])]),
+      plugins: [createComposerHighlightMarkSyncPlugin()],
+    });
+    state = state.apply(state.tr.insertText("e", state.doc.content.size - 1));
+    const pos = state.doc.content.size - 1;
+    const result = state.applyTransaction(state.tr.insertText("l", pos));
+    expect(result.state.doc.firstChild).toBe(state.doc.firstChild);
+    expect(result.state.doc.lastChild?.firstChild?.text).toBe("/hel");
+    expect(result.transactions).toHaveLength(2);
+    expect(result.transactions[1]!.steps.map(step => step.toJSON())).toEqual([
+      { stepType: "addMark", from: pos, to: pos + 1, mark: { type: "wiseComposerSlashHighlight" } },
+    ]);
+    expect(result.transactions[1]!.getMeta("addToHistory")).toBe(false);
+  });
+
+  test("删除一个触发符时只清理对应高亮", () => {
+    let state = EditorState.create({
+      doc: docFromPlain("@小王 处理 /help"),
+      plugins: [createComposerHighlightMarkSyncPlugin()],
+    });
+    state = state.apply(state.tr.insertText(" ", state.doc.content.size - 1));
+    state = state.apply(state.tr.delete(1, 2));
+    expect(docHasAtHighlightMark(state)).toBe(false);
+    expect(state.doc.firstChild?.child(1).text).toBe("/help");
+    expect(state.doc.firstChild?.child(1).marks[0]?.type.name).toBe("wiseComposerSlashHighlight");
+  });
+
+  test("代码引用和零宽字符后的中文提及仍映射到正确位置", () => {
+    const pill = schema.node("pill");
+    const paragraph = schema.node("paragraph", null, [pill, schema.text("\u200B@小明 你好")]);
+    let state = EditorState.create({
+      doc: schema.node("doc", null, [paragraph]),
+      plugins: [createComposerHighlightMarkSyncPlugin()],
+    });
+    state = state.apply(state.tr.insertText("！", state.doc.content.size - 1));
+    expect(state.doc.firstChild?.firstChild).toBe(pill);
+    expect(state.doc.firstChild?.child(2).text).toBe("@小明");
+    expect(state.doc.firstChild?.child(2).marks[0]?.type.name).toBe("wiseComposerAtHighlight");
+    expect(state.doc.firstChild?.lastChild?.marks).toHaveLength(0);
   });
 });

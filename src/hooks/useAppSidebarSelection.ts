@@ -1,7 +1,7 @@
-import { startTransition, useCallback, useEffect, useRef, type MutableRefObject, type RefObject } from "react";
+import { startTransition, useCallback, useEffect, useRef, useState, type MutableRefObject, type RefObject } from "react";
 import { message } from "antd";
 import type { ClaudeSession, ProjectItem, Repository } from "../types";
-import { prefetchRepositoryWorkspace } from "../services/repositoryWorkspacePrefetch";
+import { prefetchRepositoryFiles } from "../services/repositoryWorkspacePrefetch";
 import { migratePromptContextSessionKey } from "../components/ClaudeChatInput/prompt-context";
 import {
   releaseClaudeHostProcessesForProjectScope,
@@ -53,7 +53,7 @@ import {
   resolveNewSessionComposerDefaults,
   type NewSessionComposerPatch,
 } from "../utils/newSessionComposerDefaults";
-import type { SessionExecutionEngine } from "../constants/sessionExecutionEngine";
+import type { UseClaudeSessionsReturn } from "./useClaudeSessions.types";
 
 function promoteReusableEmptyMainSession(
   sessionId: string,
@@ -152,17 +152,7 @@ interface UseAppSidebarSelectionOptions {
   >;
   jumpToSessionWithRepository: (sessionId: string) => void;
   jumpToSessionWithRepositoryRef: MutableRefObject<(sessionId: string) => void>;
-  createSession: (
-    repositoryPath: string,
-    repositoryName: string,
-    opts?: {
-      skipActivate?: boolean;
-      initialModel?: string;
-      initialExecutionEngine?: SessionExecutionEngine;
-      immediateActivate?: boolean;
-      onBeforeActivate?: (newId: string) => void;
-    },
-  ) => Promise<string>;
+  createSession: UseClaudeSessionsReturn["createSession"];
   switchSession: (sessionId: string) => void;
   cancelSession: (sessionId: string) => void;
   reloadFullDiskTranscript: (sessionId: string) => Promise<void>;
@@ -210,7 +200,8 @@ export function useAppSidebarSelection({
   suppressProjectSelectToChatRef,
   onRestoreHistorySessionAsMainComplete,
 }: UseAppSidebarSelectionOptions) {
-  const sessionOwnerHintsRef = useRef(loadSessionOwnerHints());
+  const [initialOwnerHints] = useState(loadSessionOwnerHints);
+  const sessionOwnerHintsRef = useRef(initialOwnerHints);
   const tabsHydratedRef = useRef(tabsHydrated);
   tabsHydratedRef.current = tabsHydrated;
   const pendingEnsureAfterHydrationRef = useRef<
@@ -246,14 +237,22 @@ export function useAppSidebarSelection({
     const target = resolveSidebarSelectionTarget({ repository });
     // 成员仓不得优先激活嵌套 scope 带入的 Project 根会话，否则会跨仓共享绑定。
     const first = pickFirstRepositoryOwnedSidebarHistorySession(sessionsNow, target.path);
+    if (first?.messages.length) {
+      switchSessionIfNeeded(first.id);
+      return first.id;
+    }
     const mainOwnerPick = resolveMainOwnerAgentNameForRepositoryPath(repositories, target.path);
     const boundId = resolveBoundMainSessionId(
       target.path,
-      repositoryMainSessionBindings,
+      repositoryMainBindingsLatestRef.current,
       sessionsNow,
       mainOwnerPick,
     );
     const bound = boundId ? (sessionsNow.find((item) => item.id === boundId) ?? null) : null;
+    if (bound?.messages.length) {
+      switchSessionIfNeeded(bound.id);
+      return bound.id;
+    }
     const latestForRepo = pickSessionForRepositorySidebarSelect(
       sessionsNow,
       target.path,
@@ -289,15 +288,23 @@ export function useAppSidebarSelection({
     return sessionId;
   }
 
-  const ensureSessionInFlightRef = useRef<string | null>(null);
+  // 同一路径重复点击共享一次创建；A → B → A 也必须能区分两次 A。
+  const ensureSessionInFlightRef = useRef<{ key: string } | null>(null);
+  const cancelPendingSelection = useCallback(() => {
+    ensureSessionInFlightRef.current = null;
+    pendingEnsureAfterHydrationRef.current = null;
+  }, []);
+  useEffect(() => cancelPendingSelection, [cancelPendingSelection]);
 
   async function createAndBindRepositoryMainSession(
     repository: Repository,
     priorActiveId: string | null | undefined,
     opts?: { carryDraft?: boolean; reuseComposer?: boolean },
-  ): Promise<string> {
+  ): Promise<string | null> {
     const target = resolveSidebarSelectionTarget({ repository });
     const ownerName = resolveMainOwnerAgentNameForRepositoryPath(repositories, target.path);
+    const flight = ensureSessionInFlightRef.current;
+    const isCurrent = () => ensureSessionInFlightRef.current === flight;
     const composerOpts = opts?.reuseComposer
       ? { inheritEngine: true, persist: true }
       : { inheritEngine: false, persist: false };
@@ -318,6 +325,7 @@ export function useAppSidebarSelection({
         composerOpts,
       );
       // 复用旧空白标签时仍应顶到侧栏（与真正 createSession 的 Date.now() 一致）。
+      if (!isCurrent()) return null;
       promoteReusableEmptyMainSession(reusable.id, sessionsLatestRef, patch);
       switchSessionIfNeeded(reusable.id);
       // 与真正新建一致：延后清理僵尸宿主，勿在换绑时打断仍在执行的上一主会话。
@@ -337,14 +345,17 @@ export function useAppSidebarSelection({
       repository.executionEngine,
       composerOpts,
     );
+    if (!isCurrent()) return null;
     const id = await createSession(target.path, target.displayName, {
       immediateActivate: true,
+      shouldActivate: isCurrent,
       initialExecutionEngine: patch.executionEngine,
       ...(patch.model.trim() ? { initialModel: patch.model } : {}),
       onBeforeActivate: carryDraftFromId
         ? (newId) => migratePromptContextSessionKey(carryDraftFromId, newId)
         : undefined,
     });
+    if (!isCurrent()) return null;
     void bindRepositoryMainSession(target.path, id, { deferHostRelease: true });
     scheduleReleaseScopedClaudeHostsBeforeNewMain({
       kind: "repository",
@@ -365,6 +376,8 @@ export function useAppSidebarSelection({
       message.warning("该 Workspace 缺少根目录，请先配置 rootPath");
       return null;
     }
+    const flight = ensureSessionInFlightRef.current;
+    const isCurrent = () => ensureSessionInFlightRef.current === flight;
     const composerOpts = opts?.reuseComposer
       ? { inheritEngine: true, persist: true }
       : { inheritEngine: false, persist: false };
@@ -380,6 +393,7 @@ export function useAppSidebarSelection({
         null,
         composerOpts,
       );
+      if (!isCurrent()) return null;
       promoteReusableEmptyMainSession(reusable.id, sessionsLatestRef, patch);
       switchSessionIfNeeded(reusable.id);
       void bindRepositoryMainSession(projectMainSessionBindingKey(project.id), reusable.id, {
@@ -400,14 +414,17 @@ export function useAppSidebarSelection({
       null,
       composerOpts,
     );
+    if (!isCurrent()) return null;
     const id = await createSession(anchor.path, anchor.displayName, {
       immediateActivate: true,
+      shouldActivate: isCurrent,
       initialExecutionEngine: patch.executionEngine,
       ...(patch.model.trim() ? { initialModel: patch.model } : {}),
       onBeforeActivate: carryDraftFromId
         ? (newId) => migratePromptContextSessionKey(carryDraftFromId, newId)
         : undefined,
     });
+    if (!isCurrent()) return null;
     void bindRepositoryMainSession(projectMainSessionBindingKey(project.id), id, {
       deferHostRelease: true,
     });
@@ -431,7 +448,7 @@ export function useAppSidebarSelection({
       const projectBindingKey = projectMainSessionBindingKey(project.id);
       const boundId = resolveBoundMainSessionId(
         projectBindingKey,
-        repositoryMainSessionBindings,
+        repositoryMainBindingsLatestRef.current,
         sessionsNow,
         null,
       );
@@ -464,9 +481,10 @@ export function useAppSidebarSelection({
   async function ensureRepositoryMainSession(repository: Repository): Promise<string | null> {
     const target = resolveSidebarSelectionTarget({ repository });
     const flightKey = `repo:${target.path}`;
-    if (ensureSessionInFlightRef.current === flightKey) {
+    if (ensureSessionInFlightRef.current?.key === flightKey) {
       return null;
     }
+    ensureSessionInFlightRef.current = null;
     const existing = bindRepositoryMainSessionTarget(repository);
     if (existing) {
       return existing;
@@ -476,14 +494,15 @@ export function useAppSidebarSelection({
     if (!tabsHydratedRef.current) {
       return null;
     }
-    ensureSessionInFlightRef.current = flightKey;
+    const flight = { key: flightKey };
+    ensureSessionInFlightRef.current = flight;
     try {
       return await createAndBindRepositoryMainSession(
         repository,
         activeSessionIdLatestRef.current,
       );
     } finally {
-      if (ensureSessionInFlightRef.current === flightKey) {
+      if (ensureSessionInFlightRef.current === flight) {
         ensureSessionInFlightRef.current = null;
       }
     }
@@ -496,9 +515,10 @@ export function useAppSidebarSelection({
       message.warning("该 Workspace 缺少根目录，请先配置 rootPath");
       return null;
     }
-    if (ensureSessionInFlightRef.current === flightKey) {
+    if (ensureSessionInFlightRef.current?.key === flightKey) {
       return null;
     }
+    ensureSessionInFlightRef.current = null;
     const existing = bindProjectMainSessionTarget(project);
     if (existing) {
       return existing;
@@ -506,11 +526,12 @@ export function useAppSidebarSelection({
     if (!tabsHydratedRef.current) {
       return null;
     }
-    ensureSessionInFlightRef.current = flightKey;
+    const flight = { key: flightKey };
+    ensureSessionInFlightRef.current = flight;
     try {
       return await createAndBindProjectMainSession(project, activeSessionIdLatestRef.current);
     } finally {
-      if (ensureSessionInFlightRef.current === flightKey) {
+      if (ensureSessionInFlightRef.current === flight) {
         ensureSessionInFlightRef.current = null;
       }
     }
@@ -527,6 +548,7 @@ export function useAppSidebarSelection({
       });
     }
     if (shouldSidebarRepositorySelectOnlyUpdateFocus(repository, projects)) {
+      cancelPendingSelection();
       return switchRepositoryDisplaySession(repository);
     }
     return ensureRepositoryMainSession(repository);
@@ -614,10 +636,11 @@ export function useAppSidebarSelection({
   async function handleManualNewRepositorySession(repository: Repository): Promise<void> {
     const target = resolveSidebarSelectionTarget({ repository });
     const flightKey = `manual-new-repo:${target.path}`;
-    if (ensureSessionInFlightRef.current === flightKey) {
+    if (ensureSessionInFlightRef.current?.key === flightKey) {
       return;
     }
-    ensureSessionInFlightRef.current = flightKey;
+    const flight = { key: flightKey };
+    ensureSessionInFlightRef.current = flight;
     try {
       startTransition(() => {
         viewMode.enter({ kind: "chat" });
@@ -627,9 +650,9 @@ export function useAppSidebarSelection({
         activeSessionIdLatestRef.current,
         { carryDraft: true, reuseComposer: true },
       );
-      jumpToSessionWithRepository(id);
+      if (id && ensureSessionInFlightRef.current === flight) jumpToSessionWithRepository(id);
     } finally {
-      if (ensureSessionInFlightRef.current === flightKey) {
+      if (ensureSessionInFlightRef.current === flight) {
         ensureSessionInFlightRef.current = null;
       }
     }
@@ -646,10 +669,11 @@ export function useAppSidebarSelection({
       return;
     }
     const flightKey = `manual-new-project:${project.id}:${anchor.path}`;
-    if (ensureSessionInFlightRef.current === flightKey) {
+    if (ensureSessionInFlightRef.current?.key === flightKey) {
       return;
     }
-    ensureSessionInFlightRef.current = flightKey;
+    const flight = { key: flightKey };
+    ensureSessionInFlightRef.current = flight;
     try {
       const isStandaloneTrellisProject = project.id.startsWith("repo:");
       startTransition(() => {
@@ -669,11 +693,11 @@ export function useAppSidebarSelection({
         carryDraft: true,
         reuseComposer: true,
       });
-      if (id) {
+      if (id && ensureSessionInFlightRef.current === flight) {
         jumpToSessionWithRepository(id);
       }
     } finally {
-      if (ensureSessionInFlightRef.current === flightKey) {
+      if (ensureSessionInFlightRef.current === flight) {
         ensureSessionInFlightRef.current = null;
       }
     }
@@ -682,6 +706,7 @@ export function useAppSidebarSelection({
   const handleSidebarRepositorySelect = useCallback(
     (repositoryId: number | null) => {
       if (repositoryId == null) {
+        cancelPendingSelection();
         setActiveRepositoryId(null);
         return;
       }
@@ -691,11 +716,10 @@ export function useAppSidebarSelection({
       }
       void openRepositoryMainSession(repository, { enterChat: false });
     },
-    [repositories, setActiveRepositoryId, setActiveRepositoryWithOwner],
+    [cancelPendingSelection, projects, repositories, setActiveRepositoryId, setActiveRepositoryWithOwner],
   );
 
   const startupFirstProjectRepoSessionAppliedRef = useRef(false);
-  const sidebarSelectionEpochRef = useRef(0);
 
   const handlePickedActiveRepositoryForCurrentPane = useCallback(
     (repositoryId: number) => {
@@ -717,7 +741,7 @@ export function useAppSidebarSelection({
     (repositoryId: number | null) => {
       if (repositoryId == null) {
         startTransition(() => {
-          if (viewMode.isCockpit || viewMode.isAuthor || viewMode.isInspect || viewMode.isWriting) {
+          if (viewMode.isCockpit || viewMode.isAuthor || viewMode.isInspect) {
             viewMode.back();
           }
         });
@@ -731,32 +755,18 @@ export function useAppSidebarSelection({
       // 左侧工作区只驱动第一屏，各分屏自己的仓库选择器仍按当前屏处理。
       markPaneActive(0);
       requestPaneCenterView(0, "messages");
-      const leavingOverlay = viewMode.isCockpit || viewMode.isAuthor || viewMode.isInspect || viewMode.isWriting;
-      prefetchRepositoryWorkspace(repository.path);
-      if (
-        !leavingOverlay &&
-        viewMode.isChat &&
-        activeRepositoryId === repositoryId &&
-        activeWorkspaceFocus !== "project"
-      ) {
-        if (shouldSidebarRepositorySelectOnlyUpdateFocus(repository, projects)) {
-          switchRepositoryDisplaySession(repository);
-          return;
+      const leavingOverlay = viewMode.isCockpit || viewMode.isAuthor || viewMode.isInspect;
+      prefetchRepositoryFiles(repository.path);
+      if (leavingOverlay || !viewMode.isChat || activeRepositoryId !== repositoryId || activeWorkspaceFocus === "project") {
+        setActiveRepositoryWithOwner(repository.id);
+        if (leavingOverlay) {
+          viewMode.back();
+        } else if (!viewMode.isChat) {
+          viewMode.enter({ kind: "chat" });
         }
-        if (!tabsHydratedRef.current) {
-          pendingEnsureAfterHydrationRef.current = { kind: "repository", repositoryId: repository.id };
-        }
-        void ensureRepositoryMainSession(repository);
-        return;
-      }
-      ++sidebarSelectionEpochRef.current;
-      setActiveRepositoryWithOwner(repository.id);
-      if (leavingOverlay) {
-        viewMode.back();
-      } else if (!viewMode.isChat) {
-        viewMode.enter({ kind: "chat" });
       }
       if (shouldSidebarRepositorySelectOnlyUpdateFocus(repository, projects)) {
+        cancelPendingSelection();
         switchRepositoryDisplaySession(repository);
         return;
       }
@@ -769,6 +779,7 @@ export function useAppSidebarSelection({
     [
       activeRepositoryId,
       activeWorkspaceFocus,
+      cancelPendingSelection,
       handleSidebarRepositorySelect,
       projects,
       repositories,
@@ -863,10 +874,10 @@ export function useAppSidebarSelection({
       }
       markPaneActive(0);
       requestPaneCenterView(0, "messages");
-      const leavingOverlay = viewMode.isAuthor || viewMode.isInspect || viewMode.isCockpit || viewMode.isWriting;
+      const leavingOverlay = viewMode.isAuthor || viewMode.isInspect || viewMode.isCockpit;
       const anchor = resolveProjectMainSessionAnchor(project, repositories);
       if (anchor.path) {
-        prefetchRepositoryWorkspace(anchor.path);
+        prefetchRepositoryFiles(anchor.path);
       }
       if (
         !leavingOverlay &&
@@ -876,7 +887,6 @@ export function useAppSidebarSelection({
       ) {
         return;
       }
-      const selectionEpoch = ++sidebarSelectionEpochRef.current;
       setActiveProjectId(projectId);
       if (leavingOverlay) {
         startTransition(() => viewMode.back());
@@ -884,9 +894,6 @@ export function useAppSidebarSelection({
         startTransition(() => {
           viewMode.enter({ kind: "chat" });
         });
-      }
-      if (sidebarSelectionEpochRef.current !== selectionEpoch) {
-        return;
       }
       if (!tabsHydratedRef.current) {
         pendingEnsureAfterHydrationRef.current = { kind: "project", projectId: project.id };
@@ -906,12 +913,13 @@ export function useAppSidebarSelection({
 
   const jumpToSessionLeavingMcpHub = useCallback(
     (sessionId: string) => {
-      viewMode.enter({ kind: "chat" });
+      cancelPendingSelection();
+      if (!viewMode.isChat) viewMode.enter({ kind: "chat" });
       markPaneActive(0);
       requestPaneCenterView(0, "messages");
       jumpToSessionWithRepository(sessionId);
     },
-    [jumpToSessionWithRepository, viewMode],
+    [cancelPendingSelection, jumpToSessionWithRepository, viewMode],
   );
 
   async function openProjectMainSession(project: ProjectItem): Promise<string | null> {
@@ -969,20 +977,17 @@ export function useAppSidebarSelection({
         message.warning("无法恢复：会话缺少仓库路径");
         return;
       }
+      cancelPendingSelection();
       viewMode.enter({ kind: "chat" });
-      await bindRepositoryMainSessionRef.current(target.repositoryPath, target.id);
+      const binding = bindRepositoryMainSessionRef.current(target.repositoryPath, target.id);
       jumpToSessionWithRepositoryRef.current(target.id);
-      if (target.claudeSessionId?.trim() || target.id.trim()) {
-        try {
-          await reloadFullDiskTranscript(target.id);
-        } catch {
-          /* 落盘略晚时不阻断恢复 */
-        }
-      }
       onRestoreHistorySessionAsMainComplete?.();
+      // 抽屉立即关闭，完整历史在后台对齐，保留调用方可等待的完成语义。
+      await Promise.all([binding, reloadFullDiskTranscript(target.id).catch(() => {})]);
     },
     [
       bindRepositoryMainSessionRef,
+      cancelPendingSelection,
       jumpToSessionWithRepositoryRef,
       onRestoreHistorySessionAsMainComplete,
       reloadFullDiskTranscript,

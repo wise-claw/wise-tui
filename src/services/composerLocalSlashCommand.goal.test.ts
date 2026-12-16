@@ -76,9 +76,16 @@ describe("/goal 命令执行", () => {
   test("status 读取服务端目标并投影到 per-tab store", async () => {
     const result = await run("/goal status");
     expect(result).toContain("完成登录页");
-    expect(result).toContain("进行中");
+    expect(result).toContain("待继续");
     expect(result).toContain("50,000");
     expect(getCodexThreadGoalSnapshot("tab-1")?.objective).toBe("完成登录页");
+  });
+
+  test("只有正在执行的 active 目标才显示进行中", async () => {
+    const result = await run("/goal status", {
+      session: { id: "tab-1", executionEngine: "codex-rpc", claudeSessionId: "thr-1", status: "running" },
+    });
+    expect(result).toContain("进行中");
   });
 
   test("尚无线程时 status 用本地投影回答，不冷启动 app-server", async () => {

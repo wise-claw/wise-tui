@@ -214,10 +214,25 @@ export function createDiagnosticsStore({ maxEventsPerPage = DEFAULT_MAX_EVENTS }
   let contextInitInstalled = false;
   /** @type {Map<unknown, Array<any>>} */
   const eventsByPage = new Map();
-  /** @type {Set<unknown>} */
-  const consoleAttachedPages = new Set();
-  /** @type {Set<unknown>} */
-  const injectedPages = new Set();
+  // Stagehand v4 returns a subscription asynchronously. Playwright-style pages
+  // instead require the exact callback passed to on() when detaching.
+  const pages = new Map();
+
+  function invalidate(key) {
+    const state = pages.get(key);
+    pages.delete(key);
+    eventsByPage.delete(key);
+    state?.detach?.();
+  }
+
+  function disposeConsole(page, listener, subscription) {
+    try {
+      const result = typeof subscription?.unsubscribe === "function"
+        ? subscription.unsubscribe()
+        : (page.off ?? page.removeListener)?.call(page, "console", listener);
+      Promise.resolve(result).catch(() => {});
+    } catch { /* page may have already closed */ }
+  }
 
   function record(key, ev) {
     if (!ev || typeof ev !== "object") return;
@@ -232,7 +247,7 @@ export function createDiagnosticsStore({ maxEventsPerPage = DEFAULT_MAX_EVENTS }
 
   function ingestDrained(key, drained) {
     if (!Array.isArray(drained) || drained.length === 0) return;
-    const hasNativeConsole = consoleAttachedPages.has(key);
+    const hasNativeConsole = pages.get(key)?.attached;
     for (const ev of drained) {
       // Avoid duplicating console.error if native page.on('console') is already capturing it.
       if (hasNativeConsole && ev?.kind === "console-error" && ev?.source === "shim") continue;
@@ -254,23 +269,31 @@ export function createDiagnosticsStore({ maxEventsPerPage = DEFAULT_MAX_EVENTS }
 
     async ensurePage(page, key, { force = false } = {}) {
       if (!page) return;
-      if (!consoleAttachedPages.has(key) && typeof page.on === "function") {
-        consoleAttachedPages.add(key);
+      const state = pages.get(key) ?? { attached: false, injected: false };
+      pages.set(key, state);
+      if (!state.attached && typeof page.on === "function") {
+        state.attached = true;
+        const listener = (ev) => {
+          if (pages.get(key) !== state) return;
+          const formatted = formatConsoleEvent(ev);
+          if (formatted) record(key, formatted);
+        };
         try {
-          page.on("console", (ev) => {
-            const formatted = formatConsoleEvent(ev);
-            if (formatted) record(key, formatted);
-          });
+          const subscription = await page.on("console", listener);
+          const detach = () => disposeConsole(page, listener, subscription);
+          if (pages.get(key) !== state) return detach();
+          state.detach = detach;
         } catch {
-          consoleAttachedPages.delete(key);
+          if (pages.get(key) !== state) return;
+          state.attached = false;
         }
       }
       // When context.addInitScript is active, every document already installs the shim on load.
       // Avoid a redundant page.evaluate round-trip on every single click/fill/press action.
-      if (typeof page.evaluate === "function" && (force || (!contextInitInstalled && !injectedPages.has(key)))) {
+      if (typeof page.evaluate === "function" && (force || (!contextInitInstalled && !state.injected))) {
         try {
           await page.evaluate(DIAGNOSTICS_INIT_SCRIPT);
-          injectedPages.add(key);
+          state.injected = true;
         } catch {
           // best-effort injection
         }
@@ -278,15 +301,17 @@ export function createDiagnosticsStore({ maxEventsPerPage = DEFAULT_MAX_EVENTS }
     },
 
     markNavigated(key) {
-      injectedPages.delete(key);
+      const state = pages.get(key);
+      if (state) state.injected = false;
     },
 
     async drainPage(page, key) {
       if (!page || typeof page.evaluate !== "function") return;
+      const state = pages.get(key);
       const drained = await page
         .evaluate("typeof window.__wiseDiagDrain === 'function' ? window.__wiseDiagDrain() : []")
         .catch(() => []);
-      ingestDrained(key, drained);
+      if (pages.get(key) === state) ingestDrained(key, drained);
     },
 
     /**
@@ -295,13 +320,14 @@ export function createDiagnosticsStore({ maxEventsPerPage = DEFAULT_MAX_EVENTS }
      */
     async drainAndReadMeta(page, key) {
       if (!page || typeof page.evaluate !== "function") return null;
+      const state = pages.get(key);
       const payload = await page
         .evaluate(
           "(function(){ return { url: String(location.href || ''), title: String(document.title || ''), diag: typeof window.__wiseDiagDrain === 'function' ? window.__wiseDiagDrain() : [] }; })()",
         )
         .catch(() => null);
       if (!payload || typeof payload !== "object") return null;
-      ingestDrained(key, payload.diag);
+      if (pages.get(key) === state) ingestDrained(key, payload.diag);
       return {
         url: typeof payload.url === "string" && payload.url ? payload.url : null,
         title: typeof payload.title === "string" ? payload.title : null,
@@ -338,17 +364,17 @@ export function createDiagnosticsStore({ maxEventsPerPage = DEFAULT_MAX_EVENTS }
 
     record,
 
-    invalidate(key) {
-      eventsByPage.delete(key);
-      consoleAttachedPages.delete(key);
-      injectedPages.delete(key);
+    invalidate,
+
+    retainPages(live) {
+      for (const key of pages.keys()) if (!live.has(key)) invalidate(key);
+      for (const key of eventsByPage.keys()) if (!live.has(key)) eventsByPage.delete(key);
     },
 
     clear() {
       contextInitInstalled = false;
+      for (const key of pages.keys()) invalidate(key);
       eventsByPage.clear();
-      consoleAttachedPages.clear();
-      injectedPages.clear();
     },
   };
 }

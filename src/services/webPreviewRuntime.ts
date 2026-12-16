@@ -75,6 +75,16 @@ function isMissingWebPreviewError(error: unknown): boolean {
 }
 
 const entries = new Map<string, RuntimeEntry>();
+// A remounted surface can reuse the label while a previous native create/close is in flight.
+const pendingNativeChanges = new Map<string, Promise<void>>();
+
+function trackNativeChange(tabId: string, change: Promise<void>): Promise<void> {
+  const pending = change.finally(() => {
+    if (pendingNativeChanges.get(tabId) === pending) pendingNativeChanges.delete(tabId);
+  });
+  pendingNativeChanges.set(tabId, pending);
+  return pending;
+}
 let initPromise: Promise<void> | null = null;
 /** 应用级浮层（Modal / Drawer / Dropdown …）打开时临时隐藏所有预览，避免原生层遮挡。 */
 let overlayOpen = false;
@@ -113,7 +123,7 @@ function getOrCreateEntry(tabId: string): RuntimeEntry {
 }
 
 function applyVisibility(entry: RuntimeEntry): void {
-  if (!entry.created) return;
+  if (!entry.created || entries.get(entry.tabId) !== entry) return;
   const boundsOk =
     entry.bounds != null && entry.bounds.width >= 1 && entry.bounds.height >= 1;
   const desired = entry.wantVisible && !overlayOpen && boundsOk;
@@ -356,8 +366,9 @@ export async function ensureWebPreview(
   if (!isWebPreviewRuntimeAvailable()) {
     throw new Error("网页预览仅在桌面应用内可用");
   }
-  await ensureRuntimeInitialized();
   const entry = getOrCreateEntry(tabId);
+  await ensureRuntimeInitialized();
+  if (entries.get(tabId) !== entry) return;
   syncOverlayGuard();
   entry.bounds = bounds;
   if (initialUrl) {
@@ -377,12 +388,21 @@ export async function ensureWebPreview(
       return;
     } catch (error) {
       if (!isMissingWebPreviewError(error)) throw error;
+      if (entries.get(tabId) !== entry) return;
       // 底层原生子 webview 已被关闭或回收：自动降级走重建路径而非卡死在错误态。
       entry.created = false;
       entry.lastSentVisible = null;
     }
   }
-  await invoke("web_preview_create", {
+  while (pendingNativeChanges.has(tabId)) {
+    await pendingNativeChanges.get(tabId)?.catch(() => {});
+    if (entries.get(tabId) !== entry) return;
+    if (entry.created) {
+      setWebPreviewBounds(tabId, bounds);
+      return;
+    }
+  }
+  await trackNativeChange(tabId, invoke("web_preview_create", {
     windowLabel: entry.windowLabel,
     label: entry.label,
     url: initialUrl,
@@ -391,15 +411,16 @@ export async function ensureWebPreview(
     width: Math.max(bounds.width, 1),
     height: Math.max(bounds.height, 1),
     dark: getAppThemeState().dark,
-  });
-  // 若创建期间 tab 已被销毁，立刻关闭刚建出的原生子 webview，避免孤儿 webview 常驻。
-  if (entries.get(tabId) !== entry) {
-    void invoke("web_preview_close", { label: entry.label }).catch(() => {});
-    return;
-  }
-  entry.created = true;
-  entry.lastSentVisible = null;
-  applyVisibility(entry);
+  }).then(async () => {
+    // 等待孤儿 webview 关闭后再允许同名标签重建，避免误关新实例。
+    if (entries.get(tabId) !== entry) {
+      await invoke("web_preview_close", { label: entry.label }).catch(() => {});
+      return;
+    }
+    entry.created = true;
+    entry.lastSentVisible = null;
+    applyVisibility(entry);
+  }));
 }
 
 export function setWebPreviewBounds(tabId: string, bounds: WebPreviewBounds): void {
@@ -475,6 +496,7 @@ export async function navigateWebPreview(tabId: string, url: string): Promise<vo
     await invoke("web_preview_navigate", { label: entry.label, url });
   } catch (error) {
     if (!isMissingWebPreviewError(error)) throw error;
+    if (entries.get(tabId) !== entry) return;
     entry.created = false;
     entry.lastSentVisible = null;
     await ensureWebPreview(tabId, url, entry.bounds ?? FALLBACK_RECREATE_BOUNDS);
@@ -505,6 +527,7 @@ export async function reloadWebPreview(tabId: string, fallbackUrl?: string): Pro
     await invoke("web_preview_reload", { label: entry.label });
   } catch (error) {
     if (!isMissingWebPreviewError(error) || !recreateUrl) throw error;
+    if (entries.get(tabId) !== entry) return;
     entry.created = false;
     entry.lastSentVisible = null;
     await ensureWebPreview(tabId, recreateUrl, entry.bounds ?? FALLBACK_RECREATE_BOUNDS);
@@ -552,7 +575,7 @@ export function destroyWebPreview(tabId: string): void {
   entry.listeners.clear();
   syncOverlayGuard();
   if (!entry.created) return;
-  void invoke("web_preview_close", { label: entry.label }).catch(() => {});
+  void trackNativeChange(tabId, invoke<void>("web_preview_close", { label: entry.label })).catch(() => {});
 }
 
 /**

@@ -111,6 +111,8 @@ export interface UseClaudeSessionsReturn {
       connectionKind?: ClaudeSessionConnectionKind;
       /** 用户显式「新建会话」：立即切标签，避免 startTransition 延迟导致误以为点击无效 */
       immediateActivate?: boolean;
+      /** 读取偏好、迁移草稿期间可能已选中另一个仓库。 */
+      shouldActivate?: () => boolean;
       /** 初始模型；提供后跳过异步读取全局档案/仓库默认模型，用于多屏保留窗格模型。 */
       initialModel?: string;
       /** 标签级执行引擎（如 `@Codex RPC` 新建会话）；覆盖仓库默认。 */

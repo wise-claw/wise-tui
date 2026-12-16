@@ -782,6 +782,18 @@ pub(crate) fn start_git_watcher(
                 if !is_relevant {
                     return;
                 }
+                let paths_changed = event.kind.is_create()
+                    || event.kind.is_remove()
+                    || matches!(
+                        event.kind,
+                        notify::EventKind::Modify(notify::event::ModifyKind::Name(_))
+                    );
+                // Ignore Git's own temporary lock files during status refreshes.
+                if paths_changed && event.paths.iter().any(|path| {
+                    !path.iter().any(|part| part == ".git")
+                }) {
+                    crate::repository_files::invalidate_search_index();
+                }
                 for watch_path in &event.paths {
                     for (target_path, repo_path) in &watch_targets_for_emit {
                         if watch_path.starts_with(target_path) {

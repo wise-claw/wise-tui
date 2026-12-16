@@ -113,6 +113,27 @@ pub fn guard_protected_app(
     Ok(())
 }
 
+/// An app hint can be absent or stale. Check the actual owner of the resolved
+/// window before capture or input, including after window recovery.
+pub(super) fn guard_resolved_process(config: &ComputerUseConfig, pid: i64) -> Result<(), String> {
+    if !config.safety_guard_enabled {
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::NSRunningApplication;
+        let pid = i32::try_from(pid).ok().filter(|p| *p > 0).ok_or("桌面目标进程无效")?;
+        if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
+            let name = app.localizedName().map(|s| s.to_string());
+            let bundle = app.bundleIdentifier().map(|s| s.to_string());
+            guard_protected_app(config, name.as_deref(), bundle.as_deref())?;
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = pid;
+    Ok(())
+}
+
 fn match_high_risk_label(label: &str) -> Option<&'static str> {
     let lower = label.trim().to_ascii_lowercase();
     if lower.is_empty() {
@@ -169,6 +190,8 @@ fn detect_high_risk_key_chord(keys: &[String]) -> Option<String> {
 /// Inspects a single `BatchStep` for destructive/irreversible patterns.
 pub fn detect_high_risk_step(step: &BatchStep) -> Option<String> {
     match step {
+        BatchStep::SetChecked(target) => match_high_risk_label(&target.name)
+            .map(|pat| format!("更改高风险复选框「{}」（命中规则：{pat}）", target.name)),
         BatchStep::Click { name, .. }
         | BatchStep::DoubleClick { name, .. }
         | BatchStep::TripleClick { name, .. }
@@ -207,11 +230,56 @@ pub fn detect_high_risk_step(step: &BatchStep) -> Option<String> {
     }
 }
 
+pub(super) fn guard_click_label(step: &BatchStep, label: &str, idx: usize) -> Result<(), String> {
+    if matches!(
+        step,
+        BatchStep::Click { .. }
+            | BatchStep::DoubleClick { .. }
+            | BatchStep::RightClick { .. }
+            | BatchStep::TripleClick { .. }
+    ) && match_high_risk_label(label).is_some()
+    {
+        return Err(format!(
+            "[SAFETY_GUARD_CONFIRMATION_REQUIRED] 第 {} 步目标「{label}」需要用户确认。",
+            idx + 1
+        ));
+    }
+    Ok(())
+}
+
 /// Runs deterministic code-level safety checks before executing a `desktop_act_batch` request.
 pub fn guard_batch_safety(
     config: &ComputerUseConfig,
     req: &BatchActionRequest,
 ) -> Result<(), String> {
+    // Validate the full request before any earlier step or workflow stage
+    // commits. Disabling content guards does not change the action contract.
+    for step in &req.steps {
+        if let BatchStep::ScrollTo(target) = step {
+            if !cfg!(target_os = "macos") || !config.native_ax_actions {
+                return Err("精确滚动需要启用 macOS 原生控件操作。".into());
+            }
+            if !(0.0..=100.0).contains(&target.percent) || target.duration_ms > 10_000
+                || target.name.as_deref().is_some_and(|name| {
+                    name.trim().is_empty() || name.contains('\0') || name.len() > 4096
+                })
+            {
+                return Err("scroll_to 需要 0 到 100 的百分比、有效区域名称和不超过 10000 毫秒的时长。".into());
+            }
+        }
+        if let BatchStep::SetChecked(target) = step {
+            if !cfg!(target_os = "macos") || !config.native_ax_actions {
+                return Err("设置复选框状态需要启用 macOS 原生控件操作。".into());
+            }
+            if target.name.trim().is_empty() || target.name.contains('\0') || target.name.len() > 4096
+                || target.role.as_deref().is_some_and(|r| {
+                    !r.eq_ignore_ascii_case("checkbox") && !r.eq_ignore_ascii_case("AXCheckBox")
+                })
+            {
+                return Err("set_checked 需要唯一的复选框名称，角色只能是 checkbox。".into());
+            }
+        }
+    }
     if !config.safety_guard_enabled {
         return Ok(());
     }
@@ -230,6 +298,13 @@ pub fn guard_batch_safety(
     }
 
     for (idx, step) in req.steps.iter().enumerate() {
+        if let BatchStep::Click {
+            fallback_visual_target: Some(label),
+            ..
+        } = step
+        {
+            guard_click_label(step, label, idx)?;
+        }
         if let Some(reason) = detect_high_risk_step(step) {
             return Err(format!(
                 "[SAFETY_GUARD_CONFIRMATION_REQUIRED] 第 {} 步触发代码级高风险拦截：{}。请先向用户明确说明该不可逆操作并获得确认后，再携带 `confirmHighRisk: true` 重新调用。",
@@ -247,6 +322,59 @@ mod tests {
 
     fn sample_config() -> ComputerUseConfig {
         ComputerUseConfig::default()
+    }
+
+    #[test]
+    fn scroll_to_rejects_bad_ranges_and_mixed_selectors_before_dispatch() {
+        use serde_json::json;
+        let step = json!({"action":"scroll_to","percent":32.5});
+        for bad in [
+            json!({"action":"scroll_to"}),
+            json!({"action":"scroll_to","percent":10,"axis":"down"}),
+            json!({"action":"scroll_to","percent":10,"elementToken":"stale"}),
+            json!({"action":"scroll_to","percent":10,"amount":3}),
+        ] {
+            assert!(serde_json::from_value::<BatchStep>(bad).is_err());
+        }
+        let mut cfg = sample_config();
+        cfg.safety_guard_enabled = false;
+        let mut req: BatchActionRequest = serde_json::from_value(json!({"steps":[step,step]})).unwrap();
+        assert_eq!(guard_batch_safety(&cfg,&req).is_ok(), cfg!(target_os="macos"));
+        for (key, value) in [("name",json!(" ")),("percent",json!(-0.1)),
+            ("percent",json!(100.1)),("durationMs",json!(10001))] {
+            let mut invalid = step.clone();
+            invalid[key] = value;
+            req.steps[1] = serde_json::from_value(invalid).unwrap();
+            assert!(guard_batch_safety(&cfg, &req).is_err());
+        }
+        req.steps.pop();
+        cfg.native_ax_actions = false;
+        assert!(guard_batch_safety(&cfg, &req).is_err());
+    }
+
+    #[test]
+    fn checkbox_requests_reject_ambiguous_targets_before_a_batch_runs() {
+        use serde_json::json;
+        let step = json!({"action":"set_checked","name":"显示行号","checked":true});
+        for key in ["elementToken", "x", "nth", "value"] {
+            let mut invalid = step.clone();
+            invalid[key] = json!(1);
+            assert!(serde_json::from_value::<BatchStep>(invalid).is_err());
+        }
+        let mut req: BatchActionRequest = serde_json::from_value(json!({"steps":[step.clone(),step]})).unwrap();
+        let cfg = sample_config();
+        assert_eq!(guard_batch_safety(&cfg,&req).is_ok(), cfg!(target_os="macos"));
+        assert_eq!(serde_json::to_value(&req.steps[0]).unwrap(),step);
+        let mut disabled = cfg.clone();
+        disabled.safety_guard_enabled = false;
+        disabled.native_ax_actions = false;
+        assert!(guard_batch_safety(&disabled,&req).is_err());
+        for (key,value) in [("name"," "),("name","确认支付"),("role","button")] {
+            let mut invalid = step.clone();
+            invalid[key] = json!(value);
+            req.steps[1] = serde_json::from_value(invalid).unwrap();
+            assert!(guard_batch_safety(&cfg,&req).is_err());
+        }
     }
 
     #[test]
@@ -283,6 +411,7 @@ mod tests {
             modifiers: vec![],
             delivery_mode: None,
             fallback_visual_target: None,
+            timeout_ms: None,
             expect_change: false,
         };
         assert!(detect_high_risk_step(&pay).is_some());

@@ -17,7 +17,7 @@ describe("sanitizeExplorerExpandedDirsForRestore", () => {
 
   test("caps count preferring shallow paths", () => {
     const many = new Set<string>();
-    for (let i = 0; i < 60; i += 1) {
+    for (let i = 0; i < MAX_RESTORED_EXPLORER_EXPANDED_DIRS + 10; i += 1) {
       many.add(`d${i}/${"x".repeat(i)}`);
     }
     const out = sanitizeExplorerExpandedDirsForRestore(many);

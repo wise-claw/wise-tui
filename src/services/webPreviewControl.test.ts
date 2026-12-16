@@ -134,4 +134,20 @@ describe("webPreviewControl", () => {
     expect(existing.reloadCount).toBe(1);
     expect(existing.interval).toBe(30);
   });
+
+  test("wise open 刷新当前路由，不重复打开已跳转的活跃标签页或刷新相似地址", () => {
+    const url = "https://example.test/Orders?id=A#details";
+    const target = createMockSurface({ tabId: "here", url, initialUrl: "https://example.test/", active: true });
+    const other = [url.toLowerCase(), url.replace("#details", "#edit"), "https://example.test/else"]
+      .map((address, i) => createMockSurface({ tabId: String(i), url: address, initialUrl: url }));
+    const opened: string[] = [];
+    const result = handleWiseOpenWebRequest(
+      { url, focus: true, reload: true, source: "wise-cli" },
+      (address) => opened.push(address),
+    );
+    expect(result.matchedExisting).toBe(1);
+    expect(target.reloadCount).toBe(1);
+    expect(other.map((surface) => surface.reloadCount)).toEqual([0, 0, 0]);
+    expect(opened).toEqual([]);
+  });
 });

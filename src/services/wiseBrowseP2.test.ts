@@ -8,7 +8,7 @@ import { createTabScheduler } from "../../stagehand-cli/runtime.mjs";
 import { parseWiseBrowseArgv } from "../../stagehand-cli/argv.mjs";
 import { handleMcpMessage } from "../../stagehand-cli/mcp.mjs";
 
-const SIDECAR_MODULES = ["cli", "argv", "assert", "auth", "ipc", "runtime", "updater", "refs", "diagnostics", "content"];
+const SIDECAR_MODULES = ["cli", "argv", "assert", "auth", "ipc", "runtime", "updater", "refs", "diagnostics", "content", "security"];
 
 describe("P2: structured Markdown, Set-of-Marks screenshots, trace bundles, and per-tab concurrency", () => {
   test("normalizes whitespace and truncates long Markdown", () => {
@@ -152,6 +152,7 @@ describe("P2: structured Markdown, Set-of-Marks screenshots, trace bundles, and 
         { id: 8, method: "stop", params: {} },
       ];
       const res = spawnSync(process.execPath, [path.join(dir, "cli.mjs")], {
+        env: { ...process.env, HOME: dir, USERPROFILE: dir },
         input: requests.map((r) => JSON.stringify(r)).join("\n") + "\n",
         encoding: "utf8",
         timeout: 5000,

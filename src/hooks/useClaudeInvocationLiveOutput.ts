@@ -14,6 +14,7 @@ import {
 const MAX_STDOUT_LINES = DIRECT_BATCH_INVOCATION_STDOUT_RETENTION_LINES;
 const MAX_STDERR_LINES = DIRECT_BATCH_INVOCATION_STDERR_RETENTION_LINES;
 const MAX_LINE_CHARS = 8000;
+const OUTPUT_DRAIN_MS = 120;
 
 export interface UseClaudeInvocationLiveOutputParams {
   invocationKey: string | null | undefined;
@@ -67,7 +68,12 @@ export function useClaudeInvocationLiveOutput(
     setStderrLines([]);
 
     let cancelled = false;
+    let finished = false;
+    let drainTimer: ReturnType<typeof setTimeout> | undefined;
     const unsubs: UnlistenFn[] = [];
+    function detach() {
+      for (const unlisten of unsubs.splice(0)) safeUnlisten(unlisten);
+    }
 
     function flushFromRefs() {
       setStdoutLines([...stdoutRef.current]);
@@ -88,6 +94,7 @@ export function useClaudeInvocationLiveOutput(
       try {
         const [uo, ue, uc] = await collectTauriListeners([
           listen<string>(claudeInvocationStreamEvent("output", key), (ev) => {
+            if (cancelled || finished) return;
             const raw = String(ev.payload ?? "");
             const line =
               raw.length > MAX_LINE_CHARS ? `${raw.slice(0, MAX_LINE_CHARS)}…[truncated]` : raw;
@@ -99,6 +106,7 @@ export function useClaudeInvocationLiveOutput(
             scheduleFlush();
           }),
           listen<string>(claudeInvocationStreamEvent("error", key), (ev) => {
+            if (cancelled || finished) return;
             const raw = String(ev.payload ?? "");
             const line =
               raw.length > MAX_LINE_CHARS ? `${raw.slice(0, MAX_LINE_CHARS)}…[truncated]` : raw;
@@ -110,11 +118,17 @@ export function useClaudeInvocationLiveOutput(
             scheduleFlush();
           }),
           listen<{ success?: boolean }>(claudeInvocationStreamEvent("complete", key), () => {
+            if (cancelled || finished || drainTimer !== undefined) return;
+            // complete 与末尾 stdout 可能跨通道乱序，保留短暂的收尾时间。
+            drainTimer = setTimeout(() => {
+              finished = true;
+              detach();
+            }, OUTPUT_DRAIN_MS);
             setLocalComplete(true);
             scheduleFlush();
           }),
         ]);
-        if (cancelled) {
+        if (cancelled || finished) {
           safeUnlisten(uo);
           safeUnlisten(ue);
           safeUnlisten(uc);
@@ -128,13 +142,12 @@ export function useClaudeInvocationLiveOutput(
 
     return () => {
       cancelled = true;
+      clearTimeout(drainTimer);
       if (rafRef.current != null) {
         cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
       }
-      for (const u of unsubs) {
-        safeUnlisten(u);
-      }
+      detach();
       stdoutRef.current = [];
       stderrRef.current = [];
     };

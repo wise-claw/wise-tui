@@ -424,6 +424,24 @@
   user-select: none;
 }
 
+.app-command-palette-filenames {
+  padding: 0;
+}
+
+.app-command-palette-filenames .app-command-palette-item {
+  position: absolute;
+  inset-inline: 0;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+}
+
+.app-command-palette-filenames .app-command-palette-item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .app-command-palette-item--content {
   padding: 6px 12px;
 }

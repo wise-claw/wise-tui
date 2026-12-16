@@ -7,7 +7,7 @@ import path from "node:path";
 test("startup failure closes partial resources, releases the profile, and recovers a disconnected session", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "wise-lifecycle-"));
   try {
-    for (const name of ["cli", "argv", "assert", "auth", "ipc", "runtime", "updater", "refs", "diagnostics", "content"]) {
+    for (const name of ["cli", "argv", "assert", "auth", "ipc", "runtime", "updater", "refs", "diagnostics", "content", "security"]) {
       await copyFile(path.join(import.meta.dir, `../../stagehand-cli/${name}.mjs`), path.join(dir, `${name}.mjs`));
     }
     const sdk = path.join(dir, "node_modules/@browserbasehq/stagehand");

@@ -375,6 +375,12 @@ static TABS_FILE_CACHE: std::sync::LazyLock<
     std::sync::Mutex<std::collections::HashMap<PathBuf, CachedTabsMeta>>,
 > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
+pub(crate) fn forget_tabs_file_cache(path: &std::path::Path) {
+    if let Ok(mut cache) = TABS_FILE_CACHE.lock() {
+        cache.remove(path);
+    }
+}
+
 fn sha256_bytes(data: &[u8]) -> [u8; 32] {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
@@ -1265,17 +1271,20 @@ fn backfill_project_trellis_fields(
 }
 
 #[tauri::command]
-pub(crate) fn list_projects(
+pub(crate) async fn list_projects(
     app: tauri::AppHandle,
-    db: tauri::State<'_, wise_db::WiseDb>,
 ) -> Result<Vec<StoredProject>, String> {
-    let rows = db.list_projects()?;
-    let final_rows = if backfill_project_trellis_fields(&app, &db, &rows)? {
-        db.list_projects()?
-    } else {
-        rows
-    };
-    Ok(map_projects(final_rows))
+    crate::blocking_ipc::run_blocking("list_projects", move || {
+        let db = app.state::<wise_db::WiseDb>();
+        let rows = db.list_projects()?;
+        let final_rows = if backfill_project_trellis_fields(&app, &db, &rows)? {
+            db.list_projects()?
+        } else {
+            rows
+        };
+        Ok(map_projects(final_rows))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -2136,19 +2145,66 @@ pub(crate) fn create_workflow_task(
     })
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SessionWorkflowSnapshot {
+    tasks: Vec<WorkflowTaskItem>,
+    event_entries: Vec<(String, Vec<WorkflowTaskEventItem>)>,
+    pending_entries: Vec<(String, Vec<TaskPendingEmployeeItem>)>,
+}
+
+/// 切换会话只需一次 IPC。仅取最近 8 项的详情，任务列表仍完整返回。
 #[tauri::command]
-pub(crate) fn list_workflow_tasks(
-    db: tauri::State<'_, wise_db::WiseDb>,
+pub(crate) async fn load_session_workflow_snapshot(
+    app: tauri::AppHandle,
+    creator: String,
+) -> Result<SessionWorkflowSnapshot, String> {
+    crate::blocking_ipc::run_blocking("load_session_workflow_snapshot", move || {
+        session_workflow_snapshot(&app.state::<wise_db::WiseDb>().conn(), creator)
+    })
+    .await
+}
+
+fn session_workflow_snapshot(
+    conn: &rusqlite::Connection,
+    creator: String,
+) -> Result<SessionWorkflowSnapshot, String> {
+    let tasks = list_workflow_tasks_blocking(conn, Some(creator))?;
+    let mut event_entries = Vec::new();
+    let mut pending_entries = Vec::new();
+    for task in tasks.iter().take(8) {
+        let events = list_task_events_blocking(conn, &task.id)?;
+        let pending = pending_employees_for_stage(
+            conn, &task.id, &task.workflow_id, task.current_stage_index,
+        )?;
+        event_entries.push((task.id.clone(), events));
+        pending_entries.push((task.id.clone(), pending));
+    }
+    Ok(SessionWorkflowSnapshot { tasks, event_entries, pending_entries })
+}
+
+#[tauri::command]
+pub(crate) async fn list_workflow_tasks(
+    app: tauri::AppHandle,
     creator: Option<String>,
 ) -> Result<Vec<WorkflowTaskItem>, String> {
-    let g = db.conn();
+    crate::blocking_ipc::run_blocking("list_workflow_tasks", move || {
+        list_workflow_tasks_blocking(&app.state::<wise_db::WiseDb>().conn(), creator)
+    })
+    .await
+}
+
+fn list_workflow_tasks_blocking(
+    g: &rusqlite::Connection,
+    creator: Option<String>,
+) -> Result<Vec<WorkflowTaskItem>, String> {
     let mut out = Vec::new();
     if let Some(creator_id) = creator
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
     {
         let mut stmt = g
-            .prepare(
+            .prepare_cached(
                 "SELECT id, title, content, creator, workflow_id, current_stage_index, status, created_at, updated_at
                  FROM tasks
                  WHERE creator = ?1
@@ -2176,7 +2232,7 @@ pub(crate) fn list_workflow_tasks(
         return Ok(out);
     }
     let mut stmt = g
-        .prepare(
+        .prepare_cached(
             "SELECT id, title, content, creator, workflow_id, current_stage_index, status, created_at, updated_at
              FROM tasks
              ORDER BY updated_at DESC",
@@ -2204,13 +2260,22 @@ pub(crate) fn list_workflow_tasks(
 }
 
 #[tauri::command]
-pub(crate) fn list_task_events(
-    db: tauri::State<'_, wise_db::WiseDb>,
+pub(crate) async fn list_task_events(
+    app: tauri::AppHandle,
     task_id: String,
 ) -> Result<Vec<WorkflowTaskEventItem>, String> {
-    let g = db.conn();
+    crate::blocking_ipc::run_blocking("list_task_events", move || {
+        list_task_events_blocking(&app.state::<wise_db::WiseDb>().conn(), &task_id)
+    })
+    .await
+}
+
+fn list_task_events_blocking(
+    g: &rusqlite::Connection,
+    task_id: &str,
+) -> Result<Vec<WorkflowTaskEventItem>, String> {
     let mut stmt = g
-        .prepare(
+        .prepare_cached(
             "SELECT id, task_id, event_type, payload_json, created_at
              FROM task_events
              WHERE task_id = ?1
@@ -2390,11 +2455,20 @@ pub(crate) fn append_task_event(
 }
 
 #[tauri::command]
-pub(crate) fn list_task_pending_employees(
-    db: tauri::State<'_, wise_db::WiseDb>,
+pub(crate) async fn list_task_pending_employees(
+    app: tauri::AppHandle,
     task_id: String,
 ) -> Result<Vec<TaskPendingEmployeeItem>, String> {
-    let g = db.conn();
+    crate::blocking_ipc::run_blocking("list_task_pending_employees", move || {
+        list_task_pending_employees_blocking(&app.state::<wise_db::WiseDb>().conn(), &task_id)
+    })
+    .await
+}
+
+fn list_task_pending_employees_blocking(
+    g: &rusqlite::Connection,
+    task_id: &str,
+) -> Result<Vec<TaskPendingEmployeeItem>, String> {
     let (workflow_id, current_stage_index): (String, i64) = g
         .query_row(
             "SELECT workflow_id, current_stage_index FROM tasks WHERE id = ?1",
@@ -2402,15 +2476,22 @@ pub(crate) fn list_task_pending_employees(
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .map_err(|_| "任务不存在".to_string())?;
+    pending_employees_for_stage(g, task_id, &workflow_id, current_stage_index)
+}
+
+fn pending_employees_for_stage(
+    g: &rusqlite::Connection,
+    task_id: &str,
+    workflow_id: &str,
+    current_stage_index: i64,
+) -> Result<Vec<TaskPendingEmployeeItem>, String> {
     let stage_id: String = g
-        .query_row(
-            "SELECT id FROM workflow_stages WHERE workflow_id = ?1 AND stage_order = ?2",
-            params![workflow_id, current_stage_index],
-            |row| row.get(0),
-        )
+        .prepare_cached("SELECT id FROM workflow_stages WHERE workflow_id = ?1 AND stage_order = ?2")
+        .map_err(|_| "任务当前阶段不存在".to_string())?
+        .query_row(params![workflow_id, current_stage_index], |row| row.get(0))
         .map_err(|_| "任务当前阶段不存在".to_string())?;
     let mut stmt = g
-        .prepare(
+        .prepare_cached(
             "SELECT DISTINCT e.id, e.name
              FROM task_stage_decisions d
              JOIN employees e ON e.id = d.employee_id
@@ -2911,5 +2992,60 @@ mod session_tabs_file_tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod session_workflow_snapshot_tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_matches_individual_commands_for_visible_tasks() {
+        let conn = wise_db::open_migrated_test_connection();
+        conn.execute_batch(
+            "INSERT INTO workflows (id, name, created_at, updated_at) VALUES ('wf', 'demo', 1, 1);
+             INSERT INTO workflow_stages (id, workflow_id, name, stage_order, pass_rule, reject_rule)
+               VALUES ('stage', 'wf', 'review', 0, 'all', 'any');
+             INSERT INTO employees (id, name, agent_type, created_at, updated_at)
+               VALUES ('b', 'Bob', 'agent', 1, 1), ('a', 'Alice', 'agent', 1, 1);
+             WITH RECURSIVE seq(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM seq WHERE n < 9)
+             INSERT INTO tasks (id, title, content, creator, workflow_id, current_stage_index, status, created_at, updated_at)
+               SELECT 't'||n, 'title', 'body', CASE WHEN n=9 THEN 'other' ELSE 'tab' END, 'wf', 0, 'open', 1, n FROM seq;
+             INSERT INTO task_events (id, task_id, event_type, payload_json, created_at)
+               VALUES ('later', 't8', 'log', '{}', 2), ('first', 't8', 'log', '{}', 1);
+             INSERT INTO task_stage_decisions (id, task_id, stage_id, employee_id, decision)
+               VALUES ('d1','t8','stage','b','pending'), ('d2','t8','stage','a','pending'),
+                      ('d3','t7','stage','a','approved');",
+        ).unwrap();
+        let snapshot = session_workflow_snapshot(&conn, " tab ".into()).unwrap();
+        assert_eq!(snapshot.tasks.len(), 9);
+        assert_eq!(snapshot.tasks[8].id, "t0");
+        assert_eq!(snapshot.event_entries.len(), 8);
+        assert_eq!(snapshot.pending_entries.len(), 8);
+        assert_eq!(snapshot.event_entries[0].1[0].id, "first");
+        assert_eq!(snapshot.pending_entries[0].1[0].name, "Alice");
+        assert!(snapshot.pending_entries[1].1.is_empty());
+        for (index, task) in snapshot.tasks.iter().take(8).enumerate() {
+            let events = list_task_events_blocking(&conn, &task.id).unwrap();
+            let pending = list_task_pending_employees_blocking(&conn, &task.id).unwrap();
+            assert_eq!(
+                serde_json::json!(snapshot.event_entries[index]),
+                serde_json::json!([task.id, events])
+            );
+            assert_eq!(
+                serde_json::json!(snapshot.pending_entries[index]),
+                serde_json::json!([task.id, pending])
+            );
+        }
+        let empty = session_workflow_snapshot(&conn, "missing".into()).unwrap();
+        assert_eq!(
+            serde_json::json!(empty),
+            serde_json::json!({"tasks": [], "eventEntries": [], "pendingEntries": []})
+        );
+        conn.execute("UPDATE tasks SET current_stage_index = 99 WHERE id = 't8'", []).unwrap();
+        assert_eq!(
+            session_workflow_snapshot(&conn, "tab".into()).err(),
+            list_task_pending_employees_blocking(&conn, "t8").err()
+        );
     }
 }

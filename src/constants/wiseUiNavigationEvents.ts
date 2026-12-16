@@ -9,8 +9,7 @@ export type WiseUiWorkbenchTarget =
   | "agents"
   | "workflows"
   | "scheduled-tasks"
-  | "channels"
-  | "writing";
+  | "channels";
 
 export interface WiseUiCapabilityHubOpenDetail {
   initialQuery?: string;

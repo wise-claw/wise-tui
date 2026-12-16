@@ -161,6 +161,7 @@ export const WISE_REPO_PANEL_SPLIT_HEIGHT_CHANGED = "wise:repo-panel-split-heigh
 export const WISE_OPEN_IN_TERMINAL_SHORTCUT_CHANGED = "wise:open-in-terminal-shortcut-changed";
 
 export const WISE_OPEN_IN_EDITOR_SHORTCUT_CHANGED = "wise:open-in-editor-shortcut-changed";
+export const WISE_OPEN_DIRECTORY_SHORTCUT_CHANGED = "wise:open-directory-shortcut-changed";
 
 export const WISE_SESSION_FEEDBACK_LOOP_CHANGED = "wise:session-feedback-loop-changed";
 
@@ -334,6 +335,8 @@ export interface WiseDefaultConfigV1 {
   openInTerminalShortcut: string;
   /** 系统级全局「打开编辑器」快捷键 chord（如 Alt+KeyE）；空=未设置。 */
   openInEditorShortcut: string;
+  /** 系统级全局「打开目录」快捷键 chord（如 Alt+KeyD）；空=未设置。 */
+  openDirectoryShortcut: string;
   /** 内置终端主题：跟随应用 / 浅色 / 深色；默认跟随应用。 */
   terminalThemeMode: TerminalThemeMode;
   /** 会话全链路「反馈神经网」自我优化闭环；开发功能，默认关闭。 */
@@ -445,6 +448,7 @@ const DEFAULT_CONFIG: WiseDefaultConfigV1 = {
   showThinkingMessages: false,
   openInTerminalShortcut: "",
   openInEditorShortcut: "",
+  openDirectoryShortcut: "",
   terminalThemeMode: "follow",
 };
 
@@ -840,6 +844,10 @@ function parseConfigJson(raw: string | null | undefined): WiseDefaultConfigV1 | 
         typeof parsed.openInEditorShortcut === "string"
           ? normalizeChord(parsed.openInEditorShortcut)
           : DEFAULT_CONFIG.openInEditorShortcut,
+      openDirectoryShortcut:
+        typeof parsed.openDirectoryShortcut === "string"
+          ? normalizeChord(parsed.openDirectoryShortcut)
+          : DEFAULT_CONFIG.openDirectoryShortcut,
       terminalThemeMode:
         parsed.terminalThemeMode === undefined
           ? DEFAULT_CONFIG.terminalThemeMode
@@ -1020,6 +1028,7 @@ async function migrateLegacyConfig(): Promise<WiseDefaultConfigV1 | null> {
     showThinkingMessages: DEFAULT_CONFIG.showThinkingMessages,
     openInTerminalShortcut: DEFAULT_CONFIG.openInTerminalShortcut,
     openInEditorShortcut: DEFAULT_CONFIG.openInEditorShortcut,
+    openDirectoryShortcut: DEFAULT_CONFIG.openDirectoryShortcut,
     terminalThemeMode: DEFAULT_CONFIG.terminalThemeMode,
   };
 }
@@ -1227,6 +1236,13 @@ function dispatchOpenInEditorShortcutChanged(chord: string): void {
   );
 }
 
+function dispatchOpenDirectoryShortcutChanged(chord: string): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent(WISE_OPEN_DIRECTORY_SHORTCUT_CHANGED, { detail: { chord } }),
+  );
+}
+
 function dispatchTerminalThemeModeChanged(terminalThemeMode: TerminalThemeMode): void {
   if (typeof window === "undefined") return;
   window.dispatchEvent(
@@ -1400,6 +1416,7 @@ export async function saveWiseDefaultConfig(
       | "sessionFeedbackLoopAutoVerifyAfterApply"
       | "openInTerminalShortcut"
       | "openInEditorShortcut"
+      | "openDirectoryShortcut"
       | "terminalThemeMode"
     >
   >,
@@ -1555,6 +1572,10 @@ export async function saveWiseDefaultConfig(
       patch.openInEditorShortcut !== undefined
         ? normalizeChord(patch.openInEditorShortcut)
         : current.openInEditorShortcut,
+    openDirectoryShortcut:
+      patch.openDirectoryShortcut !== undefined
+        ? normalizeChord(patch.openDirectoryShortcut)
+        : current.openDirectoryShortcut,
     terminalThemeMode:
       patch.terminalThemeMode !== undefined
         ? normalizeTerminalThemeMode(patch.terminalThemeMode)
@@ -2065,6 +2086,12 @@ export async function saveWiseDefaultConfig(
     dispatchOpenInEditorShortcutChanged(next.openInEditorShortcut);
   }
   if (
+    patch.openDirectoryShortcut !== undefined &&
+    next.openDirectoryShortcut !== current.openDirectoryShortcut
+  ) {
+    dispatchOpenDirectoryShortcutChanged(next.openDirectoryShortcut);
+  }
+  if (
     patch.terminalThemeMode !== undefined &&
     next.terminalThemeMode !== current.terminalThemeMode
   ) {
@@ -2293,6 +2320,16 @@ export async function loadOpenInEditorShortcutFromStore(): Promise<string> {
 export async function saveOpenInEditorShortcutToStore(chord: string): Promise<string> {
   const normalized = normalizeChord(chord);
   await saveWiseDefaultConfig({ openInEditorShortcut: normalized });
+  return normalized;
+}
+
+export async function loadOpenDirectoryShortcutFromStore(): Promise<string> {
+  return (await loadWiseDefaultConfig()).openDirectoryShortcut;
+}
+
+export async function saveOpenDirectoryShortcutToStore(chord: string): Promise<string> {
+  const normalized = normalizeChord(chord);
+  await saveWiseDefaultConfig({ openDirectoryShortcut: normalized });
   return normalized;
 }
 
@@ -2782,6 +2819,7 @@ let lastRegisteredRepositoryActionShortcutsJson = "";
 export async function registerRepositoryActionGlobalShortcuts(bindings: {
   terminalShortcut: string;
   editorShortcut: string;
+  directoryShortcut: string;
 }): Promise<void> {
   const serialized = JSON.stringify(bindings);
   if (serialized === lastRegisteredRepositoryActionShortcutsJson) return;

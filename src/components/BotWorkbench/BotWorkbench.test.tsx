@@ -103,7 +103,6 @@ describe("Bot Workbench UI components", () => {
         onSelectWorkflows={() => {}}
         onSelectScheduledTasks={() => {}}
         onSelectChannels={() => {}}
-        onSelectWriting={() => {}}
         onSelectSettings={() => {}}
       />,
     );

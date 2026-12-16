@@ -1,26 +1,26 @@
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readlinkSync, realpathSync, mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync } from "node:fs";
+import { existsSync, statSync, lstatSync, readlinkSync, realpathSync, mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 
 export function hashPaths(root, paths) {
   const hash = createHash("sha256");
-  function visit(relative) {
+  function visit(relative, entry) {
     const path = join(root, relative);
     hash.update(JSON.stringify(relative));
-    if (!existsSync(path)) { hash.update("missing"); return; }
-    const entries = readdirOrNull(path);
-    if (entries) {
+    // 目录遍历已经给出了文件类型。仅顶层输入和链接需要额外查询，避免逐文件触发 ENOTDIR。
+    const info = !entry || entry.isSymbolicLink() ? statSync(path, { throwIfNoEntry: false }) : entry;
+    if (!info) { hash.update("missing"); return; }
+    if (info.isDirectory()) {
       hash.update("directory");
-      for (const entry of entries.sort()) visit(join(relative, entry));
+      const entries = readdirSync(path, { withFileTypes: true });
+      entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+      for (const child of entries) visit(join(relative, child.name), child);
     } else { hash.update("file"); hash.update(readFileSync(path)); }
   }
   for (const path of [...paths].sort()) visit(path);
   return hash.digest("hex");
-}
-function readdirOrNull(path) {
-  try { return readdirSync(path); } catch (error) { if (error.code === "ENOTDIR") return null; throw error; }
 }
 export function dependencyStamp(root) {
   const hash = createHash("sha256");
@@ -58,7 +58,7 @@ export function shouldUseBuildCache(env, args = []) {
 }
 
 export function frontendBuildInputs(root) {
-  return ["src", "public", "scripts", "index.html", "mascot.html", "hud.html", "island.html", "vite.config.ts", "tsconfig.app.json", "tsconfig.json", "tsconfig.node.json", "package.json", "bun.lock", "node_modules/vscode-material-icons/generated/icons", ...readdirSync(root).filter(name => name.startsWith(".env"))];
+  return ["src", "public", "scripts", "index.html", "mascot.html", "hud.html", "island.html", "vite.config.js", "vite.config.ts", "tsconfig.app.json", "tsconfig.json", "tsconfig.node.json", "package.json", "bun.lock", "node_modules/vscode-material-icons/generated/icons", ...readdirSync(root).filter(name => name.startsWith(".env"))];
 }
 
 export async function buildFrontendStages(run) {
@@ -102,7 +102,8 @@ async function main() {
   const inputHash = local ? fingerprint() : null;
   let cache;
   try { cache = JSON.parse(readFileSync(cachePath, "utf8")); } catch {}
-  const outputHash = local && existsSync(join(root, "dist/index.html")) ? hashPaths(root, ["dist"]) : null;
+  const outputHash = local && cache?.inputHash === inputHash && existsSync(join(root, "dist/index.html"))
+    ? hashPaths(root, ["dist"]) : null;
   if (local && outputHash && canReuseBuild(cache, inputHash, outputHash)) {
     console.log("[build] 前端输入与产物未变，复用已验证构建");
     return;

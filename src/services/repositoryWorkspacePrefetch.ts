@@ -7,13 +7,17 @@ import { prefetchRepositorySession } from "./repositorySessionPrefetch";
 /** 切仓首屏结束后再预热两侧邻仓，方便下一次点击直接走缓存。 */
 export const NEIGHBOR_WORKSPACE_PREFETCH_DEFER_MS = 2000;
 
-/** 侧栏划过 / 点击仓库时并行预热 Git、会话正文、文件树，切仓首帧尽量走缓存。 */
-export function prefetchRepositoryWorkspace(repositoryPath: string): void {
+/** 点击时已同步选中并请求目标正文，只需并行预热 Git 和文件树。 */
+export function prefetchRepositoryFiles(repositoryPath: string): void {
   const path = repositoryPath.trim();
   if (!path) return;
   prefetchGitStatus(path);
-  prefetchRepositorySession(path);
   prefetchRepositoryExplorer(path);
+}
+
+export function prefetchRepositoryWorkspace(repositoryPath: string): void {
+  prefetchRepositoryFiles(repositoryPath);
+  prefetchRepositorySession(repositoryPath);
 }
 
 /** 延后预热邻仓；调用方可在切走时取消未触发的预热。 */

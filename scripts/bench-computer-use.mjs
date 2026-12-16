@@ -9,7 +9,7 @@
  *   2. Targeted `query` AX read vs. full AX read (latency & payload/token savings)
  *   3. Single-round-trip compiled `run_steps` batch (type + click + wait_for + observe)
  *   4. Incremental diff read (`since: "latest"`) after UI mutation
- *   5. High-DPI cropped `zoom` PNG verification on the persistent MCP connection
+ *   5. High-DPI cropped `zoom` image verification on the persistent MCP connection
  *
  * Usage:
  *   node scripts/bench-computer-use.mjs
@@ -18,7 +18,7 @@ import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -35,16 +35,16 @@ const run = (bin, args) =>
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const nowMs = () => Number(process.hrtime.bigint() / 1_000_000n);
 
-async function frontmostBundleId() {
-  try {
-    const { stdout } = await run("/usr/bin/osascript", [
-      "-e",
-      'tell application "System Events" to get bundle identifier of first application process whose frontmost is true',
-    ]);
-    return stdout.trim();
-  } catch {
-    return null;
-  }
+async function frontmostProcess() {
+  // A locally built GUI can lack a bundle identifier. Compare process IDs
+  // rather than treating AppleScript's "missing value" as an application.
+  const { stdout } = await run("/usr/bin/osascript", [
+    "-l", "JavaScript", "-e",
+    'ObjC.import("AppKit"); const a = $.NSWorkspace.sharedWorkspace.frontmostApplication; JSON.stringify({pid:a.processIdentifier, bundle:ObjC.unwrap(a.bundleIdentifier) || null})',
+  ]);
+  const app = JSON.parse(stdout);
+  assert.ok(Number.isInteger(app.pid) && app.pid > 0, "Could not verify foreground application");
+  return app;
 }
 
 class PersistentCuaMcp {
@@ -152,7 +152,7 @@ const mcp = new PersistentCuaMcp(driver, session);
 let fixture;
 
 const results = [];
-const frontBefore = await frontmostBundleId();
+
 
 try {
   await mcp.init();
@@ -172,7 +172,13 @@ try {
     binary,
   ]);
   await run("/usr/bin/codesign", ["--force", "--sign", "-", bundle]);
-  fixture = spawn(binary, [], { stdio: "ignore" });
+  const activationLog = path.join(dir, "activation");
+  await writeFile(activationLog, "");
+  const frontBefore = await frontmostProcess();
+  fixture = spawn(binary, [], {
+    stdio: "ignore",
+    env: { ...process.env, WISE_FIXTURE_ACTIVATION_LOG: activationLog },
+  });
 
   // 1. Window discovery
   let target;
@@ -201,6 +207,9 @@ try {
     include_screenshot: false,
     tree_format: "markdown",
   });
+  assert.match(fullSnap.data.tree_markdown, /测试输入/);
+  assert.match(querySnap.data.tree_markdown, /验证点击/);
+  assert.equal(querySnap.imageBase64, null);
   const tokenSavingsPct =
     fullSnap.rawChars > 0
       ? Math.max(0, Math.round(((fullSnap.rawChars - querySnap.rawChars) / fullSnap.rawChars) * 100))
@@ -226,6 +235,9 @@ try {
     ],
     observe: { include_screenshot: false, since: "latest" },
   });
+  assert.equal(batchRes.data.ok, true);
+  assert.equal(batchRes.data.executed, 3);
+  assert.equal(batchRes.data.observation?.state?.window_title, `已完成：${payloadText}`);
   results.push({
     case: "3_compiled_run_steps_batch",
     ok: true,
@@ -239,6 +251,8 @@ try {
     since: "latest",
     include_screenshot: false,
   });
+  assert.equal(diffRes.data.window_title, `已完成：${payloadText}`);
+  assert.ok(diffRes.data.since && diffRes.data.snapshot_id);
   results.push({
     case: "4_incremental_diff_read",
     ok: true,
@@ -259,29 +273,46 @@ try {
     x2: 260,
     y2: 180,
   });
+  assert.ok(shotRes.data.capture_id && shotRes.imageBase64);
+  assert.ok(zoomRes.imageBase64, "zoom must return its own image");
+  const crop = path.join(dir, "crop.img");
+  await writeFile(crop, Buffer.from(zoomRes.imageBase64, "base64"));
+  const { stdout: info } = await run("/usr/bin/sips", [
+    "-g", "format", "-g", "pixelWidth", "-g", "pixelHeight", crop,
+  ]);
+  const format = info.match(/format: (\w+)/)?.[1];
+  const width = Number(info.match(/pixelWidth: (\d+)/)?.[1]);
+  const height = Number(info.match(/pixelHeight: (\d+)/)?.[1]);
+  assert.ok(width > 0 && height > 0 && ["jpeg", "png"].includes(format), info);
   results.push({
     case: "5_retina_zoom_crop",
     ok: true,
     captureLatencyMs: shotRes.elapsedMs,
     zoomLatencyMs: zoomRes.elapsedMs,
-    hasInlineImage: Boolean(zoomRes.imageBase64 || shotRes.imageBase64),
+    hasInlineImage: Boolean(zoomRes.imageBase64),
+    format, width, height,
   });
 
-  const frontAfter = await frontmostBundleId();
-  const focusStolen = Boolean(frontBefore && frontAfter && frontBefore !== frontAfter);
-  assert.equal(
-    focusStolen,
-    false,
-    `Foreground focus was stolen: before=${frontBefore}, after=${frontAfter}`,
-  );
+  const frontAfter = await frontmostProcess();
+  // Catch transient activation even if focus was restored before sampling.
+  const focusStolen = frontAfter.pid === fixture.pid || (await readFile(activationLog, "utf8")) !== "";
+  assert.equal(focusStolen, false, "The fixture became active during background operations");
+  const stableForeground = frontBefore.pid === frontAfter.pid;
+  if (!stableForeground) {
+    // This measurement was interrupted by another app. Never count it as a pass.
+    console.error("External foreground change. Discarding this sample.");
+    process.exitCode = 75;
+  }
 
   const summary = {
-    passed: true,
+    passed: stableForeground,
     transport: "persistent_mcp_stdio",
     passedCases: results.filter((r) => r.ok).length,
     totalCases: results.length,
     focusStolen,
-    frontmostApp: frontAfter,
+    stableForeground,
+    frontmostApp: frontAfter.bundle,
+    frontmostPid: frontAfter.pid,
     permissionIdentity: permissions.source?.bundle_id ?? null,
     results,
   };

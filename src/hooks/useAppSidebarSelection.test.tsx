@@ -43,7 +43,7 @@ function mount(overrides: Partial<Options> = {}) {
     createSession: mock(async () => { throw new Error("Selection should reuse existing sessions"); }),
     switchSession, cancelSession: () => {}, reloadFullDiskTranscript: async () => {},
     setActiveRepositoryId: setRepository, setActiveProjectId: setProject, setActiveRepositoryWithOwner: setOwner,
-    viewMode: { view: { kind: "chat" }, isChat: true, isWriting: false, isAuthor: false, isInspect: false, isCockpit: false,
+    viewMode: { view: { kind: "chat" }, isChat: true, isAuthor: false, isInspect: false, isCockpit: false,
       enter: mock(() => {}), back: mock(() => {}), patch: () => {},
       legacy: { mcpHubMode: false, skillsHubMode: false, missionControlMode: false } },
     paneCountRef: { current: 4 },
@@ -88,6 +88,69 @@ describe("sidebar workspace selection", () => {
     expect(probe.setOwner).toHaveBeenCalledWith(2);
     expect(probe.switchSession).toHaveBeenCalledWith("session-1");
     expectPrimarySelection(probe);
+  });
+
+  test("leaving an empty repository while its defaults load cancels the obsolete creation", async () => {
+    const probe = mount({ tabsHydrated: true, sessionsLatestRef: { current: [sessions[0]!] } });
+    const pending = probe.api.ensureRepositoryMainSession(repositories[1]!);
+    probe.api.jumpToSessionLeavingMcpHub("session-0");
+    expect(await pending).toBeNull();
+    expect(probe.options.createSession).not.toHaveBeenCalled();
+    expect(probe.jump).toHaveBeenCalledWith("session-0");
+  });
+
+  test("a late creation cannot activate or bind over a newer repository selection", async () => {
+    let finish!: (id: string) => void;
+    let started!: () => void;
+    const ready = new Promise<void>((resolve) => { started = resolve; });
+    let shouldActivate!: () => boolean;
+    const bind = mock(async () => {});
+    const probe = mount({
+      tabsHydrated: true,
+      sessionsLatestRef: { current: [sessions[0]!] },
+      bindRepositoryMainSession: bind,
+      createSession: async (_path, _name, opts) => {
+        shouldActivate = opts!.shouldActivate!;
+        started();
+        return new Promise<string>((resolve) => { finish = resolve; });
+      },
+    });
+    const pending = probe.api.ensureRepositoryMainSession(repositories[1]!);
+    await ready;
+    expect(shouldActivate()).toBe(true);
+    await probe.api.ensureRepositoryMainSession(repositories[0]!);
+    expect(shouldActivate()).toBe(false);
+    finish("old");
+    expect(await pending).toBeNull();
+    expect(bind.mock.calls).toEqual([["/repo-1", "session-0"]]);
+  });
+
+  test("an existing session with loaded messages skips the fallback owner and model search", () => {
+    const first = {
+      ...sessions[1]!, messages: [{ role: "user" as const, content: "切换", timestamp: 100 }],
+    };
+    const probe = mount({ sessionsLatestRef: { current: [first] },
+      repositoryMainBindingsLatestRef: { get current(): never { throw new Error("unexpected fallback"); } },
+    });
+    probe.api.handleSidebarRepositorySelectLeavingMcpHub(2);
+    expect(probe.switchSession.mock.calls).toEqual([["session-1"]]);
+  });
+
+  test("history restoration reveals the target and closes the drawer before disk reads finish", async () => {
+    let finish!: () => void;
+    const read = new Promise<void>((resolve) => { finish = resolve; });
+    const closed = mock(() => {});
+    const probe = mount({
+      reloadFullDiskTranscript: () => read,
+      onRestoreHistorySessionAsMainComplete: closed,
+    });
+    const pending = probe.api.handleRestoreHistorySessionAsMain("session-1");
+    expect(probe.jump).toHaveBeenCalledWith("session-1");
+    expect(closed).toHaveBeenCalledTimes(1);
+    probe.api.jumpToSessionLeavingMcpHub("session-0");
+    finish();
+    await pending;
+    expect(probe.jump.mock.calls).toEqual([["session-1"], ["session-0"]]);
   });
 
   test("project click switches the primary session without rebinding another pane", () => {

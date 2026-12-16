@@ -110,9 +110,15 @@ fn strip_system_close_window_menu_items<R: tauri::Runtime>(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "macos")]
+    if std::env::args_os().skip(1).eq([computer_use::vision_ocr::WARMUP_ARG]) {
+        computer_use::vision_ocr::warmup_worker();
+        return;
+    }
     crate::panic_log::install();
     let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
+        .plugin(crate::web_preview::workbench_link_plugin())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
@@ -537,6 +543,7 @@ pub fn run() {
             app_state_commands::workflow_graph_commands::validate_workflow_graph,
             app_state_commands::create_workflow_task,
             app_state_commands::list_workflow_tasks,
+            app_state_commands::load_session_workflow_snapshot,
             app_state_commands::list_task_events,
             app_state_commands::get_acceptance_verdict_source_stats,
             app_state_commands::append_task_event,
@@ -917,6 +924,7 @@ pub fn run() {
             workspace_commands::stop_git_watcher,
             workspace_commands::run_shell_command,
             workspace_commands::spawn_shell_command,
+            repository_files::cancel_repository_search,
             repository_files::search_repository_files,
             repository_files::search_repository_file_contents,
             repository_files::path_is_accessible_directory,
@@ -1092,6 +1100,7 @@ pub fn run() {
             cua_driver::macos_open_privacy_pane,
             computer_use::commands::computer_use_get_config,
             computer_use::commands::computer_use_save_config,
+            computer_use::commands::computer_use_test_grounding,
             computer_use::commands::computer_use_gateway_status,
             computer_use::commands::computer_use_gateway_start,
             computer_use::commands::computer_use_gateway_stop,

@@ -74,3 +74,28 @@ test("精确 session.id 命中时不串写把该 id 记在 claudeSessionId 上�
   expect(actual[1]!.pendingPrompt).toBe("only-B");
   expect(actual[0]).toBe(sessions[0]);
 });
+
+test("别名迁移插入已有匹配集后仍按标签顺序派发，事件中移除别名不漏项", () => {
+  const input = [session("a"), session("b", "shared"), session("c", "shared")];
+  const seen: string[] = [];
+  const output = applyStreamSessionBatch(input, [
+    { tid: "a", apply: (s) => ({ ...s, claudeSessionId: "shared" }) },
+    { tid: "shared", apply: (s) => {
+      seen.push(s.id);
+      return { ...s, claudeSessionId: "new" };
+    } },
+    append("shared", "wrong"),
+    append("new", "right"),
+  ]);
+  expect(seen).toEqual(["a", "b", "c"]);
+  expect(output.map((s) => s.pendingPrompt)).toEqual(["right", "right", "right"]);
+});
+
+test("更新中断后重放原快照仍使用原别名", () => {
+  const input = applyStreamSessionBatch([session("a")], [append("a", "first")]);
+  expect(() => applyStreamSessionBatch(input, [
+    { tid: "real-a", apply: (s) => ({ ...s, claudeSessionId: "new" }) },
+    { tid: "new", apply: () => { throw new Error("interrupted"); } },
+  ])).toThrow("interrupted");
+  expect(applyStreamSessionBatch(input, [append("real-a", "!")])[0]!.pendingPrompt).toBe("first!");
+});

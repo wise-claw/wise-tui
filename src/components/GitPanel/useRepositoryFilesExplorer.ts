@@ -682,29 +682,30 @@ export function useRepositoryFilesExplorer({
       setSearchPending(false);
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     setSearchPending(true);
     void (async () => {
       try {
-        const entries = await searchRepositoryFiles(path, normalizedQuery);
-        if (cancelled) {
+        const entries = await searchRepositoryFiles(path, normalizedQuery, undefined, { signal });
+        if (signal.aborted) {
           return;
         }
         setSearchResultRows(searchEntriesToRows(entries));
         setSearchTruncated(entries.length >= EXPLORER_SEARCH_BACKEND_LIMIT);
       } catch {
-        if (!cancelled) {
+        if (!signal.aborted) {
           setSearchResultRows([]);
           setSearchTruncated(false);
         }
       } finally {
-        if (!cancelled) {
+        if (!signal.aborted) {
           setSearchPending(false);
         }
       }
     })();
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [deferredSearchQuery, repositoryPath]);
 
@@ -873,7 +874,10 @@ export function useRepositoryFilesExplorer({
         if (activeQuery.length >= MIN_EXPLORER_SEARCH_QUERY_LEN) {
           void searchRepositoryFiles(requestPath, activeQuery)
             .then((entries) => {
-              if (repositoryPathRef.current.trim() === requestPath) {
+              if (
+                repositoryPathRef.current.trim() === requestPath &&
+                deferredSearchQueryRef.current.replace(/^\/+/, "") === activeQuery
+              ) {
                 setSearchResultRows(searchEntriesToRows(entries));
                 setSearchTruncated(entries.length >= EXPLORER_SEARCH_BACKEND_LIMIT);
               }

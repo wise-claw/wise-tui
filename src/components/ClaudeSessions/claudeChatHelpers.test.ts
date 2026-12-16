@@ -71,6 +71,18 @@ describe("claudeChatHelpers", () => {
     expect(base.messages).toBe(sameMessages);
   });
 
+  test("尚未装载消息时使用摘要，同一消息列表切换来源不串用旧标题", () => {
+    const session = sess("partial", "/repo");
+    const partial = { ...session, messages: undefined, threadName: "未加载标题" };
+    expect(getSessionPreview(partial as unknown as ClaudeSession)).toBe("未加载标题");
+    session.messages = [];
+    session.threadName = "原标题";
+    const other = { ...session, threadName: "另一个标题" };
+    expect(getSessionPreview(session)).toBe("原标题");
+    expect(getSessionPreview(other)).toBe("另一个标题");
+    expect(getSessionPreview(session)).toBe("原标题");
+  });
+
   test("buildSessionsNotificationScopeFingerprint 缓存不串数组且反映结构变化", () => {
     const a = [sess("s1", "/repo", "real-1"), sess("s2", "/repo")];
     const first = buildSessionsNotificationScopeFingerprint(a);

@@ -1,3 +1,4 @@
+import { parseDiskTranscript } from "../services/transcriptParser";
 import { confirmCodexStreamStall } from "../services/codexStreamStall";
 import { withSessionTurnTiming } from "../utils/sessionTurnTiming";
 import {
@@ -103,7 +104,7 @@ import {
 import { normalizeRepositoryPathKey, repositoryPathsMatch } from "../utils/repositoryMainSessionBinding";
 import { isClaudeNativeSlashCommandText } from "../utils/composerLocalSlashCommand";
 import { pathIsAccessibleDirectoryCached } from "../utils/pathAccessibilityCache";
-import { runSharedDiskSessionIndexRefresh, markDiskSessionIndexListed } from "../services/diskSessionIndexSchedule";
+import { runSharedDiskSessionIndexRefresh, markDiskSessionIndexListed, wasDiskSessionIndexListedRecently } from "../services/diskSessionIndexSchedule";
 import {
   listClaudeDiskSessionsForRepositoryScope,
   normalizeSessionRepositoryPath,
@@ -141,7 +142,7 @@ import {
   observeSessionTurnStatus,
   pruneSessionTurns,
 } from "../stores/sessionTurnStore";
-import { runWhenIdle } from "../utils/deferIdle";
+import { runAfterWorkspaceSwitch, runWhenIdle } from "../utils/deferIdle";
 import { readVisiblePollIntervalMs, startAdaptiveInterval } from "../utils/adaptivePoll";
 import { isCurrentPrimaryMainWorkspaceWindowSync } from "../services/mainWindow";
 import { wiseNotificationIngestWithPet } from "../services/wiseMascot";
@@ -169,7 +170,6 @@ import {
   capSessionMessagesForMemory,
   downgradeUnlimitedTranscriptSession,
   downgradeUnlimitedTranscriptsOutside,
-  sessionMessagesFromJsonlLines,
 } from "../utils/sessionMessagesMemory";
 import {
   collectLiveSessionSidecarKeys,
@@ -1334,7 +1334,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
       if (!diskKey) return;
       try {
         let lines = await loadSessionTranscriptLines(s, diskKey, CLAUDE_DISK_JSONL_TAIL_LINES_RELOAD);
-        let { messages, diskTranscriptPartial } = sessionMessagesFromJsonlLines(lines, {
+        let { messages, diskTranscriptPartial } = await parseDiskTranscript(lines, {
           afterTimestamp: s.historyClearedAt,
           tailRequestLines: CLAUDE_DISK_JSONL_TAIL_LINES_RELOAD,
         });
@@ -1348,7 +1348,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
           })
         ) {
           lines = await loadSessionTranscriptLines(s, diskKey, null);
-          ({ messages, diskTranscriptPartial } = sessionMessagesFromJsonlLines(lines, {
+          ({ messages, diskTranscriptPartial } = await parseDiskTranscript(lines, {
             afterTimestamp: s.historyClearedAt,
             tailRequestLines: Math.max(lines.length, 1),
             fullTranscript: true,
@@ -2211,9 +2211,12 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
     [hydrateSessionTranscriptFromDisk, resolveSessionExecutionEngine],
   );
 
-  useEffect(() => subscribeRepositorySessionPrefetch((repositoryPath) => {
-    const target = pickFirstRepositoryOwnedSidebarHistorySession(sessionsRef.current, repositoryPath);
-    if (!target) return;
+  useEffect(() => subscribeRepositorySessionPrefetch((repositoryPath, sessionId) => {
+    const target = sessionId
+      ? sessionsRef.current.find((session) => session.id === sessionId)
+      : pickFirstRepositoryOwnedSidebarHistorySession(sessionsRef.current, repositoryPath);
+    if (!target || target.id === activeSessionIdRef.current || target.messages.length > 0) return;
+    if (!target.claudeSessionId && !target.diskTranscriptPartial && !target.diskPreview) return;
     // 预读结果进入现有有界热缓存，避免后台内存整理立即清空它。
     recentActiveSessionIdsRef.current = [
       activeSessionIdRef.current,
@@ -2221,7 +2224,6 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
       ...recentActiveSessionIdsRef.current,
     ].filter((id, index, ids): id is string => Boolean(id) && ids.indexOf(id) === index)
       .slice(0, IN_MEMORY_RECENT_SESSION_KEEP);
-    if (target.messages.length > 0) return;
     requestDiskTranscriptHydration(target.id);
   }), [requestDiskTranscriptHydration]);
 
@@ -2924,13 +2926,12 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
     };
   }, [activeSessionId, sessionsStructureKey, requestDiskTranscriptHydration, scheduleBackgroundContextCompact]);
 
+  const [transcriptSyncCache] = useState<DiskTranscriptReloadCache>(() => new WeakMap());
   // CLI resume 会继续写原生 rollout；不能只在空会话首次 hydrate 时读取。
   useEffect(() => {
     if (!tabsHydrated || !activeSessionId) return;
     let disposed = false;
     let syncing = false;
-    let lastIndexRefresh = 0;
-    const syncCache: DiskTranscriptReloadCache = new WeakMap();
     const sync = async () => {
       if (disposed || syncing || document.visibilityState === "hidden") return;
       const session = sessionsRef.current.find((item) => item.id === activeSessionId);
@@ -2942,25 +2943,28 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
       if (session.status === "running" || session.status === "connecting") return;
       syncing = true;
       try {
-        if (Date.now() - lastIndexRefresh >= 30_000) {
-          lastIndexRefresh = Date.now();
-          await refreshDiskSessionsForRepository(session.repositoryPath, session.repositoryName);
+        // 索引与正文独立。复用全局扫盘冷却和上次已应用的版本，切回同仓不重扫。
+        if (!wasDiskSessionIndexListedRecently(session.repositoryPath)) {
+          void refreshDiskSessionsForRepository(session.repositoryPath, session.repositoryName).catch(() => {});
         }
-        if (!disposed) await reloadFullDiskTranscript(session.id, syncCache);
+        if (!diskHydrateInFlightRef.current.has(session.id)) {
+          await reloadFullDiskTranscript(session.id, transcriptSyncCache);
+        }
       } finally { syncing = false; }
     };
     const run = () => { void sync().catch(() => {}); };
-    run();
+    const cancelInitialSync = runAfterWorkspaceSwitch(run);
     const stopPolling = startAdaptiveInterval(run, 3_000, 30_000);
     window.addEventListener("focus", run);
     document.addEventListener("visibilitychange", run);
     return () => {
       disposed = true;
+      cancelInitialSync();
       stopPolling();
       window.removeEventListener("focus", run);
       document.removeEventListener("visibilitychange", run);
     };
-  }, [activeSessionId, tabsHydrated, refreshDiskSessionsForRepository, reloadFullDiskTranscript, resolveSessionExecutionEngine]);
+  }, [activeSessionId, tabsHydrated, refreshDiskSessionsForRepository, reloadFullDiskTranscript, resolveSessionExecutionEngine, transcriptSyncCache]);
 
   /** 窗口重新可见时，为仍为空且未成功补全的当前标签重试磁盘加载。 */
   useEffect(() => {
@@ -3028,95 +3032,98 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
   /** 非活动/非多屏伴生标签：丢弃正文，仅保留元数据；切回时再从磁盘懒加载（running 与无磁盘 id 的纯本地草稿保留） */
   useEffect(() => {
     if (!tabsHydrated) return;
-    const keep = new Set<string>();
-    if (activeSessionId) keep.add(activeSessionId);
-    for (const cid of companionSessionIds) keep.add(cid);
-    const recentWarm = new Set(recentActiveSessionIdsRef.current);
-    setSessions((prev) => {
-      const displayed = collectDisplayedWorkspaceSessionIds(prev);
-      let changed = false;
-      const next = prev.map((s) => {
-        if (keep.has(s.id) || displayed.has(s.id)) {
-          if (s.transcriptMemoryUnlimited && keep.has(s.id)) return s;
-          const perSessionMax =
-            s.id === activeSessionId
-              ? IN_MEMORY_SESSION_MESSAGES_MAX
-              : keep.has(s.id)
-                ? companionMemoryLimits.companionMax
-                : IN_MEMORY_DISPLAYED_SESSION_MESSAGES_MAX;
-          if (s.transcriptMemoryUnlimited) {
+    return runAfterWorkspaceSwitch(() => {
+      if (activeSessionIdRef.current !== activeSessionId) return;
+      const keep = new Set<string>();
+      if (activeSessionId) keep.add(activeSessionId);
+      for (const cid of companionSessionIds) keep.add(cid);
+      const recentWarm = new Set(recentActiveSessionIdsRef.current);
+      setSessions((prev) => {
+        const displayed = collectDisplayedWorkspaceSessionIds(prev);
+        let changed = false;
+        const next = prev.map((s) => {
+          if (keep.has(s.id) || displayed.has(s.id)) {
+            if (s.transcriptMemoryUnlimited && keep.has(s.id)) return s;
+            const perSessionMax =
+              s.id === activeSessionId
+                ? IN_MEMORY_SESSION_MESSAGES_MAX
+                : keep.has(s.id)
+                  ? companionMemoryLimits.companionMax
+                  : IN_MEMORY_DISPLAYED_SESSION_MESSAGES_MAX;
+            if (s.transcriptMemoryUnlimited) {
+              changed = true;
+              return downgradeUnlimitedTranscriptSession(s, perSessionMax);
+            }
+            if (s.messages.length <= perSessionMax) return s;
             changed = true;
-            return downgradeUnlimitedTranscriptSession(s, perSessionMax);
+            return {
+              ...s,
+              diskPreview: retainSessionListPreviewOnMessageDrop(s),
+              messages: capSessionMessagesForMemory(s.messages, perSessionMax),
+              diskTranscriptPartial: true,
+              transcriptMemoryUnlimited: false,
+            };
           }
-          if (s.messages.length <= perSessionMax) return s;
+          // 最近切过的会话：保留热缓存正文，切回立即可见（Cursor 式切 tab）。
+          if (recentWarm.has(s.id)) {
+            if (s.transcriptMemoryUnlimited) {
+              changed = true;
+              return downgradeUnlimitedTranscriptSession(s, IN_MEMORY_RECENT_SESSION_MESSAGES_MAX);
+            }
+            if (s.messages.length <= IN_MEMORY_RECENT_SESSION_MESSAGES_MAX) return s;
+            changed = true;
+            return {
+              ...s,
+              messages: capSessionMessagesForMemory(s.messages, IN_MEMORY_RECENT_SESSION_MESSAGES_MAX),
+              diskTranscriptPartial: true,
+              diskPreview: retainSessionListPreviewOnMessageDrop(s),
+            };
+          }
+          if (isTerminalWorkerWiseTab(s)) return s;
+          // `/执行环境:` worker 与 `@引擎` 标签级 executionEngine：切走时勿清空正文。
+          if (sessionShouldRetainMessagesWhenInactive(s)) {
+            if (s.messages.length <= IN_MEMORY_SESSION_MESSAGES_MAX) return s;
+            changed = true;
+            return {
+              ...s,
+              messages: capSessionMessagesForMemory(s.messages),
+              diskTranscriptPartial: true,
+              diskPreview: retainSessionListPreviewOnMessageDrop(s),
+            };
+          }
+          if (s.status === "running" || s.status === "connecting") {
+            if (s.messages.length <= IN_MEMORY_SESSION_MESSAGES_MAX) return s;
+            changed = true;
+            return {
+              ...s,
+              diskPreview: retainSessionListPreviewOnMessageDrop(s),
+              messages: capSessionMessagesForMemory(s.messages),
+              diskTranscriptPartial: true,
+            };
+          }
+          const engine = resolveSessionExecutionEngine(s);
+          const canReloadFromDisk = sessionMessagesSafeToDropForDiskReload(s, engine);
+          // tab id 不等于 jsonl 已落盘：Codex 等若尚无 diskTranscriptPartial / claudeSessionId，
+          // 清空内存会导致重开空白且无法 hydrate。
+          if (!canReloadFromDisk) return s;
+          if (s.messages.length === 0) return s;
           changed = true;
+          diskLoadDoneRef.current.delete(s.id);
           return {
             ...s,
+            // 丢弃正文前锁住侧栏标题，避免未选中项回落「新会话」或与真实话题脱节。
             diskPreview: retainSessionListPreviewOnMessageDrop(s),
-            messages: capSessionMessagesForMemory(s.messages, perSessionMax),
+            // 锁住排序活跃时间，避免切会话清空 messages 后「新会话」短暂插到前面再跳回。
+            createdAt: bumpSessionCreatedAtForSortActivity(s),
+            messages: [],
             diskTranscriptPartial: true,
             transcriptMemoryUnlimited: false,
           };
-        }
-        // 最近切过的会话：保留热缓存正文，切回立即可见（Cursor 式切 tab）。
-        if (recentWarm.has(s.id)) {
-          if (s.transcriptMemoryUnlimited) {
-            changed = true;
-            return downgradeUnlimitedTranscriptSession(s, IN_MEMORY_RECENT_SESSION_MESSAGES_MAX);
-          }
-          if (s.messages.length <= IN_MEMORY_RECENT_SESSION_MESSAGES_MAX) return s;
-          changed = true;
-          return {
-            ...s,
-            messages: capSessionMessagesForMemory(s.messages, IN_MEMORY_RECENT_SESSION_MESSAGES_MAX),
-            diskTranscriptPartial: true,
-            diskPreview: retainSessionListPreviewOnMessageDrop(s),
-          };
-        }
-        if (isTerminalWorkerWiseTab(s)) return s;
-        // `/执行环境:` worker 与 `@引擎` 标签级 executionEngine：切走时勿清空正文。
-        if (sessionShouldRetainMessagesWhenInactive(s)) {
-          if (s.messages.length <= IN_MEMORY_SESSION_MESSAGES_MAX) return s;
-          changed = true;
-          return {
-            ...s,
-            messages: capSessionMessagesForMemory(s.messages),
-            diskTranscriptPartial: true,
-            diskPreview: retainSessionListPreviewOnMessageDrop(s),
-          };
-        }
-        if (s.status === "running" || s.status === "connecting") {
-          if (s.messages.length <= IN_MEMORY_SESSION_MESSAGES_MAX) return s;
-          changed = true;
-          return {
-            ...s,
-            diskPreview: retainSessionListPreviewOnMessageDrop(s),
-            messages: capSessionMessagesForMemory(s.messages),
-            diskTranscriptPartial: true,
-          };
-        }
-        const engine = resolveSessionExecutionEngine(s);
-        const canReloadFromDisk = sessionMessagesSafeToDropForDiskReload(s, engine);
-        // tab id 不等于 jsonl 已落盘：Codex 等若尚无 diskTranscriptPartial / claudeSessionId，
-        // 清空内存会导致重开空白且无法 hydrate。
-        if (!canReloadFromDisk) return s;
-        if (s.messages.length === 0) return s;
-        changed = true;
-        diskLoadDoneRef.current.delete(s.id);
-        return {
-          ...s,
-          // 丢弃正文前锁住侧栏标题，避免未选中项回落「新会话」或与真实话题脱节。
-          diskPreview: retainSessionListPreviewOnMessageDrop(s),
-          // 锁住排序活跃时间，避免切会话清空 messages 后「新会话」短暂插到前面再跳回。
-          createdAt: bumpSessionCreatedAtForSortActivity(s),
-          messages: [],
-          diskTranscriptPartial: true,
-          transcriptMemoryUnlimited: false,
-        };
+        });
+        return changed ? next : prev;
       });
-      return changed ? next : prev;
     });
-  }, [companionMemoryLimits.companionMax, tabsHydrated, activeSessionId, companionSessionIdsJoinKey]);
+  }, [companionMemoryLimits.companionMax, tabsHydrated, activeSessionId, companionSessionIdsJoinKey, setSessions]);
 
   /** 周期性收紧全局消息预算（避免流式/多标签在 cap 之外缓慢涨内存） */
   useEffect(() => {
@@ -3613,29 +3620,8 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
   );
 
   // Create a session without executing Claude (idle state); model from Claude Code settings.json
-  const createSession = useCallback(
-    async (
-      repositoryPath: string,
-      repositoryName: string,
-      opts?: {
-        skipActivate?: boolean;
-        connectionKind?: ClaudeSessionConnectionKind;
-        immediateActivate?: boolean;
-        /** 初始模型；提供后跳过异步读取全局档案/仓库默认模型，用于多屏保留窗格模型。 */
-        initialModel?: string;
-        /** 标签级执行引擎（如 `@Codex` 新建会话）；覆盖仓库默认。 */
-        initialExecutionEngine?: SessionExecutionEngine;
-        /** 关联的需求 id（需求模块派发）；会话执行完成且结果表明已处理时用于把需求标记为「待验证」。 */
-        requirementId?: string;
-        /** 标记为右栏侧会话：不进中栏 tab 列表、不抢 active、不写入主会话绑定表。 */
-        isSide?: boolean;
-        groupExecution?: { groupId: string; agentId: string };
-        /** 关联的多仓同步开发工作区 ID。 */
-        multiRepoWorkspaceId?: string;
-        /** 激活前钩子：在 `setActiveSessionId` 触发新会话挂载与草稿 hydration 之前 await 完成。 */
-        onBeforeActivate?: (newSessionId: string) => Promise<void> | void;
-      },
-    ) => {
+  const createSession = useCallback<UseClaudeSessionsReturn["createSession"]>(
+    async (repositoryPath, repositoryName, opts) => {
       const id = generateId();
       // 仅显式传入 initialModel 的调用（多窗格继承等）保留调用方语义。
       // 普通新会话采用仓库/全局默认执行环境，以及用户为该环境保存过的模型。
@@ -3651,10 +3637,10 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
         pendingPrompt: "",
       };
       const creationEngine = opts?.initialExecutionEngine ?? resolveSessionExecutionEngine(stubSession);
-      if (!opts?.initialModel?.trim()) {
-        await loadExecutionEngineModelDefaults();
-      }
-      await loadExecutionEngineReasoningDefaults();
+      await Promise.all([
+        opts?.initialModel?.trim() ? undefined : loadExecutionEngineModelDefaults(),
+        loadExecutionEngineReasoningDefaults(),
+      ]);
       const savedDefaultModel = opts?.initialModel?.trim()
         ? null
         : getCachedExecutionEngineDefaultModel(creationEngine);
@@ -3696,37 +3682,18 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
           : {}),
       };
 
-      // ref 同步写入，保证 bind/切会话逻辑立即可见；后台 worker（skipActivate）同步发布 store 供派发轮询读取。
-      if (!sessionsRef.current.some((s) => s.id === id)) {
-        const next = [...sessionsRef.current, newSession];
-        sessionsRef.current = next;
-        if (opts?.skipActivate) {
-          publishClaudeSessions(next);
-        }
-      }
-      // 激活前先 await 副作用（如迁移旧会话草稿到新 key）：必须在 setActiveSessionId
-      // 触发新会话挂载与草稿 hydration 之前落盘，否则新会话 hydration 读盘早于写入而显示为空。
-      if (!opts?.skipActivate && opts?.onBeforeActivate) {
+      // 先迁移草稿，再发布新标签，避免新输入框早于草稿写入挂载。
+      if (!opts?.skipActivate && opts?.onBeforeActivate && opts.shouldActivate?.() !== false) {
         await opts.onBeforeActivate(id);
       }
-      if (!opts?.skipActivate) {
-        // 新建会话激活后同样请求输入框聚焦，便于直接输入（后台 worker 创建走 skipActivate 不触发）
+      const activate = !opts?.skipActivate && opts?.shouldActivate?.() !== false;
+      // setSessions 同步维护 ref 和 live store；提前单写 ref 会让 updater 误判标签已发布。
+      setSessions((prev) => prev.some((session) => session.id === id) ? prev : [...prev, newSession]);
+      if (activate) {
         requestComposerRefocus(id);
+        if (opts?.immediateActivate) setActiveSessionId(id);
+        else startTransition(() => setActiveSessionId(id));
       }
-      if (!opts?.skipActivate && opts?.immediateActivate) {
-        setActiveSessionId(id);
-      }
-      startTransition(() => {
-        setSessions((prev) => {
-          if (prev.some((s) => s.id === id)) {
-            return prev;
-          }
-          return [...prev, newSession];
-        });
-        if (!opts?.skipActivate && !opts?.immediateActivate) {
-          setActiveSessionId(id);
-        }
-      });
       // 多屏保留窗格模型时传入 initialModel，跳过异步读取全局档案/仓库默认模型，避免覆盖。
       if (!opts?.initialModel?.trim() && !savedDefaultModel && !inheritModel) {
         void (async () => {
@@ -3768,7 +3735,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
         writeLocalTabsBackupRaw(
           JSON.stringify(
             buildPersistedTabsState(
-              opts?.skipActivate ? (activeSessionIdRef.current ?? id) : id,
+              activate ? id : (activeSessionIdRef.current ?? id),
               sessionsRef.current,
             ),
           ),
@@ -3777,7 +3744,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
 
       return id;
     },
-    [getCachedClaudeConfigModel, resolveSessionExecutionEngine],
+    [getCachedClaudeConfigModel, resolveSessionExecutionEngine, setSessions],
   );
 
   const ensureWorkflowRunId = useCallback(async (session: ClaudeSession): Promise<string | null> => {
@@ -4404,14 +4371,8 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
       IN_MEMORY_RECENT_SESSION_KEEP,
     );
     setActiveSessionId(sessionId);
-    const target = sessionsRef.current.find((s) => s.id === sessionId);
-    if (
-      target &&
-      shouldRequestDiskTranscriptHydration(target, resolveSessionExecutionEngine(target))
-    ) {
-      requestDiskTranscriptHydration(sessionId);
-    }
-  }, [requestDiskTranscriptHydration, resolveSessionExecutionEngine]);
+    requestDiskTranscriptHydration(sessionId);
+  }, [requestDiskTranscriptHydration]);
 
   const stopSessionConversationTask = useCallback((item: SessionConversationTaskItem): boolean => {
     if (item.status !== "running" || !item.cancellable) return false;

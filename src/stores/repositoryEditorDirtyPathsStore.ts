@@ -1,7 +1,11 @@
 type Listener = () => void;
 
+const EMPTY_PATHS: ReadonlySet<string> = new Set();
+const DEFAULT_OWNER = Symbol("default editor");
+const ownersByRepository = new Map<string, Map<symbol, ReadonlySet<string>>>();
 const dirtyPathsByRepository = new Map<string, ReadonlySet<string>>();
 const dirtyDirsByRepository = new Map<string, ReadonlySet<string>>();
+let generation = 0;
 const generationByRepository = new Map<string, number>();
 const listenersByRepository = new Map<string, Set<Listener>>();
 
@@ -41,18 +45,36 @@ function publish(repositoryPath: string): void {
 export function setRepositoryEditorDirtyPaths(
   repositoryPath: string,
   paths: ReadonlySet<string>,
+  owner = DEFAULT_OWNER,
 ): void {
   const key = normalizeRepositoryPath(repositoryPath);
   if (!key) return;
-  const prev = dirtyPathsByRepository.get(key);
-  if (setsEqual(prev, paths)) return;
-  dirtyPathsByRepository.set(key, new Set(paths));
-  const dirtyDirs = new Set<string>();
-  for (const filePath of paths) {
-    addAncestorDirs(dirtyDirs, filePath);
+  // Multiple editor hosts can display the same repository. Remove only this host's paths.
+  const owners = ownersByRepository.get(key) ?? new Map<symbol, ReadonlySet<string>>();
+  if (setsEqual(owners.get(owner), paths)) return;
+  if (paths.size) {
+    owners.set(owner, new Set(paths));
+    ownersByRepository.set(key, owners);
+  } else {
+    owners.delete(owner);
+    if (!owners.size) ownersByRepository.delete(key);
   }
-  dirtyDirsByRepository.set(key, dirtyDirs);
-  generationByRepository.set(key, (generationByRepository.get(key) ?? 0) + 1);
+  const combined = new Set<string>();
+  for (const group of owners.values()) {
+    for (const path of group) combined.add(path);
+  }
+  if (setsEqual(dirtyPathsByRepository.get(key), combined)) return;
+  if (combined.size) {
+    const dirtyDirs = new Set<string>();
+    for (const filePath of combined) addAncestorDirs(dirtyDirs, filePath);
+    dirtyPathsByRepository.set(key, combined);
+    dirtyDirsByRepository.set(key, dirtyDirs);
+    generationByRepository.set(key, ++generation);
+  } else {
+    dirtyPathsByRepository.delete(key);
+    dirtyDirsByRepository.delete(key);
+    generationByRepository.delete(key);
+  }
   publish(key);
 }
 
@@ -78,8 +100,7 @@ export function subscribeRepositoryEditorDirtyPaths(
 
 export function getRepositoryEditorDirtyPathsSnapshot(repositoryPath: string): ReadonlySet<string> {
   const key = normalizeRepositoryPath(repositoryPath);
-  if (!key) return new Set();
-  return dirtyPathsByRepository.get(key) ?? new Set();
+  return dirtyPathsByRepository.get(key) ?? EMPTY_PATHS;
 }
 
 export function getRepositoryEditorDirtyPathsGeneration(repositoryPath: string): number {
@@ -90,12 +111,12 @@ export function getRepositoryEditorDirtyPathsGeneration(repositoryPath: string):
 
 export function getRepositoryEditorDirtyDirsSnapshot(repositoryPath: string): ReadonlySet<string> {
   const key = normalizeRepositoryPath(repositoryPath);
-  if (!key) return new Set();
-  return dirtyDirsByRepository.get(key) ?? new Set();
+  return dirtyDirsByRepository.get(key) ?? EMPTY_PATHS;
 }
 
 /** @internal test helper */
 export function resetRepositoryEditorDirtyPathsStoreForTests(): void {
+  ownersByRepository.clear();
   dirtyPathsByRepository.clear();
   dirtyDirsByRepository.clear();
   generationByRepository.clear();

@@ -1,4 +1,5 @@
 use crate::wise_db;
+use tauri::Manager;
 
 #[tauri::command]
 pub(crate) fn get_task_template(
@@ -32,19 +33,25 @@ pub(crate) fn set_task_template(
 }
 
 #[tauri::command]
-pub(crate) fn get_app_setting(
-    db: tauri::State<'_, wise_db::WiseDb>,
+pub(crate) async fn get_app_setting(
+    app: tauri::AppHandle,
     key: String,
 ) -> Result<Option<String>, String> {
-    db.get_setting(key.trim())
+    crate::blocking_ipc::run_blocking("get_app_setting", move || {
+        app.state::<wise_db::WiseDb>().get_setting(key.trim())
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn get_app_settings_batch(
-    db: tauri::State<'_, wise_db::WiseDb>,
+pub(crate) async fn get_app_settings_batch(
+    app: tauri::AppHandle,
     keys: Vec<String>,
 ) -> Result<std::collections::HashMap<String, Option<String>>, String> {
-    db.get_settings_batch(&keys)
+    crate::blocking_ipc::run_blocking("get_app_settings_batch", move || {
+        app.state::<wise_db::WiseDb>().get_settings_batch(&keys)
+    })
+    .await
 }
 
 #[tauri::command]

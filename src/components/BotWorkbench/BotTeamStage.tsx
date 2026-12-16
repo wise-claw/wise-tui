@@ -91,6 +91,7 @@ import { listProjects } from "../../services/projectState";
 import { saveAgentAutomation } from "../../services/collaboration/agentAutomations";
 import { decideGroupComposerIntent } from "../../services/collaboration/groupComposerIntent";
 import { hydrateAutomationPause, useAutomationPause } from "../../services/automationPauseStore";
+import { useSecondTickNow } from "../../stores/secondTickStore";
 import { useClaudeSessionLiveSnapshot } from "../../stores/claudeSessionsLiveStore";
 import { useGroupHistory } from "../Collaboration/groups/useGroupHistory";
 import { CollabGroupComposer } from "../Collaboration/groups/CollabGroupComposer";
@@ -186,6 +187,12 @@ function formatElapsedDuration(startedAt: number | null | undefined, nowMs: numb
   const mins = Math.floor(seconds / 60);
   const rem = seconds % 60;
   return rem > 0 ? `${mins}m ${rem}s` : `${mins}m`;
+}
+
+// 共享可见窗口的秒钟，仅用时文本随心跳更新，不重渲染整张执行卡。
+function TeamRunElapsed({ startedAt }: { startedAt: number }) {
+  const elapsed = formatElapsedDuration(startedAt, useSecondTickNow());
+  return elapsed ? <span className="bot-team-run-bubble__elapsed">{elapsed}</span> : null;
 }
 
 function shortenOneLine(raw: string, maxChars = 72): string {
@@ -289,7 +296,6 @@ const TeamRunItem = memo(function TeamRunItem({
   onControlTask,
 }: TeamRunItemProps) {
   const [expanded, setExpanded] = useState(false);
-  const liveSession = useClaudeSessionLiveSnapshot(run.sessionId ?? "");
 
   const isQueuedState =
     state === "ready" || state === "waiting_dependencies" || state === "waiting_change";
@@ -320,20 +326,10 @@ const TeamRunItem = memo(function TeamRunItem({
     [member?.engineId, rosterItem?.agent.engineId, run.engineId],
   );
 
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const trackClock = tone === "running" || tone === "queued";
-  useEffect(() => {
-    if (!trackClock) return;
-    setNowMs(Date.now());
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [trackClock]);
+  const startedAt = run.startedAt ?? run.updatedAt;
 
-  const elapsedText = useMemo(
-    () => (trackClock ? formatElapsedDuration(run.startedAt ?? run.updatedAt, nowMs) : null),
-    [nowMs, run.startedAt, run.updatedAt, trackClock],
-  );
-
+  const liveSession = useClaudeSessionLiveSnapshot(run.sessionId ?? "", tone === "running");
   const liveSummary = useMemo(
     () => (tone === "running" ? summarizeLiveExecution(liveSession) : null),
     [liveSession, tone],
@@ -381,7 +377,7 @@ const TeamRunItem = memo(function TeamRunItem({
           {tone !== "cancelled" && (
             <span className="bot-team-run-bubble__engine-pill">{engineBadge.label}</span>
           )}
-          {elapsedText && <span className="bot-team-run-bubble__elapsed">{elapsedText}</span>}
+          {trackClock && startedAt != null && startedAt > 0 && <TeamRunElapsed startedAt={startedAt} />}
         </div>
 
         <div className={`bot-team-run-bubble is-${tone}`}>

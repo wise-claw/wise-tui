@@ -1,7 +1,7 @@
 import { attachGroupExecutionOwner } from "./groupExecutionSessionsStore";
 import { startTransition, useCallback, useSyncExternalStore } from "react";
 import type { ClaudeSession } from "../types";
-import { sessionsReactiveStructureKey } from "../utils/sessionConversationTasks";
+import { sessionReactiveStructureSegment, sessionsReactiveStructureKey } from "../utils/sessionConversationTasks";
 import {
   isClaudeScrollInteractionActive,
   scheduleAfterScrollInteractionIdle,
@@ -289,24 +289,25 @@ export function subscribeClaudeSessionsBackgroundLive(listener: () => void): () 
 
 export function publishClaudeSessions(next: ClaudeSession[]): void {
   let attached: ClaudeSession[] | null = null;
-  for (let i = 0; i < next.length; i += 1) {
-    const raw = next[i]!;
-    const withOwner = attachGroupExecutionOwner(raw);
-    if (withOwner !== raw) {
-      if (!attached) attached = next.slice();
-      attached[i] = withOwner;
-    }
-  }
-  const committed = attached ?? next;
-  sessionsSnapshot = committed;
-
-  // 复用上一轮 id 索引做 diff，避免每帧再扫一遍 prev 建 Map（多会话流式时 O(n) 翻倍）。
+  const previous = sessionsSnapshot;
+  let structureChanged = !structureKey || previous.length !== next.length;
   const prevById = sessionById;
   const nextById = new Map<string, ClaudeSession>();
   const checkStatusListeners = statusListeners.size > 0;
   let statusChanged = false;
   let anySessionChanged = false;
-  for (const session of committed) {
+  for (let i = 0; i < next.length; i += 1) {
+    const raw = next[i]!;
+    const session = attachGroupExecutionOwner(raw);
+    if (session !== raw) {
+      if (!attached) attached = next.slice();
+      attached[i] = session;
+    }
+    // 按位置比较，标签重排也必须通知。纯正文变化不必拼接整份结构键。
+    const prior = previous[i];
+    if (!structureChanged && prior !== session) {
+      structureChanged = !prior || sessionReactiveStructureSegment(prior) !== sessionReactiveStructureSegment(session);
+    }
     if (session.status === "running" || session.status === "connecting") {
       executedSessionIds.add(session.id);
     }
@@ -320,6 +321,8 @@ export function publishClaudeSessions(next: ClaudeSession[]): void {
       }
     }
   }
+  const committed = attached ?? next;
+  sessionsSnapshot = committed;
   sessionById = nextById;
   if (statusChanged) {
     for (const listener of statusListeners) {
@@ -337,7 +340,9 @@ export function publishClaudeSessions(next: ClaudeSession[]): void {
   if (liveListeners.size > 0 || sessionLiveListeners.size > 0 || pendingSessionLiveIds.size > 0) {
     scheduleLiveListenerFlush();
   }
-  const nextStructureKey = sessionsReactiveStructureKey(committed);
+  if (!structureChanged) return;
+  // 同步监听器可能嵌套提交，以最新快照生成结构键。
+  const nextStructureKey = sessionsReactiveStructureKey(sessionsSnapshot);
   if (nextStructureKey === structureKey) return;
   structureKey = nextStructureKey;
   scheduleStructureListenerFlush();

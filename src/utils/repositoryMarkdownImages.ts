@@ -66,9 +66,12 @@ export function resolveRepositoryMarkdownImage(
 interface CacheEntry {
   url: Promise<string>;
   expiresAt: number;
+  chars: number;
 }
 
 const CACHE_LIMIT = 32;
+// 数量上限无法限制大图驻留，另按已解析的 data URL 总字符数淘汰最久未使用的图片。
+const CACHE_MAX_CHARS = 24 * 1024 * 1024;
 const CACHE_TTL_MS = 30_000;
 /** 后端上限 45MB；文档内联再收一道，避免把超大 base64 塞进 React 树。 */
 const MAX_INLINE_BASE64_CHARS = 8 * 1024 * 1024;
@@ -76,7 +79,7 @@ const imageCache = new Map<string, CacheEntry>();
 let expirySweepTimer: ReturnType<typeof setTimeout> | null = null;
 
 function pruneExpiredImageCache(now = Date.now()): void {
-  for (const [k, entry] of [...imageCache.entries()]) {
+  for (const [k, entry] of imageCache) {
     if (entry.expiresAt <= now) {
       imageCache.delete(k);
     }
@@ -89,13 +92,14 @@ function pruneExpiredImageCache(now = Date.now()): void {
 
 function scheduleExpirySweep(): void {
   if (expirySweepTimer !== null) return;
+  const nextExpiry = Math.min(...Array.from(imageCache.values(), (entry) => entry.expiresAt));
   expirySweepTimer = setTimeout(() => {
     expirySweepTimer = null;
     pruneExpiredImageCache();
     if (imageCache.size > 0) {
       scheduleExpirySweep();
     }
-  }, CACHE_TTL_MS);
+  }, Math.max(0, nextExpiry - Date.now()));
 }
 
 /**
@@ -122,13 +126,29 @@ export function loadRepositoryMarkdownImage(
     if (compact.length > MAX_INLINE_BASE64_CHARS) {
       throw new Error("图片过大，无法在文档预览中内联显示");
     }
-    return `data:${mime};base64,${compact}`;
+    const dataUrl = `data:${mime};base64,${compact}`;
+    // 超时、切仓库、LRU 淘汰后的迟到响应只交还原调用方，不能挤掉新缓存。
+    if (imageCache.get(key) === entry) {
+      entry.chars = dataUrl.length;
+      let chars = 0;
+      for (const item of imageCache.values()) chars += item.chars;
+      for (const [oldKey, item] of imageCache) {
+        if (chars <= CACHE_MAX_CHARS) break;
+        if (!item.chars) continue;
+        imageCache.delete(oldKey);
+        chars -= item.chars;
+      }
+    }
+    return dataUrl;
   });
-  const entry: CacheEntry = { url, expiresAt: now + CACHE_TTL_MS };
+  const entry: CacheEntry = { url, expiresAt: now + CACHE_TTL_MS, chars: 0 };
   imageCache.set(key, entry);
   // 读失败不缓存，文件补上后可立即重试。
   void url.catch(() => {
-    if (imageCache.get(key) === entry) imageCache.delete(key);
+    if (imageCache.get(key) === entry) {
+      imageCache.delete(key);
+      pruneExpiredImageCache();
+    }
   });
   while (imageCache.size > CACHE_LIMIT) {
     const oldest = imageCache.keys().next().value;

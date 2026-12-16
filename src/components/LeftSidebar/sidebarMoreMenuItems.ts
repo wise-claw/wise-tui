@@ -1,5 +1,6 @@
 import type { MenuProps } from "antd";
 import type { Workspace } from "../../types";
+import { formatChordForDisplay } from "../../utils/atMentionShortcutChord";
 import {
   buildOpenAppConfigureMenuChildren,
   repositoryEditorOpenMenuLabel,
@@ -57,6 +58,7 @@ function sidebarMenuWithSectionsAndDanger(
 
 function repositoryOpenMenuItems(input: {
   directoryKey?: string;
+  directoryShortcut?: string;
   onOpenDirectory?: boolean;
   onOpenInEditor?: boolean;
   onOpenInTerminal?: boolean;
@@ -78,7 +80,13 @@ function repositoryOpenMenuItems(input: {
   const showTerminalOpen = onOpenInTerminal && showRepositoryTerminalOpenMenuItem();
 
   return compactItems([
-    onOpenDirectory ? { key: directoryKey, label: "打开目录" } : null,
+    onOpenDirectory
+      ? {
+          key: directoryKey,
+          label: "打开目录",
+          extra: input.directoryShortcut ? formatChordForDisplay(input.directoryShortcut) : undefined,
+        }
+      : null,
     { key: "copy-path", label: "复制路径" },
     onOpenInEditor ? { key: "editor", label: repositoryEditorOpenMenuLabel(scopeOpenAppId) } : null,
     showTerminalOpen ? { key: "open-terminal", label: repositoryTerminalOpenMenuLabel() } : null,
@@ -327,6 +335,7 @@ export interface BuildProjectRepositoryMoreMenuItemsInput {
   onOpenRepositoryInTerminal?: boolean;
   onConfigureTerminalPreExec?: boolean;
   repositoryOpenAppId?: string | null;
+  directoryShortcut?: string;
   onOpenHarnessEvolution?: boolean;
   harnessEvolutionEnabled?: boolean;
   harnessPendingReviewCount?: number;
@@ -361,6 +370,7 @@ export function buildProjectRepositoryMoreMenuItems(
   } = input;
 
   const openItems = repositoryOpenMenuItems({
+    directoryShortcut: input.directoryShortcut,
     onOpenInTerminal: Boolean(onOpenRepositoryInTerminal),
     includeBrowser: true,
     onNewPaneSession: Boolean(onNewPaneSession),
@@ -441,6 +451,7 @@ export interface BuildFloatingRepositoryMoreMenuItemsInput {
   /** 重新绑定仓库目录。 */
   onRebindRepositoryPath?: boolean;
   repositoryOpenAppId?: string | null;
+  directoryShortcut?: string;
   /** 打开当前仓库的协作智能体弹窗，支持独立仓库。 */
   onOpenCollabAgents?: boolean;
   onOpenHarnessEvolution?: boolean;
@@ -483,6 +494,7 @@ export function buildFloatingRepositoryMoreMenuItems(
   } = input;
 
   const openItems = repositoryOpenMenuItems({
+    directoryShortcut: input.directoryShortcut,
     onOpenInEditor: false,
     onOpenInTerminal: false,
     includeBrowser: true,

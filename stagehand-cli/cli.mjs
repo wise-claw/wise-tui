@@ -43,6 +43,15 @@ import {
 let session = null;
 const refRegistry = createRefRegistry();
 const diagnostics = createDiagnosticsStore();
+
+function reconcilePages(pages) {
+  // Ignore a late health check from a previous session.
+  if (this !== session) return;
+  const live = new Set(pages.map(pageKey));
+  refRegistry.retainPages(live);
+  diagnostics.retainPages(live);
+  if (!live.has(session.selectedPage)) session.selectedPage = undefined;
+}
 const DIAG_ACTION_METHODS = new Set([
   "open", "reload", "back", "forward", "click", "fill", "select", "type", "press", "batch", "act",
 ]);
@@ -195,7 +204,7 @@ async function startSession(params = {}) {
         createOpts.domSettleTimeoutMs = finiteNumber(params.domSettleTimeoutMs, "domSettleTimeoutMs", { min: 0 });
       }
       stagehand = await mod.Stagehand.create(createOpts);
-      session = { kind: "v4", stagehand, browser, pageIndex: 0, model, env, persistAuth, authProfile, userDataDir, releaseProfile, lastHealthyAt: Date.now() };
+      session = { onPages: reconcilePages, kind: "v4", stagehand, browser, pageIndex: 0, model, env, persistAuth, authProfile, userDataDir, releaseProfile, lastHealthyAt: Date.now() };
       await diagnostics.installOnContext(browserContext(session)).catch(() => {});
       if (!(await listPages()).length) await selectPage(session, await browserContext(session).newPage());
       await hydrateAuthIfNeeded(env, authProfile);
@@ -223,12 +232,14 @@ async function startSession(params = {}) {
     }
     stagehand = new Stagehand(ctor);
     await stagehand.init();
-    session = { kind: "v3", stagehand, pageIndex: 0, model, env, persistAuth, authProfile, userDataDir, releaseProfile, lastHealthyAt: Date.now() };
+    session = { onPages: reconcilePages, kind: "v3", stagehand, pageIndex: 0, model, env, persistAuth, authProfile, userDataDir, releaseProfile, lastHealthyAt: Date.now() };
     await diagnostics.installOnContext(browserContext(session)).catch(() => {});
     await hydrateAuthIfNeeded(env, authProfile);
     return { kind: "v3", env: ctor.env, persistAuth, authProfile, userDataDir: userDataDir || null };
   } catch (error) {
     session = null;
+    refRegistry.clear();
+    diagnostics.clear();
     await closeBrowserSession({ stagehand, browser });
     await releaseProfile?.();
     throw new Error(`浏览器启动失败：${error?.message ?? error}`, { cause: error });

@@ -572,7 +572,7 @@ export const Topbar = memo(function Topbar({
       </div>
       <div className="app-chat-topbar-right">
         {topbarToolsReady && topbarChrome.showTopbarOpenDirectory ? (
-          <HoverHint title="在 Finder 中打开目录">
+          <HoverHint title={withRepositoryShortcutHint("在 Finder 中打开目录", shortcutHints.directory)}>
             <button
               type="button"
               className="app-topbar-btn"

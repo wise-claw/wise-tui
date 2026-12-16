@@ -5,13 +5,26 @@
 //! - Pure Rust Streamable HTTP MCP Gateway
 
 pub mod commands;
+mod control;
 pub mod executor;
+#[cfg(target_os = "macos")]
+mod focus;
 pub mod gateway;
 pub mod grounding;
 pub mod mcp_client;
+#[cfg(target_os = "macos")]
+mod native_ax;
+#[cfg(all(test, target_os = "macos"))]
+mod native_tests;
+#[cfg(target_os = "macos")]
+mod ocr_fallback;
 pub mod safety;
+mod semantic_point;
+mod symbols;
 pub mod store;
 pub mod vision_ocr;
+mod visual_match;
+mod workflow;
 
 use serde::{Deserialize, Serialize};
 
@@ -59,6 +72,9 @@ impl Default for GroundingProvider {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct VisualGroundingConfig {
+    /// Distinguish an intentionally selected local service from legacy defaults.
+    #[serde(default)]
+    pub user_configured: bool,
     #[serde(default)]
     pub provider: GroundingProvider,
     #[serde(default)]
@@ -88,6 +104,7 @@ fn default_circuit_breaker_threshold() -> i64 {
 impl Default for VisualGroundingConfig {
     fn default() -> Self {
         Self {
+            user_configured: false,
             provider: GroundingProvider::Disabled,
             base_url: String::new(),
             model: String::new(),
@@ -114,6 +131,9 @@ pub struct ComputerUseConfig {
     /// 使用 `since: "latest"` 增量读取窗口 AX 树变化，显著降低多轮快照耗时与 Token 消耗。
     #[serde(default = "default_true")]
     pub incremental_diff_reads: bool,
+    /// 仅在辅助功能授权且原生控件可唯一定位时直接操作。
+    #[serde(default = "default_true")]
+    pub native_ax_actions: bool,
     /// 当目标窗口 AX 树缺失或为空（如 Canvas/自绘界面）时，自动调用系统级 `parse_visual_regions` 提取文字与图标区域坐标（无需本地大模型）。
     #[serde(default = "default_true")]
     pub auto_visual_regions_on_empty_ax: bool,
@@ -139,6 +159,7 @@ impl Default for ComputerUseConfig {
             circuit_breaker_threshold: DEFAULT_CIRCUIT_BREAKER_THRESHOLD,
             prefer_browser_dom_route: true,
             incremental_diff_reads: true,
+            native_ax_actions: true,
             auto_visual_regions_on_empty_ax: true,
             allow_foreground_fallback: false,
             safety_guard_enabled: true,
@@ -155,7 +176,8 @@ impl ComputerUseConfig {
         self.grounding.api_key = self.grounding.api_key.trim().to_string();
         self.grounding.timeout_ms = self.grounding.timeout_ms.clamp(1_500, 60_000);
         // Clean up legacy auto-populated local Ollama defaults so desktop control never probes local models.
-        let is_legacy_local_default = self.grounding.provider == GroundingProvider::OpenaiCompat
+        let is_legacy_local_default = !self.grounding.user_configured
+            && self.grounding.provider == GroundingProvider::OpenaiCompat
             && self.grounding.api_key.is_empty()
             && (self.grounding.base_url.eq_ignore_ascii_case("http://localhost:11434/v1")
                 || self.grounding.base_url.eq_ignore_ascii_case("http://127.0.0.1:11434/v1"))
@@ -248,8 +270,9 @@ mod tests {
         assert!(def.grounding.base_url.is_empty());
         assert!(def.grounding.model.is_empty());
 
-        let legacy = ComputerUseConfig {
+        let original = ComputerUseConfig {
             grounding: VisualGroundingConfig {
+                user_configured: false,
                 provider: GroundingProvider::OpenaiCompat,
                 base_url: "http://localhost:11434/v1/".to_string(),
                 model: "mai-ui:8b".to_string(),
@@ -258,8 +281,11 @@ mod tests {
                 timeout_ms: 12_000,
             },
             ..ComputerUseConfig::default()
-        }
-        .sanitized();
+        };
+        let mut chosen = original.clone();
+        chosen.grounding.user_configured = true;
+        assert_eq!(chosen.sanitized().grounding.provider, GroundingProvider::OpenaiCompat);
+        let legacy = original.sanitized();
         assert_eq!(legacy.grounding.provider, GroundingProvider::Disabled);
         assert!(legacy.grounding.base_url.is_empty());
         assert!(legacy.grounding.model.is_empty());

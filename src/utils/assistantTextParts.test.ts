@@ -212,3 +212,13 @@ describe("countAssistantTextParagraphs", () => {
     expect(countAssistantTextParagraphs("a\n\nb\n\nc")).toBe(3);
   });
 });
+
+test("跳过已覆盖的长段后用实际输出末尾判定软空格，短片段后的快照仍去重", () => {
+  const covered = "a".repeat(40);
+  const initial = covered + "文";
+  expect(joinAssistantTextPartBodies([initial, covered, "b"])).toBe(initial + " b");
+  const tokens = Array<string>(8000).fill("好");
+  const full = tokens.join("");
+  expect(joinAssistantTextPartBodies(tokens)).toBe(full);
+  expect(joinAssistantTextPartBodies([...tokens, full, "。"])).toBe(full + "。");
+});

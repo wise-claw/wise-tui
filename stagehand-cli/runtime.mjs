@@ -36,7 +36,10 @@ export function browserContext(session) {
 
 export async function browserPages(session) {
   const context = browserContext(session);
-  return await (typeof context?.pages === "function" ? context.pages() : context?.pages ?? []);
+  const pages = await (typeof context?.pages === "function" ? context.pages() : context?.pages ?? []);
+  // Reuse the SDK inventory so external tab closes also release snapshots and listeners.
+  session.onPages?.(pages);
+  return pages;
 }
 
 export const pageKey = (page) => page?.pageId ?? page;
@@ -175,7 +178,7 @@ export function createSerialExecutor() {
   let pending = Promise.resolve();
   return (operation) => {
     const result = pending.then(operation);
-    pending = result.catch(() => {});
+    pending = result.then(() => {}, () => {});
     return result;
   };
 }
@@ -193,15 +196,15 @@ export function createTabScheduler() {
     if (exclusive || laneKey == null) {
       const allPending = Promise.allSettled([globalBarrier, ...lanes.values()]);
       const run = allPending.then(operation);
-      const settled = run.catch(() => {});
-      globalBarrier = settled;
-      for (const key of lanes.keys()) lanes.set(key, settled);
+      globalBarrier = run.then(() => {}, () => {});
+      // New lanes already wait on this barrier, which includes every previous lane.
+      lanes.clear();
       return run;
     }
     const key = String(laneKey);
     const prev = lanes.get(key) ?? Promise.resolve();
     const run = Promise.allSettled([globalBarrier, prev]).then(operation);
-    const settled = run.catch(() => {});
+    const settled = run.then(() => {}, () => {});
     lanes.set(key, settled);
     settled.finally(() => {
       if (lanes.get(key) === settled) lanes.delete(key);

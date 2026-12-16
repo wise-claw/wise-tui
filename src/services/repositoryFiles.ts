@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { trackAsyncOperation } from "../stores/operationWatchdogStore";
 import {
   REPO_EXPLORER_LIST_TIMEOUT_MS,
@@ -34,54 +34,77 @@ export interface RepositoryFileContentMatch {
   matchEnd?: number | null;
 }
 
-/**
- * Fast file/directory search under a repository root (for @ mentions and explorer search).
- *
- * `relativeDir` 为仓库相对目录，限定搜索范围；省略/空串表示整个仓库。
- */
-export async function searchRepositoryFiles(
-  repositoryRoot: string,
+interface SearchOptions<T> {
+  signal: AbortSignal;
+  onProgress?: (entries: T[]) => void;
+}
+
+async function runRepositorySearch<T>(
+  command: "search_repository_files" | "search_repository_file_contents",
+  root: string,
   query: string,
   relativeDir?: string,
-): Promise<RepositoryExplorerEntry[]> {
+  options?: SearchOptions<T>,
+): Promise<T[]> {
+  const signal = options?.signal;
+  if (signal?.aborted) return [];
+  const requestId = signal ? crypto.randomUUID() : undefined;
+  let finished = false;
+  let cancel: (() => void) | undefined;
+  const stopWalk = () => {
+    if (requestId) void invoke("cancel_repository_search", { requestId }).catch(() => {});
+  };
   try {
-    return await trackAsyncOperation(
-      "搜索仓库文件",
-      invoke<RepositoryExplorerEntry[]>("search_repository_files", {
-        root: repositoryRoot,
-        query,
-        relativeDir: relativeDir ? relativeDir : null,
-      }),
+    const onProgress = options?.onProgress
+      ? new Channel<T[]>((entries) => {
+          // The channel and the final IPC response can arrive out of order.
+          if (!finished && !signal?.aborted) options.onProgress?.(entries);
+        })
+      : undefined;
+    // Release the watchdog immediately on abort, even while an OS read is still pending.
+    const aborted = signal && new Promise<T[]>((resolve) => {
+      cancel = () => {
+        stopWalk();
+        resolve([]);
+      };
+      signal.addEventListener("abort", cancel, { once: true });
+    });
+    const search = invoke<T[]>(command, { root, query, relativeDir: relativeDir || null, requestId, onProgress });
+    const entries = await trackAsyncOperation(
+      command === "search_repository_files" ? "搜索仓库文件" : "搜索仓库内容",
+      aborted ? Promise.race([search, aborted]) : search,
       REPO_EXPLORER_SEARCH_TIMEOUT_MS,
     );
-  } catch {
+    return signal?.aborted ? [] : entries;
+  } catch (error) {
+    // A timeout only rejects the JS promise. Stop the disk walk as well.
+    if (options && !signal?.aborted) {
+      stopWalk();
+      throw error;
+    }
     return [];
+  } finally {
+    finished = true;
+    if (cancel) signal?.removeEventListener("abort", cancel);
   }
 }
 
-/**
- * Search plain-text file contents under a repository root (global search).
- *
- * `relativeDir` 为仓库相对目录，限定搜索范围；省略/空串表示整个仓库。
- */
-export async function searchRepositoryFileContents(
+export function searchRepositoryFiles(
   repositoryRoot: string,
   query: string,
   relativeDir?: string,
+  options?: SearchOptions<RepositoryExplorerEntry>,
+): Promise<RepositoryExplorerEntry[]> {
+  return runRepositorySearch("search_repository_files", repositoryRoot, query, relativeDir, options);
+}
+
+export function searchRepositoryFileContents(
+  repositoryRoot: string,
+  query: string,
+  relativeDir?: string,
+  options?: SearchOptions<RepositoryFileContentMatch>,
 ): Promise<RepositoryFileContentMatch[]> {
-  try {
-    return await trackAsyncOperation(
-      "搜索仓库内容",
-      invoke<RepositoryFileContentMatch[]>("search_repository_file_contents", {
-        root: repositoryRoot,
-        query,
-        relativeDir: relativeDir ? relativeDir : null,
-      }),
-      REPO_EXPLORER_SEARCH_TIMEOUT_MS,
-    );
-  } catch {
-    return [];
-  }
+  return runRepositorySearch("search_repository_file_contents", repositoryRoot, query, relativeDir, options);
 }
 
 /**
@@ -103,12 +126,14 @@ export async function listRepositoryExplorerEntries(
 export async function listRepositoryExplorerChildren(
   repositoryRoot: string,
   relativeDir = "",
+  directoriesOnly = false,
 ): Promise<RepositoryExplorerEntry[]> {
   return trackAsyncOperation(
     "加载目录",
     invoke<RepositoryExplorerEntry[]>("list_repository_explorer_children", {
       root: repositoryRoot,
       relativeDir,
+      directoriesOnly,
     }),
     REPO_EXPLORER_LIST_TIMEOUT_MS,
   );

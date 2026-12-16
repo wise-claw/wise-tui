@@ -161,6 +161,12 @@ pub fn install_cli() -> Result<PathBuf, String> {
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
     let path = bin.join("wise-collab");
+    // A failed optional stdio helper install must not break the shell CLI.
+    if let Err(error) = crate::wise_paths::write_file_atomic(
+        &bin.join("wise-web.mjs"), include_str!("wise-web.mjs"),
+    ) {
+        eprintln!("[collab_bridge] write wise-web.mjs failed: {error}");
+    }
     crate::wise_paths::write_file_atomic(&path, &cli_script(&dir))?;
     restrict(&path, 0o755);
     // App 每次启动都会走到这里：顺带自愈 ~/.wise/bin/wise 顶层分发脚本，

@@ -1,9 +1,9 @@
+import { parseDiskTranscript } from "../services/transcriptParser";
 import { useEffect, useState } from "react";
 import type { ClaudeMessage } from "../types";
 import { loadClaudeSubagentJsonl } from "../services/claudeDisk";
 import { loadNativeCliSessionTranscript } from "../services/nativeCliSessions";
 import { CLAUDE_DISK_JSONL_TAIL_LINES_RELOAD } from "../constants/claudeMessageListWindow";
-import { sessionMessagesFromJsonlLines } from "../utils/sessionMessagesMemory";
 import { startAdaptiveInterval } from "../utils/adaptivePoll";
 
 export function useSessionSubagentMessages(params: {
@@ -36,11 +36,12 @@ export function useSessionSubagentMessages(params: {
           ? (agentId ? await loadNativeCliSessionTranscript("codex", repositoryPath, agentId, { tailLines }) : [])
           : (parentSessionId ? await loadClaudeSubagentJsonl(repositoryPath, parentSessionId, toolUseId, agentId, { tailLines }) : []);
         if (cancelled) return;
-        const { messages, diskTranscriptPartial } = sessionMessagesFromJsonlLines(lines, {
+        const { messages, diskTranscriptPartial } = await parseDiskTranscript(lines, {
           tailRequestLines: CLAUDE_DISK_JSONL_TAIL_LINES_RELOAD,
           fullTranscript: fullHistory,
           unlimitedMessageCount: fullHistory,
         });
+        if (cancelled) return;
         setState({ key, messages, partial: diskTranscriptPartial, loading: false, error: "" });
       } catch (error) {
         if (!cancelled) setState((previous) => ({ ...previous, loading: false, error: String(error) }));

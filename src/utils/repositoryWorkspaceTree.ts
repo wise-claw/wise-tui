@@ -60,19 +60,26 @@ export function collectFlatWorkspaceRepositories(
   return sortRepositoriesByWorkspaceOrder([...byId.values()], order);
 }
 
-/** 侧栏会话历史：按仓库归属，排除工具型 oneshot 与多仓同步会话，按更新时间倒序。 */
-export function listWorkspaceSidebarHistorySessions(
+/** 侧栏会话历史：按仓库归属，排除工具型 oneshot 与多仓同步会话。 */
+function workspaceHistoryCandidates(
   sessions: ReadonlyArray<ClaudeSession>,
   repositoryPath: string,
 ): ClaudeSession[] {
-  const scoped = excludeUtilityHistorySessions(
+  return excludeUtilityHistorySessions(
     dedupeClaudeSessionsByIdentity(
       listSessionsForRepositoryPath(sessions, repositoryPath).filter(
         (session) => !groupExecutionOwner(session) && !session.multiRepoWorkspaceId?.trim(),
       ),
     ),
   );
-  return scoped.sort((a, b) => sessionUpdatedAtMs(b) - sessionUpdatedAtMs(a));
+}
+
+export function listWorkspaceSidebarHistorySessions(
+  sessions: ReadonlyArray<ClaudeSession>,
+  repositoryPath: string,
+): ClaudeSession[] {
+  return workspaceHistoryCandidates(sessions, repositoryPath)
+    .sort((a, b) => sessionUpdatedAtMs(b) - sessionUpdatedAtMs(a));
 }
 
 /**
@@ -198,13 +205,19 @@ export function pickFirstRepositoryOwnedSidebarHistorySession(
 ): ClaudeSession | null {
   const pathKey = normalizeRepositoryPathKey(repositoryPath);
   if (!pathKey) return null;
-  return (
-    listWorkspaceSidebarHistorySessions(sessions, repositoryPath).find(
-      (session) =>
-        !isProjectRootSessionDisplayName(session.repositoryName ?? "") &&
-        normalizeRepositoryPathKey(session.repositoryPath) === pathKey,
-    ) ?? null
-  );
+  // 只求第一项，避免在点击路径排序整份历史。相同时间保留原顺序。
+  let first: ClaudeSession | null = null;
+  let newest = -Infinity;
+  for (const session of workspaceHistoryCandidates(sessions, pathKey)) {
+    if (isProjectRootSessionDisplayName(session.repositoryName ?? "")) continue;
+    if (normalizeRepositoryPathKey(session.repositoryPath) !== pathKey) continue;
+    const updated = sessionUpdatedAtMs(session);
+    if (updated > newest) {
+      first = session;
+      newest = updated;
+    }
+  }
+  return first;
 }
 
 /** 切仓时优先已有正文的会话，避免每次都卡在空占位标签的磁盘 hydrate。 */

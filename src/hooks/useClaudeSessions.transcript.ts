@@ -1,3 +1,4 @@
+import { parseDiskTranscript } from "../services/transcriptParser";
 import { isLikelyCodexRpcResumeId } from "../utils/codexSessionId";
 import type { ClaudeSession } from "../types";
 import {
@@ -5,7 +6,6 @@ import {
   CLAUDE_DISK_JSONL_TAIL_LINES_LAZY,
   CLAUDE_DISK_JSONL_TAIL_LINES_LOAD_MORE,
 } from "../constants/claudeMessageListWindow";
-import { sessionMessagesFromJsonlLines } from "../utils/sessionMessagesMemory";
 import { isTerminalWorkerWiseTab, sanitizeTerminalWorkerTranscriptMessages } from "../services/terminalDispatch";
 import type { ClaudeMessage } from "../types";
 import { CLAUDE_NO_VISIBLE_REPLY_FAILURE_HINT } from "../utils/claudeTurnCompleteGate";
@@ -595,7 +595,7 @@ export async function reloadFullDiskTranscriptByKey(params: {
       continue;
     }
     if (candidateLines.length === 0) continue;
-    const parsed = sessionMessagesFromJsonlLines(candidateLines, {
+    const parsed = await parseDiskTranscript(candidateLines, {
       afterTimestamp: session.historyClearedAt,
       tailRequestLines: Math.max(candidateLines.length, 1),
       fullTranscript: true,
@@ -760,7 +760,7 @@ export async function applyDiskTranscriptTail(params: {
     params.loadSessionTranscriptLines,
   );
   if (!diskKey) return false;
-  const { messages, diskTranscriptPartial } = sessionMessagesFromJsonlLines(lines, {
+  const { messages, diskTranscriptPartial } = await parseDiskTranscript(lines, {
     afterTimestamp: params.session.historyClearedAt,
     unlimitedMessageCount: params.tailLines > CLAUDE_DISK_JSONL_TAIL_LINES_LAZY || params.session.transcriptMemoryUnlimited,
     tailRequestLines: params.tailLines,
@@ -806,6 +806,8 @@ export async function applyDiskTranscriptTail(params: {
   params.setSessions((prev) =>
     prev.map((row) => {
       if (row.id !== params.session.id || row.historyClearedAt !== params.session.historyClearedAt) return row;
+      // 抽屉恢复或手动加载全文可能先于旧的尾窗返回，不能再降级成残片。
+      if (row.transcriptMemoryUnlimited && !params.session.transcriptMemoryUnlimited) return row;
       // setSessions 时再读最新 row，避免 hydrate 竞态用陈旧 session 覆盖刚发出的用户气泡。
       // 读取磁盘期间会话可能已开始新一轮 / 流式增量领先磁盘：按最新 row 复判运行态保护。
       if (!isTerminalWorker) {

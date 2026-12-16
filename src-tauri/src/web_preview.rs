@@ -24,6 +24,23 @@ use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, Webv
 
 pub const WEB_PREVIEW_LABEL_PREFIX: &str = "web-preview-";
 
+/// The opener's default window listener calls preventDefault on _blank
+/// links even in remote previews, before WebKit can create the child tab.
+/// Keep the upstream listener intact for every other Wise surface.
+pub(crate) fn workbench_link_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    use tauri::plugin::Plugin;
+    let builder = tauri::plugin::Builder::new("wise-workbench-links");
+    let Some(init) = tauri_plugin_opener::init::<R>().initialization_script_2() else {
+        return builder.build();
+    };
+    builder
+        .js_init_script(format!(
+            "if (!window.__TAURI_INTERNALS__.metadata.currentWebview.label.startsWith('{WEB_PREVIEW_LABEL_PREFIX}')) {{\n{}\n}}",
+            init.script
+        ))
+        .build()
+}
+
 /// 内嵌浏览器（Wise 浏览）专用持久化存储标识（固定 UUID v5 布局，不可随意变更）：
 /// - macOS 14+ 映射到独立持久化 `WKWebsiteDataStore::dataStoreForIdentifier`，
 ///   所有 `web-preview-*` 标签页与窗口共享 Cookie / localStorage / IndexedDB 登录态，
@@ -85,6 +102,10 @@ pub(crate) struct PreviewRuntimeMeta {
     pub visible: bool,
     pub last_finished_ms: u64,
     pub page_load_seq: u64,
+    created_seq: u64,
+    initial_url: String,
+    popup_seq: u64,
+    popup_url: String,
 }
 
 fn runtime_metas() -> &'static Mutex<HashMap<String, PreviewRuntimeMeta>> {
@@ -92,7 +113,7 @@ fn runtime_metas() -> &'static Mutex<HashMap<String, PreviewRuntimeMeta>> {
     METAS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-static NEW_WINDOW_SEQ: AtomicU64 = AtomicU64::new(0);
+static WINDOW_EVENT_SEQ: AtomicU64 = AtomicU64::new(1);
 static CLOSE_ACTION_NONCE_SEQ: AtomicU64 = AtomicU64::new(1);
 
 fn next_close_action_nonce() -> String {
@@ -151,13 +172,43 @@ pub(crate) fn set_active_preview_label(label: &str) {
     }
 }
 
-pub(crate) fn current_new_window_seq() -> u64 {
-    NEW_WINDOW_SEQ.load(Ordering::Acquire)
+pub(crate) fn current_new_window_seq(label: &str) -> u64 {
+    runtime_metas()
+        .lock()
+        .ok()
+        .and_then(|metas| metas.get(label).map(|meta| meta.popup_seq))
+        .unwrap_or_default()
 }
 
-fn record_new_window_event() {
-    NEW_WINDOW_SEQ.fetch_add(1, Ordering::AcqRel);
+fn record_new_window_event(label: &str, url: &str) {
+    if let Ok(mut metas) = runtime_metas().lock() {
+        if let Some(meta) = metas.get_mut(label) {
+            meta.popup_seq = WINDOW_EVENT_SEQ.fetch_add(1, Ordering::Relaxed);
+            meta.popup_url = url.to_owned();
+        }
+    }
     notify_state_change();
+}
+
+// Compare the creation URL, which survives redirects. Never choose a tab
+// merely because it became active or another window happened to open it.
+pub(crate) fn new_window_candidate(source: &str, previous: u64) -> Option<(String, bool)> {
+    let metas = runtime_metas().lock().ok()?;
+    let opener = metas.get(source)?;
+    if opener.popup_seq <= previous || opener.popup_url.is_empty() {
+        return None;
+    }
+    let mut candidates = metas.iter().filter(|(_, tab)| {
+        tab.created_seq > opener.popup_seq
+            && tab.window_label == opener.window_label
+            && tab.initial_url == opener.popup_url
+            && !tab.url.starts_with("about:blank")
+    });
+    let (label, tab) = candidates.next()?;
+    if candidates.next().is_some() {
+        return None;
+    }
+    Some((label.clone(), tab.loading))
 }
 
 pub(crate) fn clear_active_preview_label_if(label: &str) {
@@ -605,6 +656,9 @@ pub fn web_preview_create(
                 visible: true,
                 last_finished_ms: 0,
                 page_load_seq: 1,
+                created_seq: WINDOW_EVENT_SEQ.fetch_add(1, Ordering::Relaxed),
+                initial_url: parsed.as_str().to_owned(),
+                ..Default::default()
             },
         );
     }
@@ -713,8 +767,8 @@ pub fn web_preview_create(
                 })
                 .unwrap_or((false, false));
             if let Ok(mut metas) = runtime_metas().lock() {
-                let meta = metas.entry(load_label.clone()).or_default();
-                meta.window_label = load_window.clone();
+                // A final load callback can arrive after close. Never recreate a removed tab.
+                let Some(meta) = metas.get_mut(&load_label) else { return };
                 meta.url = url.clone();
                 meta.loading = event == "started";
                 meta.page_load_seq = meta.page_load_seq.wrapping_add(1);
@@ -760,7 +814,7 @@ pub fn web_preview_create(
         })
         .on_new_window(move |url, _features| {
             // target=_blank / window.open：不在子 webview 内弹窗，交回前端开新标签页。
-            record_new_window_event();
+            record_new_window_event(&new_window_label, url.as_str());
             let _ = new_window_app.emit_to(
                 &new_window_window,
                 NEW_WINDOW_EVENT,
@@ -778,7 +832,12 @@ pub fn web_preview_create(
             LogicalPosition::new(x.max(0.0), y.max(0.0)),
             LogicalSize::new(width.max(1.0), height.max(1.0)),
         )
-        .map_err(|e| format!("创建网页预览失败：{e}"))?;
+        .map_err(|e| {
+            if app.get_webview(&label).is_none() {
+                cleanup_preview_state(&label);
+            }
+            format!("创建网页预览失败：{e}")
+        })?;
     notify_state_change();
     Ok(())
 }
@@ -939,41 +998,47 @@ pub fn web_preview_close(app: AppHandle, label: String) -> Result<(), String> {
     if let Some(webview) = app.get_webview(&label) {
         let _ = webview.close();
     }
-    if let Ok(mut map) = histories().lock() {
-        map.remove(&label);
-    }
-    if let Ok(mut metas) = runtime_metas().lock() {
-        metas.remove(&label);
-    }
-    clear_active_preview_label_if(&label);
-    crate::web_automation::cleanup_label_state(&label);
+    cleanup_preview_state(&label);
     Ok(())
 }
 
-/// 关闭指定窗口内的全部网页预览子 webview。前端运行时初始化时调用：
-/// Vite HMR / 前端重载会丢失内存 registry，残留的子 webview 必须清掉再重建。
-/// 按窗口过滤，避免多主窗（main / main-dock-*）互相清理对方的预览。
-/// 清理已不存在子 webview 的历史栈条目（供窗口销毁时调用，避免辅助窗关闭后 HISTORIES 残留）。
-pub(crate) fn prune_orphaned_histories(app: &AppHandle) {
+fn cleanup_preview_state(label: &str) {
     if let Ok(mut map) = histories().lock() {
-        map.retain(|label, _| {
-            !label.starts_with(WEB_PREVIEW_LABEL_PREFIX) || app.get_webview(label).is_some()
-        });
+        map.remove(label);
     }
     if let Ok(mut metas) = runtime_metas().lock() {
-        metas.retain(|label, _| {
-            !label.starts_with(WEB_PREVIEW_LABEL_PREFIX) || app.get_webview(label).is_some()
-        });
+        metas.remove(label);
+    }
+    clear_active_preview_label_if(label);
+    crate::web_automation::cleanup_label_state(label);
+}
+
+/// 窗口销毁也需要回收自动化状态。先收集候选项，避免持锁调用窗口管理器。
+pub(crate) fn prune_orphaned_histories(app: &AppHandle) {
+    let mut labels = std::collections::HashSet::new();
+    if let Ok(map) = histories().lock() {
+        labels.extend(map.keys().cloned());
+    }
+    if let Ok(metas) = runtime_metas().lock() {
+        labels.extend(metas.keys().cloned());
+    }
+    for label in labels {
+        if label.starts_with(WEB_PREVIEW_LABEL_PREFIX) && app.get_webview(&label).is_none() {
+            cleanup_preview_state(&label);
+        }
     }
 }
 
+/// 前端重载时清掉本窗口残留的子 webview，不影响其它主窗。
 #[tauri::command]
 pub fn web_preview_close_all(app: AppHandle, window_label: String) -> Result<(), String> {
     for (webview_label, webview) in app.webviews() {
         if webview_label.starts_with(WEB_PREVIEW_LABEL_PREFIX)
             && webview.window().label() == window_label
         {
-            let _ = webview.close();
+            if webview.close().is_ok() {
+                cleanup_preview_state(&webview_label);
+            }
         }
     }
     prune_orphaned_histories(&app);
@@ -1097,6 +1162,57 @@ mod tests {
 
     fn flags(h: &PreviewHistory) -> (bool, bool) {
         h.flags()
+    }
+
+    #[test]
+    fn popup_matching_uses_opener_creation_order_window_and_original_url() {
+        let source = "web-preview-test-opener";
+        let other = "web-preview-test-other";
+        let url = "https://example.org/path?source=one";
+        let add = |label: &str, window: &str, initial: &str| {
+            runtime_metas().lock().unwrap().insert(
+                label.into(),
+                PreviewRuntimeMeta {
+                    window_label: window.into(),
+                    created_seq: WINDOW_EVENT_SEQ.fetch_add(1, Ordering::Relaxed),
+                    initial_url: initial.into(),
+                    url: "https://example.org/redirect".into(),
+                    ..Default::default()
+                },
+            );
+        };
+        add(source, "test-main", url);
+        add(other, "test-main", url);
+        record_new_window_event(source, url);
+        assert_eq!(current_new_window_seq(other), 0);
+        add("popup-unrelated", "test-main", "https://example.org/path?source=two");
+        add("popup-other-window", "test-second", url);
+        assert_eq!(new_window_candidate(source, 0), None);
+        add("popup-correct", "test-main", url);
+        assert_eq!(new_window_candidate(source, 0), Some(("popup-correct".into(), false)));
+        assert_eq!(new_window_candidate(source, current_new_window_seq(source)), None);
+        add("popup-ambiguous", "test-main", url);
+        assert_eq!(new_window_candidate(source, 0), None);
+        for label in [source, other, "popup-unrelated", "popup-other-window", "popup-correct", "popup-ambiguous"] {
+            cleanup_preview_state(label);
+        }
+    }
+
+    #[test]
+    fn cleanup_releases_preview_history_and_metadata() {
+        let label = "web-preview-test-cleanup";
+        histories()
+            .lock()
+            .unwrap()
+            .insert(label.into(), PreviewHistory::default());
+        runtime_metas()
+            .lock()
+            .unwrap()
+            .insert(label.into(), PreviewRuntimeMeta::default());
+        cleanup_preview_state(label);
+        assert!(!histories().lock().unwrap().contains_key(label));
+        assert!(!runtime_metas().lock().unwrap().contains_key(label));
+        cleanup_preview_state(label);
     }
 
     #[test]

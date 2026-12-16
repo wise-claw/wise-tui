@@ -2,6 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
   clearCodexThreadGoalStoreForTests,
   getCodexThreadGoalSnapshot,
+  hasHydratedCodexGoal,
+  markCodexGoalHydrated,
   pruneCodexThreadGoalSessions,
   setCodexThreadGoalSnapshot,
   subscribeCodexThreadGoal,
@@ -60,6 +62,16 @@ describe("codexThreadGoalStore", () => {
     setCodexThreadGoalSnapshot("tab-a", goal({ tokensUsed: 900 }));
     expect(n).toBe(2);
     unsub();
+  });
+
+  test("未设置目标的线程标记也随标签替换和关闭释放", () => {
+    markCodexGoalHydrated("a", "first");
+    markCodexGoalHydrated("a", "second");
+    markCodexGoalHydrated("b", "other");
+    pruneCodexThreadGoalSessions(new Set(["a"]));
+    expect(hasHydratedCodexGoal("a", "first")).toBe(false);
+    expect(hasHydratedCodexGoal("a", "second")).toBe(true);
+    expect(hasHydratedCodexGoal("b", "other")).toBe(false);
   });
 
   test("prune 只保留存活标签", () => {

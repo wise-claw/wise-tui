@@ -15,6 +15,8 @@ import {
   PushpinOutlined,
   StopOutlined,
 } from "@ant-design/icons";
+import { useWorkspaceHoverPrefetch } from "./useWorkspaceHoverPrefetch";
+import { prefetchRepositorySession } from "../../services/repositorySessionPrefetch";
 import { openFloatingSession } from "../../stores/floatingSessionStore";
 import { resolveSidebarSessionTitle, sidebarSessionPreferenceKey, updateSidebarSessionPreference, useSidebarSessionPreferences } from "../../stores/sidebarSessionPreferencesStore";
 import type {
@@ -106,7 +108,7 @@ function activateSession(
 /**
  * 主按钮在 pointerdown 激活（与 SessionQuickActionsBar 同模式）：
  * 焦点在 Composer 时，首次 click 常被失焦/重渲吞掉，导致要点两次。
- * preventDefault 会抑制随后的 click，故键盘仍走 onClick。
+ * 部分 WebView 仍会派发后续 click，只保留键盘和辅助技术合成的激活。
  */
 function handleWorkspaceSessionRowPointerDown(
   event: ReactPointerEvent<HTMLButtonElement>,
@@ -153,6 +155,9 @@ const WorkspaceSessionHistoryRow = memo(function WorkspaceSessionHistoryRow({
   const title = resolveSidebarSessionTitle(preference, getSessionPreview(session));
   const updatedAt = workspaceSidebarSessionUpdatedAt(session);
   const running = session.status === "running" || session.status === "connecting";
+  const hoverPrefetch = useWorkspaceHoverPrefetch(() => {
+    if (!isActive && !session.messages.length) prefetchRepositorySession(repositoryPath, session.id);
+  }, session.id);
   const openSession = () => activateSession(session.id, props);
   const [menuOpen, setMenuOpen] = useState(false);
   const runMenuAction = (key: SidebarMenuKey) => {
@@ -190,8 +195,9 @@ const WorkspaceSessionHistoryRow = memo(function WorkspaceSessionHistoryRow({
       key={`session:${session.id}`}
       type="button"
       className={`app-workspace-session-tree__row${isActive ? " app-workspace-session-tree__row--active" : ""}${running ? " app-workspace-session-tree__row--running" : ""}`}
+      {...hoverPrefetch}
       onPointerDown={(event) => handleWorkspaceSessionRowPointerDown(event, openSession)}
-      onClick={openSession}
+      onClick={(event) => { if (event.detail === 0) openSession(); }}
     >
       <WorkspaceSessionRowStatusSlot liveStatus={session.status} />
       <span className="app-workspace-session-tree__title" title={title}>
@@ -451,7 +457,7 @@ function RepositoryWorkspaceSessionTreeInner(props: RepositoryWorkspaceSessionTr
               type="button"
               className={`app-workspace-session-tree__row${running ? " app-workspace-session-tree__row--running" : ""}`}
               onPointerDown={(event) => handleWorkspaceSessionRowPointerDown(event, openEmployee)}
-              onClick={openEmployee}
+              onClick={(event) => { if (event.detail === 0) openEmployee(); }}
             >
               <WorkspaceSessionRowStatusSlot liveStatus={item.status} />
               <span className="app-workspace-session-tree__kind" data-kind="terminal">
@@ -537,7 +543,7 @@ function RepositoryWorkspaceSessionTreeInner(props: RepositoryWorkspaceSessionTr
               type="button"
               className={`app-workspace-session-tree__row${running ? " app-workspace-session-tree__row--running" : ""}`}
               onPointerDown={(event) => handleWorkspaceSessionRowPointerDown(event, openDispatch)}
-              onClick={openDispatch}
+              onClick={(event) => { if (event.detail === 0) openDispatch(); }}
             >
               <WorkspaceSessionRowStatusSlot liveStatus={item.status} />
               <span className="app-workspace-session-tree__kind" data-kind="dispatch">
@@ -585,7 +591,7 @@ function RepositoryWorkspaceSessionTreeInner(props: RepositoryWorkspaceSessionTr
               type="button"
               className={`app-workspace-session-tree__row${running ? " app-workspace-session-tree__row--running" : ""}`}
               onPointerDown={(event) => handleWorkspaceSessionRowPointerDown(event, openTeam)}
-              onClick={openTeam}
+              onClick={(event) => { if (event.detail === 0) openTeam(); }}
             >
               <WorkspaceSessionRowStatusSlot liveStatus={item.status} />
               <span className="app-workspace-session-tree__kind" data-kind="workflow">

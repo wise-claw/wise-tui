@@ -152,5 +152,9 @@ describe('useSessionSwitchShortcuts 常驻快捷键', () => {
     render('other');
     act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, shiftKey: true })); });
     expect(selected).toEqual(['repo-b', 'other', 'repo-b']);
+    // 快捷键无需等待下一次 React 渲染或流式订阅通知。
+    publishClaudeSessions([session('latest', 'connecting'), session('side', 'running', { isSide: true })]);
+    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, shiftKey: true })); });
+    expect(selected.at(-1)).toBe('latest');
   });
 });

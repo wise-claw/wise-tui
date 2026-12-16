@@ -4,7 +4,12 @@ use std::collections::{BTreeMap, BinaryHeap, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
 use walkdir::WalkDir;
+
+mod search_state;
+pub(crate) use search_state::invalidate as invalidate_search_index;
+use search_state::{PathIndex, SearchRequest};
 
 /// Skip heavy / generated directories when walking a project tree.
 fn should_skip_walk_dir(name: &str) -> bool {
@@ -94,9 +99,6 @@ fn searchable_walk_entry(
     if !is_dir && !is_file {
         return None;
     }
-    if is_dir && should_skip_walk_dir(&entry.file_name().to_string_lossy()) {
-        return None;
-    }
     let rel = project_file_rel_path(root_path, entry.path())?;
     Some((rel, is_dir))
 }
@@ -126,8 +128,10 @@ impl ParsedFileSearchQuery {
         } else {
             None
         };
-        let slash_segments: Vec<String> = if q.contains('/') {
-            q.split('/')
+        let segment_query = dot_as_slash.as_deref().unwrap_or(q);
+        let slash_segments: Vec<String> = if segment_query.contains('/') {
+            segment_query
+                .split('/')
                 .filter(|s| !s.is_empty())
                 .map(|s| s.to_string())
                 .collect()
@@ -139,7 +143,11 @@ impl ParsedFileSearchQuery {
         } else {
             Vec::new()
         };
-        let chars: Vec<char> = q.chars().collect();
+        let chars = if !q.contains('/') && space_tokens.is_empty() {
+            q.chars().collect()
+        } else {
+            Vec::new()
+        };
         Self {
             raw: q.to_string(),
             dot_as_slash,
@@ -237,23 +245,6 @@ fn score_repository_search_match(
         if rel_l.contains(dot_q.as_str()) {
             return Some(3);
         }
-        let dot_segs: Vec<&str> = dot_q.split('/').filter(|s| !s.is_empty()).collect();
-        if dot_segs.len() >= 2 {
-            let mut cursor = 0usize;
-            let mut all_ok = true;
-            for seg in &dot_segs {
-                if let Some(pos) = rel_l[cursor..].find(*seg) {
-                    cursor += pos + seg.len();
-                } else {
-                    all_ok = false;
-                    break;
-                }
-            }
-            if all_ok {
-                let last_in_base = dot_segs.last().is_some_and(|last| base_l.contains(*last));
-                return Some(if last_in_base { 4 } else { 5 });
-            }
-        }
     }
     // Multi-segment cross-level path: e.g. `order/OrderService` skipping `src/main/java/com/...`
     if parsed.slash_segments.len() >= 2 && matches_ordered_segments(rel_l, &parsed.slash_segments) {
@@ -276,22 +267,14 @@ fn score_repository_search_match(
             .is_some_and(|last| base_l.contains(last.as_str()));
         return Some(if last_in_base { 4 } else { 5 });
     }
-    // CamelCase / word-boundary initials on filename: e.g. `OSI` -> `OrderServiceImpl.java`
-    if !q.contains('/')
-        && !q.contains(char::is_whitespace)
-        && matches_filename_initials(base_orig, &parsed.chars)
+    // ASCII initials are necessarily a subsequence. Rule out misses before the
+    // more expensive word-boundary scan. Unicode lowercasing may expand characters.
+    let subsequence = matches_filename_subsequence(base_l, &parsed.chars);
+    if (subsequence || !base_orig.is_ascii()) && matches_filename_initials(base_orig, &parsed.chars)
     {
         return Some(6);
     }
-    // General filename subsequence fallback for non-slash queries (length >= 3 to avoid noise)
-    if parsed.chars.len() >= 3
-        && !q.contains('/')
-        && !q.contains(char::is_whitespace)
-        && matches_filename_subsequence(base_l, &parsed.chars)
-    {
-        return Some(7);
-    }
-    None
+    (parsed.chars.len() >= 3 && subsequence).then_some(7)
 }
 
 fn sort_repository_search_results(entries: &mut [RepositoryExplorerEntry]) {
@@ -302,25 +285,24 @@ fn sort_repository_search_results(entries: &mut [RepositoryExplorerEntry]) {
     });
 }
 
-/// Ranking key for bounded top-K heap in `search_repository_files_blocking`.
+/// Ranking key for the bounded top-K heap in `search_paths`.
 /// Lower rank = better match: smaller score, then shorter path, then files/dirs tie-break.
-#[derive(Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 struct SearchCandidate {
     score: u8,
-    path_len: usize,
-    is_file: bool,
     path: String,
     is_dir: bool,
 }
 
+impl SearchCandidate {
+    fn key(&self) -> (u8, usize, bool, &str) {
+        (self.score, self.path.len(), !self.is_dir, &self.path)
+    }
+}
+
 impl Ord for SearchCandidate {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        // Max-heap pops the WORST item first so we can keep the K BEST items.
-        self.score
-            .cmp(&other.score)
-            .then_with(|| self.path_len.cmp(&other.path_len))
-            .then_with(|| self.is_file.cmp(&other.is_file))
-            .then_with(|| self.path.cmp(&other.path))
+        self.key().cmp(&other.key())
     }
 }
 
@@ -330,127 +312,152 @@ impl PartialOrd for SearchCandidate {
     }
 }
 
-/// Fast in-process file/directory search for @ mentions and explorer search (no shell spawn).
-///
-/// WalkDir 是纯同步 IO，放在 `spawn_blocking` 中执行以免阻塞 tokio 运行时。
+const FIRST_PREVIEW_DELAY: Duration = Duration::from_millis(75);
+
+#[tauri::command]
+pub(crate) fn cancel_repository_search(request_id: String) {
+    search_state::cancel(&request_id);
+}
+
 #[tauri::command]
 pub(crate) async fn search_repository_files(
+    webview: tauri::Webview,
     root: String,
     query: String,
     relative_dir: Option<String>,
+    request_id: Option<String>,
+    on_progress: Option<tauri::ipc::JavaScriptChannelId>,
 ) -> Result<Vec<RepositoryExplorerEntry>, String> {
-    let rel = relative_dir.unwrap_or_default();
-    tokio::task::spawn_blocking(move || search_repository_files_blocking(root, query, rel))
-        .await
-        .map_err(|e| format!("仓库文件搜索任务异常: {e}"))?
+    let request = SearchRequest::register(request_id);
+    let interactive = request.interactive();
+    let progress = on_progress.map(|id| id.channel_on(webview));
+    let result = tokio::task::spawn_blocking(move || {
+        search_paths(
+            root,
+            query,
+            relative_dir.unwrap_or_default(),
+            &request,
+            progress.map(|channel| {
+                move |entries| {
+                    let _ = channel.send(entries);
+                }
+            }),
+        )
+    })
+    .await
+    .map_err(|e| format!("仓库文件搜索任务异常: {e}"))?;
+    if interactive {
+        tokio::spawn(search_state::expire_idle_index());
+    }
+    result
 }
 
+#[cfg(test)]
 fn search_repository_files_blocking(
     root: String,
     query: String,
     relative_dir: String,
 ) -> Result<Vec<RepositoryExplorerEntry>, String> {
+    search_paths(
+        root,
+        query,
+        relative_dir,
+        &SearchRequest::default(),
+        None::<fn(Vec<RepositoryExplorerEntry>)>,
+    )
+}
+
+fn ranked_entries(heap: BinaryHeap<SearchCandidate>, limit: usize) -> Vec<RepositoryExplorerEntry> {
+    heap.into_sorted_vec()
+        .into_iter()
+        .take(limit)
+        .map(|c| RepositoryExplorerEntry {
+            path: c.path,
+            is_dir: c.is_dir,
+        })
+        .collect()
+}
+
+fn search_paths(
+    root: String,
+    query: String,
+    relative_dir: String,
+    request: &SearchRequest,
+    mut preview: Option<impl FnOnce(Vec<RepositoryExplorerEntry>)>,
+) -> Result<Vec<RepositoryExplorerEntry>, String> {
     const MAX_RESULTS: usize = 200;
-    const MAX_EMPTY_QUERY_RESULTS: usize = 50;
-    const MAX_SCAN_ENTRIES: usize = 300_000;
-
-    let root_path = PathBuf::from(&root);
-    if !root_path.is_dir() {
-        return Err("Not a directory".to_string());
-    }
-
-    // 搜索起始目录：仓库根 + relative_dir（空=整个仓库）。
-    // explorer_join_dir 经 safe_join_repository_root 校验拒绝 `..`/绝对路径，并保证拼接结果在仓库根下。
-    // `searchable_walk_entry` 仍按仓库根计算 rel，因此结果 path 始终相对仓库根，与打开/展示逻辑一致。
+    let root_path = expand_tilde_in_path(&root);
     let search_root = explorer_join_dir(&root_path, &relative_dir)?;
     if !search_root.is_dir() {
         return Err(format!("搜索目录不存在或不是目录：{relative_dir}"));
     }
-
-    // 规范化查询串：trim 空白 + 反斜杠转正斜杠 + 小写 + 去掉所有前导 `/`，把 `/core/index` / `///core/index`
-    // 当作 `core/index` 处理，与仓库相对路径（前缀统一为 `dir/...`，不以 `/` 开头）对齐。
     let q = query
         .trim()
         .replace('\\', "/")
         .trim_start_matches('/')
         .to_lowercase();
-    let mut scanned: usize = 0;
-
-    let walker = WalkDir::new(&search_root)
-        .follow_links(false)
-        .into_iter()
-        .filter_entry(|e| {
-            if e.depth() == 0 {
-                return true;
-            }
-            if e.file_type().is_dir() && should_skip_walk_dir(&e.file_name().to_string_lossy()) {
-                return false;
-            }
-            true
-        });
-
+    let mut index = PathIndex::acquire(
+        &root_path,
+        &search_root,
+        request.interactive() && !q.is_empty(),
+    );
     if q.is_empty() {
-        let mut out: Vec<RepositoryExplorerEntry> = Vec::new();
-        for entry in walker.filter_map(|e| e.ok()) {
-            scanned += 1;
-            if scanned > MAX_SCAN_ENTRIES {
+        let mut out = Vec::new();
+        while out.len() < 50 {
+            let Some((path, is_dir)) = index.next_path(request) else {
                 break;
-            }
-            let Some((path, is_dir)) = searchable_walk_entry(&entry, &root_path) else {
-                continue;
             };
             out.push(RepositoryExplorerEntry { path, is_dir });
-            if out.len() >= MAX_EMPTY_QUERY_RESULTS {
-                break;
-            }
         }
         sort_repository_search_results(&mut out);
-        Ok(out)
-    } else {
-        let parsed = ParsedFileSearchQuery::new(&q);
-        // 有界最大堆：遍历完整目录树（不受深度或早期目录命中数量截断），始终保留评分最高的 MAX_RESULTS 项。
-        let mut heap: BinaryHeap<SearchCandidate> = BinaryHeap::with_capacity(MAX_RESULTS + 1);
-        for entry in walker.filter_map(|e| e.ok()) {
-            scanned += 1;
-            if scanned > MAX_SCAN_ENTRIES {
-                break;
-            }
-            let Some((rel, is_dir)) = searchable_walk_entry(&entry, &root_path) else {
-                continue;
-            };
-            let base_orig = rel.rsplit('/').next().unwrap_or(&rel);
-            let rel_l = rel.to_lowercase();
-            let base_l = rel_l.rsplit('/').next().unwrap_or(&rel_l);
-            let Some(score) = score_repository_search_match(base_orig, base_l, &rel_l, &parsed)
-            else {
-                continue;
-            };
-            let candidate = SearchCandidate {
-                score,
-                path_len: rel.len(),
-                is_file: !is_dir,
-                path: rel,
-                is_dir,
-            };
-            if heap.len() < MAX_RESULTS {
-                heap.push(candidate);
-            } else if let Some(worst) = heap.peek() {
-                if candidate < *worst {
-                    heap.pop();
+        return Ok(out);
+    }
+
+    let parsed = ParsedFileSearchQuery::new(&q);
+    let start = Instant::now();
+    let mut heap: BinaryHeap<SearchCandidate> = BinaryHeap::with_capacity(MAX_RESULTS);
+    let mut score = |path: &str, rel_l: &str, is_dir: bool| {
+        let base = path.rsplit('/').next().unwrap();
+        let base_l = rel_l.rsplit('/').next().unwrap();
+        if let Some(score) = score_repository_search_match(base, base_l, rel_l, &parsed) {
+            // Compare borrowed paths before allocating, especially for very broad queries.
+            let key = (score, path.len(), !is_dir, path);
+            if heap.len() < MAX_RESULTS || key < heap.peek().unwrap().key() {
+                let candidate = SearchCandidate {
+                    score,
+                    path: path.to_owned(),
+                    is_dir,
+                };
+                if heap.len() < MAX_RESULTS {
                     heap.push(candidate);
+                } else {
+                    *heap.peek_mut().unwrap() = candidate;
                 }
             }
         }
-        let mut sorted: Vec<SearchCandidate> = heap.into_vec();
-        sorted.sort();
-        Ok(sorted
-            .into_iter()
-            .map(|c| RepositoryExplorerEntry {
-                path: c.path,
-                is_dir: c.is_dir,
-            })
-            .collect())
+        if preview.is_some() && !heap.is_empty() && start.elapsed() >= FIRST_PREVIEW_DELAY {
+            preview.take().unwrap()(ranked_entries(heap.clone(), 20));
+        }
+    };
+
+    // A cancelled walk resumes at its next entry. Always re-score the entire cached prefix
+    // because a more specific query can promote a path outside the previous top 200.
+    for (path, lower, is_dir) in index.paths() {
+        if request.cancelled() {
+            break;
+        }
+        score(path, lower, is_dir);
     }
+    while let Some((path, is_dir)) = index.next_path(request) {
+        let lower = path.to_lowercase();
+        score(&path, &lower, is_dir);
+        index.remember(&path, &lower, is_dir);
+    }
+    index.save();
+    if request.cancelled() {
+        return Ok(Vec::new());
+    }
+    Ok(ranked_entries(heap, MAX_RESULTS))
 }
 
 /// Extensions that are unlikely to contain searchable plain text.
@@ -538,7 +545,7 @@ fn contains_case_insensitive_prelower(
         }
         false
     } else {
-        haystack.to_lowercase().contains(needle_lower)
+        !haystack.is_ascii() && haystack.to_lowercase().contains(needle_lower)
     }
 }
 
@@ -546,7 +553,11 @@ fn contains_case_insensitive_prelower(
 ///
 /// 偏移在最终 preview（含可能的前后省略号、截断）上重新按 `chars()` 计数定位，
 /// 与前端 `Array.from(preview)` 的 code point 切分保持一致；找不到匹配返回 `None`。
-fn build_content_preview(line: &str, query: &str, max_len: usize) -> (String, Option<(usize, usize)>) {
+fn build_content_preview(
+    line: &str,
+    query: &str,
+    max_len: usize,
+) -> (String, Option<(usize, usize)>) {
     let trimmed = line.trim();
     if trimmed.is_empty() {
         return (String::new(), None);
@@ -556,13 +567,28 @@ fn build_content_preview(line: &str, query: &str, max_len: usize) -> (String, Op
     let Some(byte_idx) = lower.find(&q) else {
         return (truncate_utf8_chars(trimmed, max_len), None);
     };
-    // Byte indices from `lower` may not align with `trimmed` after case folding; use char indices.
-    let match_char = lower[..byte_idx].chars().count();
-    let match_char_len = q.chars().count();
+    // Unicode lowercase may expand a character (e.g. İ). Map back to source offsets
+    // before slicing so a long run of expanded characters cannot overrun the line.
     let chars: Vec<char> = trimmed.chars().collect();
+    let (match_char, match_end) = if trimmed.is_ascii() {
+        (byte_idx, byte_idx + q.len())
+    } else {
+        let mut source_offsets = chars
+            .iter()
+            .enumerate()
+            .flat_map(|(i, ch)| ch.to_lowercase().map(move |_| i));
+        let start = source_offsets
+            .nth(lower[..byte_idx].chars().count())
+            .unwrap_or(chars.len());
+        let last = source_offsets
+            .take(q.chars().count().saturating_sub(1))
+            .last()
+            .unwrap_or(start);
+        (start, (last + 1).min(chars.len()))
+    };
     let context = 24usize;
     let start = match_char.saturating_sub(context);
-    let end = (match_char + match_char_len + context).min(chars.len());
+    let end = (match_end + context).min(chars.len());
     let mut slice: String = chars[start..end].iter().collect();
     if start > 0 {
         slice.insert(0, '…');
@@ -571,16 +597,9 @@ fn build_content_preview(line: &str, query: &str, max_len: usize) -> (String, Op
         slice.push('…');
     }
     let preview = truncate_utf8_chars(&slice, max_len);
-    // 在最终 preview 上重新定位匹配区间（char 偏移）。匹配位于 preview 前 24+query_len 字符内，
-    // 不会超出 160 截断点，故一定能复现匹配。
-    let preview_chars = preview.chars().count();
-    let range = preview
-        .to_lowercase()
-        .find(&q)
-        .map(|b| {
-            let s = preview[..b].chars().count();
-            (s, (s + q.chars().count()).min(preview_chars))
-        });
+    let offset = usize::from(start > 0);
+    let range = (match_end - start + offset <= max_len)
+        .then_some((match_char - start + offset, match_end - start + offset));
     (preview, range)
 }
 
@@ -605,17 +624,34 @@ pub(crate) struct RepositoryFileContentMatch {
     match_end: Option<u32>,
 }
 
+#[cfg(test)]
 fn search_repository_file_contents_blocking(
     root: String,
     query: String,
     relative_dir: String,
 ) -> Result<Vec<RepositoryFileContentMatch>, String> {
+    search_contents(
+        root,
+        query,
+        relative_dir,
+        &SearchRequest::default(),
+        None::<fn(Vec<RepositoryFileContentMatch>)>,
+    )
+}
+
+fn search_contents(
+    root: String,
+    query: String,
+    relative_dir: String,
+    request: &SearchRequest,
+    mut preview: Option<impl FnOnce(Vec<RepositoryFileContentMatch>)>,
+) -> Result<Vec<RepositoryFileContentMatch>, String> {
     const MAX_RESULTS: usize = 80;
-    const MAX_SCAN_ENTRIES: usize = 300_000;
     const MAX_FILE_BYTES: u64 = 512 * 1024;
     const MAX_LINE_BYTES: usize = 8192;
+    let start = Instant::now();
 
-    let root_path = PathBuf::from(&root);
+    let root_path = expand_tilde_in_path(&root);
     if !root_path.is_dir() {
         return Err("Not a directory".to_string());
     }
@@ -645,16 +681,17 @@ fn search_repository_file_contents_blocking(
             true
         });
 
-    let mut scanned: usize = 0;
     let mut out: Vec<RepositoryFileContentMatch> = Vec::new();
     let q_lower = q.to_lowercase();
     let q_is_ascii = q_lower.is_ascii();
     let mut line_buf = String::with_capacity(512);
 
     for entry in walker.filter_map(|e| e.ok()) {
-        scanned += 1;
-        if scanned > MAX_SCAN_ENTRIES || out.len() >= MAX_RESULTS {
+        if request.cancelled() || out.len() >= MAX_RESULTS {
             break;
+        }
+        if preview.is_some() && !out.is_empty() && start.elapsed() >= FIRST_PREVIEW_DELAY {
+            preview.take().unwrap()(out.clone());
         }
         if !entry.file_type().is_file() {
             continue;
@@ -686,7 +723,7 @@ fn search_repository_file_contents_blocking(
 
         let mut line_no: u32 = 0;
         loop {
-            if out.len() >= MAX_RESULTS {
+            if request.cancelled() || out.len() >= MAX_RESULTS {
                 break;
             }
             line_buf.clear();
@@ -714,6 +751,9 @@ fn search_repository_file_contents_blocking(
         }
     }
 
+    if request.cancelled() {
+        return Ok(Vec::new());
+    }
     Ok(out)
 }
 
@@ -722,14 +762,30 @@ fn search_repository_file_contents_blocking(
 /// `relative_dir` 为仓库相对目录，限定搜索范围；`None`/空串表示整个仓库。
 #[tauri::command]
 pub(crate) async fn search_repository_file_contents(
+    webview: tauri::Webview,
     root: String,
     query: String,
     relative_dir: Option<String>,
+    request_id: Option<String>,
+    on_progress: Option<tauri::ipc::JavaScriptChannelId>,
 ) -> Result<Vec<RepositoryFileContentMatch>, String> {
-    let rel = relative_dir.unwrap_or_default();
-    tokio::task::spawn_blocking(move || search_repository_file_contents_blocking(root, query, rel))
-        .await
-        .map_err(|e| format!("文件内容搜索任务异常: {e}"))?
+    let request = SearchRequest::register(request_id);
+    let progress = on_progress.map(|id| id.channel_on(webview));
+    tokio::task::spawn_blocking(move || {
+        search_contents(
+            root,
+            query,
+            relative_dir.unwrap_or_default(),
+            &request,
+            progress.map(|channel| {
+                move |entries| {
+                    let _ = channel.send(entries);
+                }
+            }),
+        )
+    })
+    .await
+    .map_err(|e| format!("文件内容搜索任务异常: {e}"))?
 }
 
 /// Join `relative_path` under repository root; rejects `..` and absolute paths.
@@ -809,9 +865,10 @@ fn explorer_join_dir(repo_root: &Path, relative_dir: &str) -> Result<PathBuf, St
 pub(crate) async fn list_repository_explorer_children(
     root: String,
     relative_dir: String,
+    directories_only: Option<bool>,
 ) -> Result<Vec<RepositoryExplorerEntry>, String> {
     crate::blocking_ipc::run_blocking("list_repository_explorer_children", move || {
-        list_repository_explorer_children_blocking(root, relative_dir)
+        list_children(root, relative_dir, directories_only.unwrap_or(false))
     })
     .await
 }
@@ -819,6 +876,14 @@ pub(crate) async fn list_repository_explorer_children(
 fn list_repository_explorer_children_blocking(
     root: String,
     relative_dir: String,
+) -> Result<Vec<RepositoryExplorerEntry>, String> {
+    list_children(root, relative_dir, false)
+}
+
+fn list_children(
+    root: String,
+    relative_dir: String,
+    directories_only: bool,
 ) -> Result<Vec<RepositoryExplorerEntry>, String> {
     const MAX_CHILDREN: usize = 4_000;
 
@@ -841,6 +906,9 @@ fn list_repository_explorer_children_blocking(
         }
         let entry = entry.map_err(|e| format!("读取目录项失败: {e}"))?;
         let file_type = entry.file_type().map_err(|e| format!("读取类型失败: {e}"))?;
+        if directories_only && !file_type.is_dir() {
+            continue;
+        }
         let name = entry.file_name().to_string_lossy().to_string();
         if name.is_empty() || name == "." || name == ".." {
             continue;
@@ -1088,6 +1156,7 @@ pub(crate) fn create_repository_file(root: String, relative_path: String) -> Res
     }
     fs::File::create(&full).map_err(|e| format!("创建文件失败: {e}"))?;
     assert_resolved_path_under_repo(&base, &full)?;
+    invalidate_search_index();
     Ok(())
 }
 
@@ -1110,6 +1179,7 @@ pub(crate) fn create_repository_directory(
     }
     fs::create_dir_all(&full).map_err(|e| format!("创建目录失败: {e}"))?;
     assert_resolved_path_under_repo(&base, &full)?;
+    invalidate_search_index();
     Ok(())
 }
 
@@ -1149,6 +1219,7 @@ pub(crate) fn delete_repository_entry_blocking(
     } else {
         return Err("不支持的文件类型".into());
     }
+    invalidate_search_index();
     Ok(())
 }
 
@@ -1201,6 +1272,7 @@ pub(crate) fn rename_repository_entry(
         ));
     }
     fs::rename(&src, &dst).map_err(|e| format!("重命名失败: {e}"))?;
+    invalidate_search_index();
     Ok(())
 }
 
@@ -1482,6 +1554,14 @@ mod content_search_tests {
     }
 
     #[test]
+    fn build_content_preview_handles_expanding_case_before_match() {
+        let line = format!("{}目标", "İ".repeat(100));
+        let (preview, range) = build_content_preview(&line, "目标", 160);
+        assert!(preview.ends_with("目标"));
+        assert_eq!(range, Some((25, 27)));
+    }
+
+    #[test]
     fn build_content_preview_truncates_long_lines() {
         let (preview, range) = build_content_preview(
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -1518,6 +1598,7 @@ mod explorer_children_tests {
         let entries = list_repository_explorer_children(
             root.to_string_lossy().to_string(),
             ".cursor".to_string(),
+            None,
         )
         .await
         .expect("list .cursor");
@@ -1527,6 +1608,7 @@ mod explorer_children_tests {
         let cmd_entries = list_repository_explorer_children(
             root.to_string_lossy().to_string(),
             ".cursor/commands".to_string(),
+            None,
         )
         .await
         .expect("list .cursor/commands");
@@ -1556,6 +1638,7 @@ mod explorer_children_tests {
         let root_entries = list_repository_explorer_children(
             root.to_string_lossy().to_string(),
             String::new(),
+            None,
         )
         .await
         .expect("list root");
@@ -1568,9 +1651,20 @@ mod explorer_children_tests {
             "node_modules must stay hidden: {root_entries:?}",
         );
 
+        let dirs = list_repository_explorer_children(
+            root.to_string_lossy().to_string(),
+            String::new(),
+            Some(true),
+        )
+        .await
+        .unwrap();
+        assert_eq!(dirs.len(), 1);
+        assert_eq!(dirs[0].path, "dist");
+
         let dist_entries = list_repository_explorer_children(
             root.to_string_lossy().to_string(),
             "dist".to_string(),
+            None,
         )
         .await
         .expect("list dist");

@@ -49,6 +49,64 @@ describe("webPreviewRuntime missing-webview recovery", () => {
     (globalThis as { window?: unknown }).window = originalWindow;
   });
 
+  const bounds = { x: 10, y: 20, width: 800, height: 600 };
+
+  test("初始化尚未完成就关闭的标签不创建原生窗口", async () => {
+    const pending = ensureWebPreview("tab-ensure", "https://example.com", bounds);
+    destroyWebPreview("tab-ensure");
+    await pending;
+    expect(invokeCalls.some(({ cmd }) => cmd === "web_preview_create")).toBe(false);
+  });
+
+  test("重挂相同标签等待旧实例销毁，并合并同时发起的创建", async () => {
+    const changes: string[] = [];
+    let complete!: () => void;
+    const started = new Promise<void>((resolve) => {
+      invokeImpl = async (cmd) => {
+        if (cmd === "web_preview_close") changes.push("close");
+        if (cmd !== "web_preview_create") return;
+        changes.push("create");
+        if (changes.length === 1) {
+          await new Promise<void>((finish) => { complete = finish; resolve(); });
+        }
+      };
+    });
+    const open = () => ensureWebPreview("tab-ensure", "https://example.com", bounds);
+    const first = open();
+    await started;
+    destroyWebPreview("tab-ensure");
+    const again = [open(), open()];
+    await Promise.resolve();
+    complete();
+    await Promise.all([first, ...again]);
+    expect(changes).toEqual(["create", "close", "create"]);
+  });
+
+  test("关闭后迟到的导航、刷新和尺寸错误不会重建标签", async () => {
+    const id = "tab-nav";
+    await ensureWebPreview(id, "https://example.com", bounds);
+    invokeCalls.length = 0;
+    let fail!: () => void;
+    const result = new Promise<void>((_, reject) => {
+      fail = () => reject(new Error("网页预览不存在或已关闭"));
+    });
+    invokeImpl = async (cmd) => {
+      if (cmd !== "web_preview_close") return result;
+    };
+    const pending = [
+      navigateWebPreview(id, "https://example.com/b"),
+      reloadWebPreview(id),
+      ensureWebPreview(id, "https://example.com", bounds),
+    ];
+    await Promise.resolve();
+    destroyWebPreview(id);
+    fail();
+    await Promise.all(pending);
+    expect(invokeCalls.map(({ cmd }) => cmd)).toEqual([
+      "web_preview_navigate", "web_preview_reload", "web_preview_set_bounds", "web_preview_close",
+    ]);
+  });
+
   test("ensureWebPreview 在底层子 webview 已关闭时自动重建", async () => {
     const bounds = { x: 10, y: 20, width: 800, height: 600 };
     await ensureWebPreview("tab-ensure", "https://example.com/a", bounds);

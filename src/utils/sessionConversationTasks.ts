@@ -32,7 +32,7 @@ export function formatExecutionEnvironmentDispatchSavedTime(timestamp: number): 
 
 const sessionStructureSegmentCache = new WeakMap<ClaudeSession, string>();
 
-function sessionReactiveStructureSegment(session: ClaudeSession): string {
+export function sessionReactiveStructureSegment(session: ClaudeSession): string {
   const cached = sessionStructureSegmentCache.get(session);
   if (cached !== undefined) return cached;
   const streaming = session.status === "running" || session.status === "connecting";

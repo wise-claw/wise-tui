@@ -5,7 +5,7 @@ export interface StreamSessionUpdate {
   apply: (session: ClaudeSession) => ClaudeSession;
 }
 
-type SessionIndexMap = Map<string, Set<number>>;
+type SessionIndexMap = Map<string, number[]>;
 
 interface SessionIndices {
   byId: SessionIndexMap;
@@ -13,20 +13,27 @@ interface SessionIndices {
 }
 
 /** 流式每帧产生新数组并作为下一帧输入；缓存其索引，命中时省去 O(会话数) 重建。 */
-let cachedIndex: { source: ClaudeSession[]; indices: SessionIndices } | null = null;
+const cachedIndices = new WeakMap<ClaudeSession[], SessionIndices>();
 
 function addEntry(map: SessionIndexMap, key: string | null | undefined, index: number): void {
   if (typeof key !== "string" || !key) return;
-  let matches = map.get(key);
-  if (!matches) map.set(key, (matches = new Set()));
-  matches.add(index);
+  const matches = map.get(key);
+  if (!matches) {
+    map.set(key, [index]);
+  } else if (matches[matches.length - 1]! < index) {
+    matches.push(index);
+  } else {
+    // 仅在重命名 / 别名迁移插入较早的标签时需要寻找位置。
+    matches.splice(matches.findIndex((value) => value > index), 0, index);
+  }
 }
 
 function removeEntry(map: SessionIndexMap, key: string | null | undefined, index: number): void {
   if (typeof key !== "string" || !key) return;
   const entries = map.get(key);
-  entries?.delete(index);
-  if (entries?.size === 0) map.delete(key);
+  if (!entries) return;
+  if (entries.length === 1) map.delete(key);
+  else entries.splice(entries.indexOf(index), 1);
 }
 
 function addToIndices(indices: SessionIndices, session: ClaudeSession, index: number): void {
@@ -55,13 +62,15 @@ export function applyStreamSessionBatch(
   updates: readonly StreamSessionUpdate[],
 ): ClaudeSession[] {
   if (!updates.length) return sessions;
-  const indices = cachedIndex?.source === sessions ? cachedIndex.indices : buildSessionIndices(sessions);
+  const indices = cachedIndices.get(sessions) ?? buildSessionIndices(sessions);
+  // 更新器可能修改别名或抛错。先移交索引所有权，旧快照重放时必须重新建索引。
+  cachedIndices.delete(sessions);
   let next = sessions;
   for (const update of updates) {
     const matches = indices.byId.get(update.tid) ?? indices.byClaudeId.get(update.tid);
     if (!matches) continue;
     // 别名可能由 updater 修改；固定本事件开始时的匹配集合，语义与 Array.map 一致。
-    for (const index of [...matches].sort((a, b) => a - b)) {
+    for (const index of matches.length === 1 ? matches : matches.slice()) {
       const previous = next[index]!;
       const updated = update.apply(previous);
       if (updated === previous) continue;
@@ -73,6 +82,6 @@ export function applyStreamSessionBatch(
       }
     }
   }
-  cachedIndex = { source: next, indices };
+  cachedIndices.set(next, indices);
   return next;
 }

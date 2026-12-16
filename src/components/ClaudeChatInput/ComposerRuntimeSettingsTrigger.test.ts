@@ -10,6 +10,7 @@ describe("composer runtime settings menu items", () => {
       cursorAvailable: true,
       opencodeAvailable: true,
       qoderAvailable: true,
+      antigravityAvailable: true,
     });
     const connectionItems = buildConnectionKindMenuItems("streaming", "streaming");
 

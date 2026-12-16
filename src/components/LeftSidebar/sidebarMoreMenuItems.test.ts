@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { formatChordForDisplay } from "../../utils/atMentionShortcutChord";
 import {
   buildFloatingRepositoryMoreMenuItems,
   buildProjectMoreMenuItems,
@@ -29,6 +30,21 @@ function dividerCount(items: MenuItems): number {
     (item) => item && typeof item === "object" && "type" in item && item.type === "divider",
   ).length;
 }
+
+test("repository menus display the directory shortcut beside the existing Finder action", () => {
+  const directoryShortcut = "Mod+Shift+KeyD";
+  for (const items of [
+    buildFloatingRepositoryMoreMenuItems({ joinableProjects: [], directoryShortcut }),
+    buildProjectRepositoryMoreMenuItems({ directoryShortcut }),
+  ]) {
+    expect(items?.find((item) => item?.key === "finder")).toMatchObject({
+      label: "打开目录",
+      extra: formatChordForDisplay(directoryShortcut),
+    });
+  }
+  const unbound = buildFloatingRepositoryMoreMenuItems({ joinableProjects: [] });
+  expect(unbound?.find((item) => item?.key === "finder")?.extra).toBeUndefined();
+});
 
 describe("buildProjectMoreMenuItems", () => {
   test("includes preferred editor open action when handler is available", () => {

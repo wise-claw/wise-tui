@@ -6,10 +6,10 @@
 //! - Model-neutral Apple Vision fallback (`parse_visual_regions`) when AX tree is empty/degraded (zero local LLM required)
 
 use crate::computer_use::grounding::locate_element_visual;
-use crate::computer_use::mcp_client::call_cua_mcp_persistent;
-use crate::computer_use::safety::{guard_batch_safety, guard_protected_app};
+use crate::computer_use::mcp_client::{call_cua_mcp_persistent, replay_safe, McpFailure};
+use crate::computer_use::safety::{guard_batch_safety, guard_protected_app, guard_resolved_process};
 use crate::computer_use::store::{insert_trajectory, record_skill_outcome_conn};
-use crate::computer_use::vision_ocr::recognize_text_regions_from_base64;
+use crate::computer_use::vision_ocr::{recognize_text_regions_from_base64, warm_local_vision};
 use crate::computer_use::{ComputerUseConfig, GroundingProvider, DEFAULT_CUA_SESSION_NAME};
 use crate::cua_driver::{ensure_cua_daemon_running, resolve_cua_driver_executable_cached};
 use crate::wise_db::{unix_now_ms, WiseDb};
@@ -29,6 +29,8 @@ const CUA_SCRIPT_TIMEOUT_SECS: u64 = 50;
 const MAX_BATCH_STEPS: usize = 64;
 const MAX_SEGMENT_HEALS: usize = 3;
 const MAX_ELEMENT_ANCHORS_PER_WINDOW: usize = 512;
+const MAX_RESOLVED_WINDOWS: usize = 128;
+const MAX_TRACKED_WINDOWS: usize = 64;
 const WINDOW_CACHE_TTL: Duration = Duration::from_secs(15);
 
 /// Medium-TTL cache for `(session, app_lower, title_lower) -> (pid, window_id)` so consecutive
@@ -62,10 +64,18 @@ pub fn remember_resolved_window(
     }
     let map = RESOLVED_WINDOW_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     let mut guard = map.lock().unwrap_or_else(|p| p.into_inner());
-    guard.insert(
-        (effective_session(session), app_key, title_key),
-        (pid, window_id, Instant::now()),
-    );
+    let key = (effective_session(session), app_key, title_key);
+    guard.retain(|_, (_, _, at)| at.elapsed() <= WINDOW_CACHE_TTL);
+    if guard.len() >= MAX_RESOLVED_WINDOWS && !guard.contains_key(&key) {
+        if let Some(oldest) = guard
+            .iter()
+            .min_by_key(|(_, (_, _, at))| *at)
+            .map(|(k, _)| k.clone())
+        {
+            guard.remove(&oldest);
+        }
+    }
+    guard.insert(key, (pid, window_id, Instant::now()));
 }
 
 pub fn cached_resolved_window(
@@ -96,41 +106,178 @@ pub fn invalidate_window_cache_for_session(session: Option<&str>) {
         let mut guard = map.lock().unwrap_or_else(|p| p.into_inner());
         guard.retain(|(s, _, _), _| s != &sess);
     }
+    window_cache().entries.retain(|(s, _, _), _| s != &sess);
 }
 
 /// Cached once `parse_visual_regions` reports `not_installed` (optional frozen extension)
 /// so empty AX trees never waste extra screenshot + IPC round-trips.
 static PARSE_VISUAL_REGIONS_UNAVAILABLE: AtomicBool = AtomicBool::new(false);
 
-#[derive(Debug, Clone)]
-struct WindowStuckState {
+// A window may disappear without a close notification. Evict all associated
+// data together so stale anchors and capture IDs cannot accumulate independently.
+#[derive(Default)]
+struct WindowState {
     last_fingerprint: String,
     unchanged_streak: u8,
+    capture_id: Option<String>,
+    retired_capture: Option<String>,
+    geometry_invalid: bool,
+    capture_size: Option<CaptureSize>,
+    zoom: Option<ZoomProjection>,
+    anchors: HashMap<String, ElementAnchor>,
 }
 
-static WINDOW_STUCK_GUARD: OnceLock<Mutex<HashMap<(String, i64, i64), WindowStuckState>>> =
-    OnceLock::new();
+impl WindowState {
+    fn invalidate_pixels(&mut self) {
+        if let Some(old) = self.capture_id.take() {
+            self.retired_capture = Some(old);
+        }
+        self.capture_size = None;
+        self.zoom = None;
+    }
+}
 
-/// Caches the most recent `capture_id` returned by `get_window_state` / `zoom` / `observe`
-/// per `(session, pid, window_id)` so subsequent screenshot-space `(x, y)` actions auto-attach
-/// `capture_id` for DPI-safe projection.
-static LAST_WINDOW_CAPTURE_ID: OnceLock<Mutex<HashMap<(String, i64, i64), String>>> =
-    OnceLock::new();
+type WindowKey = (String, i64, i64);
+#[derive(Default)]
+struct WindowCache {
+    entries: HashMap<WindowKey, (Instant, WindowState)>,
+}
+
+impl WindowCache {
+    fn get(&mut self, key: &WindowKey) -> Option<&mut WindowState> {
+        let (at, state) = self.entries.get_mut(key)?;
+        *at = Instant::now();
+        Some(state)
+    }
+
+    fn get_or_insert(&mut self, key: WindowKey) -> &mut WindowState {
+        if self.entries.len() >= MAX_TRACKED_WINDOWS && !self.entries.contains_key(&key) {
+            if let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, (at, _))| *at)
+                .map(|(k, _)| k.clone())
+            {
+                self.entries.remove(&oldest);
+            }
+        }
+        let now = Instant::now();
+        let (at, state) = self
+            .entries
+            .entry(key)
+            .or_insert_with(|| (now, WindowState::default()));
+        *at = now;
+        state
+    }
+}
+
+fn window_cache() -> std::sync::MutexGuard<'static, WindowCache> {
+    static CACHE: OnceLock<Mutex<WindowCache>> = OnceLock::new();
+    CACHE
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+}
 
 pub fn remember_window_capture_id(session: Option<&str>, pid: i64, window_id: i64, capture_id: &str) {
     let cid = capture_id.trim();
     if cid.is_empty() {
         return;
     }
-    let map = LAST_WINDOW_CAPTURE_ID.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut guard = map.lock().unwrap_or_else(|p| p.into_inner());
-    guard.insert((effective_session(session), pid, window_id), cid.to_string());
+    let mut cache = window_cache();
+    let state = cache.get_or_insert((effective_session(session), pid, window_id));
+    if state.geometry_invalid {
+        // An ID-only acknowledgment has no pixels to establish a new frame.
+        return;
+    }
+    if state.capture_id.as_deref() != Some(cid) {
+        state.zoom = None;
+        state.capture_size = None;
+        state.capture_id = Some(cid.to_owned());
+    }
 }
 
 pub fn cached_window_capture_id(session: Option<&str>, pid: i64, window_id: i64) -> Option<String> {
-    let map = LAST_WINDOW_CAPTURE_ID.get_or_init(|| Mutex::new(HashMap::new()));
-    let guard = map.lock().unwrap_or_else(|p| p.into_inner());
-    guard.get(&(effective_session(session), pid, window_id)).cloned()
+    window_cache()
+        .get(&(effective_session(session), pid, window_id))?
+        .capture_id
+        .clone()
+}
+
+// Direct AX actions change the actual window outside the driver's knowledge.
+// No session may reuse its last frame until it has a new observation.
+#[cfg(any(target_os = "macos", test))]
+fn retire_window_pixels(pid: i64, wid: i64) {
+    for ((_, p, w), (_, state)) in &mut window_cache().entries {
+        if *p == pid && *w == wid {
+            state.invalidate_pixels();
+        }
+    }
+}
+
+// Activation can change the key window, transient panels and screen-space
+// layout. Retire the entire target app's frames, including other sessions.
+// Keep semantic anchors available for safety checks on existing tokens.
+#[cfg(target_os = "macos")]
+pub(super) fn invalidate_activated_app(pid: i64) {
+    for ((_, owner, _), (_, state)) in &mut window_cache().entries {
+        if *owner == pid {
+            state.invalidate_pixels();
+            state.geometry_invalid = true;
+        }
+    }
+}
+
+fn check_frame(session: Option<&str>, window: (i64, i64), explicit: Option<&str>) -> Result<(), String> {
+    let mut cache = window_cache();
+    let Some(state) = cache.get(&(effective_session(session), window.0, window.1)) else {
+        return Ok(());
+    };
+    if state.geometry_invalid {
+        return Err(FRAME_DRIFT.into());
+    }
+    let requested = explicit.map(str::trim).filter(|s| !s.is_empty());
+    if state.retired_capture.is_some() && (state.capture_id.is_none()
+        || requested == state.retired_capture.as_deref()
+        || state.capture_id == state.retired_capture)
+    {
+        return Err("[STALE_CAPTURE] 原生操作已改变窗口，请重新截图后再使用坐标。".into());
+    }
+    if state.capture_id.is_some() {
+        validate_current_capture(requested, state.capture_id.as_deref())?;
+    }
+    Ok(())
+}
+
+// No coordinate in a submitted batch could have been chosen from the
+// window after a subsequent native scroll or toggle. Reject that suffix
+// before the first write, even if it uses an implicit capture or a zoom.
+fn validate_pixel_order(steps: &[BatchStep]) -> Result<(), String> {
+    let mut native_change = false;
+    for step in steps {
+        if native_change && pixel_source(step).is_some() {
+            return Err("[STALE_CAPTURE] 精确滚动或切换复选框后，请重新截图，再提交坐标操作。".into());
+        }
+        native_change |= matches!(step, BatchStep::ScrollTo(_) | BatchStep::SetChecked(_));
+    }
+    Ok(())
+}
+
+// Some(None) means the step implicitly uses the most recent frame.
+fn pixel_source(step: &BatchStep) -> Option<Option<&str>> {
+    match step {
+        BatchStep::Click { x:Some(_), capture_id, .. }
+        | BatchStep::DoubleClick { x:Some(_), capture_id, .. }
+        | BatchStep::RightClick { x:Some(_), capture_id, .. }
+        | BatchStep::TripleClick { x:Some(_), capture_id, .. }
+        | BatchStep::Type { x:Some(_), capture_id, .. }
+        | BatchStep::Paste { x:Some(_), capture_id, .. }
+        | BatchStep::Drag { capture_id, .. } => Some(capture_id.as_deref()),
+        BatchStep::Press { x:Some(_), .. }
+        | BatchStep::Hotkey { x:Some(_), .. }
+        | BatchStep::Scroll { x:Some(_), .. } => Some(None),
+        _ => None,
+    }
 }
 
 /// Semantic + geometric anchor cached per `element_token` from `desktop_inspect` and `run_steps` `observe`
@@ -143,10 +290,6 @@ pub struct ElementAnchor {
     pub x: Option<i64>,
     pub y: Option<i64>,
 }
-
-static ELEMENT_ANCHOR_CACHE: OnceLock<
-    Mutex<HashMap<(String, i64, i64), HashMap<String, ElementAnchor>>>,
-> = OnceLock::new();
 
 fn parse_markdown_anchor_line(line: &str, snapshot_id: Option<&str>) -> Option<(String, ElementAnchor)> {
     let trimmed = line.trim();
@@ -184,7 +327,17 @@ fn parse_markdown_anchor_line(line: &str, snapshot_id: Option<&str>) -> Option<(
         None
     };
 
-    let name = if let Some(q1) = rest.find('"') {
+    // AXTextField = "current value" (accessible label) [id=...]
+    let name = if rest
+        .strip_prefix(role_raw)
+        .is_some_and(|r| r.trim_start().starts_with('='))
+    {
+        rest.rsplit_once('"')
+            .and_then(|(_, suffix)| suffix.trim_start().strip_prefix('('))
+            .and_then(|label| label.split_once(')'))
+            .map(|(name, _)| name.trim().to_owned())
+            .filter(|name| !name.is_empty())
+    } else if let Some(q1) = rest.find('"') {
         let after_q1 = &rest[q1 + 1..];
         after_q1
             .find('"')
@@ -228,6 +381,9 @@ pub fn remember_snapshot_element_anchors(
 
     if let Some(elements) = root.get("elements").and_then(Value::as_array) {
         for el in elements {
+            if extracted.len() >= MAX_ELEMENT_ANCHORS_PER_WINDOW {
+                break;
+            }
             let tok = el
                 .get("element_token")
                 .or_else(|| el.get("elementToken"))
@@ -252,7 +408,13 @@ pub fn remember_snapshot_element_anchors(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_string);
-            let center = extract_region_center(el);
+            // The AX frame is in absolute screen points, never screenshot pixels.
+            // Without capture geometry we can still re-resolve by role and label.
+            let center = if el.get("frame").is_some() {
+                None
+            } else {
+                extract_region_center(el)
+            };
             if role.is_some() || name.is_some() || center.is_some() {
                 extracted.push((
                     token,
@@ -269,6 +431,9 @@ pub fn remember_snapshot_element_anchors(
 
     if let Some(md) = root.get("tree_markdown").and_then(Value::as_str) {
         for line in md.lines() {
+            if extracted.len() >= MAX_ELEMENT_ANCHORS_PER_WINDOW {
+                break;
+            }
             if let Some((tok, anchor)) = parse_markdown_anchor_line(line, snapshot_id) {
                 extracted.push((tok, anchor));
             }
@@ -280,11 +445,10 @@ pub fn remember_snapshot_element_anchors(
     }
 
     let count = extracted.len();
-    let map = ELEMENT_ANCHOR_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut guard = map.lock().unwrap_or_else(|p| p.into_inner());
-    let entry = guard
-        .entry((effective_session(session), pid, window_id))
-        .or_default();
+    let mut cache = window_cache();
+    let entry = &mut cache
+        .get_or_insert((effective_session(session), pid, window_id))
+        .anchors;
     if entry.len() + count > MAX_ELEMENT_ANCHORS_PER_WINDOW {
         entry.clear();
     }
@@ -320,11 +484,10 @@ pub fn lookup_element_anchor(
     if tok.is_empty() {
         return None;
     }
-    let map = ELEMENT_ANCHOR_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let guard = map.lock().unwrap_or_else(|p| p.into_inner());
-    guard
-        .get(&(effective_session(session), pid, window_id))
-        .and_then(|m| m.get(tok))
+    window_cache()
+        .get(&(effective_session(session), pid, window_id))?
+        .anchors
+        .get(tok)
         .cloned()
 }
 
@@ -346,23 +509,13 @@ pub fn update_stuck_guard(
     verified_progress: bool,
 ) -> (bool, u8) {
     let fp = fingerprint_state(state_val);
-    let map = WINDOW_STUCK_GUARD.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut guard = map.lock().unwrap_or_else(|p| p.into_inner());
-    let key = (session.to_string(), pid, window_id);
+    let mut cache = window_cache();
+    let entry = cache.get_or_insert((session.to_string(), pid, window_id));
     if verified_progress {
-        guard.insert(
-            key,
-            WindowStuckState {
-                last_fingerprint: fp,
-                unchanged_streak: 0,
-            },
-        );
+        entry.last_fingerprint = fp;
+        entry.unchanged_streak = 0;
         return (false, 0);
     }
-    let entry = guard.entry(key).or_insert_with(|| WindowStuckState {
-        last_fingerprint: String::new(),
-        unchanged_streak: 0,
-    });
     if !entry.last_fingerprint.is_empty() && entry.last_fingerprint == fp {
         entry.unchanged_streak = entry.unchanged_streak.saturating_add(1);
     } else {
@@ -463,6 +616,10 @@ pub struct VerifyRequest {
     #[serde(default, alias = "window", alias = "window_title")]
     pub window_title: Option<String>,
     pub expect: Vec<Value>,
+    #[serde(default, alias = "stable_samples")]
+    pub stable_samples: Option<u8>,
+    #[serde(default, alias = "timeout_ms")]
+    pub timeout_ms: Option<u64>,
     #[serde(default, alias = "include_screenshot")]
     pub include_screenshot: bool,
     #[serde(default)]
@@ -638,8 +795,39 @@ pub struct BatchActionRequest {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckTarget {
+    pub name: String,
+    pub checked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+}
+
+#[derive(Debug, Default, Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScrollAxis {
+    #[default]
+    Vertical,
+    Horizontal,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ScrollTarget {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub percent: f64,
+    #[serde(default)]
+    pub axis: ScrollAxis,
+    #[serde(default, alias = "duration_ms")]
+    pub duration_ms: u32,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum BatchStep {
+    SetChecked(CheckTarget),
+    ScrollTo(ScrollTarget),
     Click {
         #[serde(default, alias = "elementToken", alias = "element_id", alias = "elementId")]
         element_token: Option<String>,
@@ -669,6 +857,8 @@ pub enum BatchStep {
         delivery_mode: Option<String>,
         #[serde(default, alias = "fallbackVisualTarget")]
         fallback_visual_target: Option<String>,
+        #[serde(default, alias = "timeoutMs")]
+        timeout_ms: Option<u64>,
         #[serde(default, alias = "expectChange")]
         expect_change: bool,
     },
@@ -865,6 +1055,8 @@ pub enum BatchStep {
         to_x: f64,
         #[serde(alias = "toY")]
         to_y: f64,
+        #[serde(default, alias = "fromZoom")]
+        from_zoom: bool,
         #[serde(default, alias = "durationMs")]
         duration_ms: Option<u64>,
         #[serde(default, alias = "captureId")]
@@ -993,6 +1185,37 @@ fn looks_like_daemon_down(stderr: &str, stdout: &str) -> bool {
         || combined.contains("no such file or directory")
 }
 
+// capture_id is single-use. Retire it on send (including cancellation and
+// lost replies), never on compilation. Do not clear a newer concurrent capture.
+fn retire_click_capture(tool: &str, args: &Value, session: Option<&str>) {
+    let (address, steps) = match tool {
+        "run_steps" => (args, args.get("steps").and_then(Value::as_array)),
+        "click" => (args.get("target").unwrap_or(args), None),
+        _ => return,
+    };
+    let (Some(pid), Some(wid)) = (address["pid"].as_i64(), address["window_id"].as_i64()) else {
+        return;
+    };
+    let mut cache = window_cache();
+    let Some(state) = cache.get(&(effective_session(session), pid, wid)) else {
+        return;
+    };
+    let Some(cid) = state.capture_id.as_deref() else {
+        return;
+    };
+    if args["capture_id"].as_str() == Some(cid)
+        || steps.is_some_and(|items| {
+            items.iter().any(|step| {
+                step["tool"] == "click" && step["args"]["capture_id"].as_str() == Some(cid)
+            })
+        })
+    {
+        state.capture_id = None;
+        state.capture_size = None;
+        state.zoom = None;
+    }
+}
+
 /// Invokes a `cua-driver` tool over the persistent warm MCP stdio pipe (~1-2ms IPC),
 /// falling back cleanly to `cua-driver call <tool>` + daemon auto-healing if stdio initialization fails.
 pub async fn call_cua_tool_with_session(
@@ -1001,21 +1224,14 @@ pub async fn call_cua_tool_with_session(
     session: Option<&str>,
     timeout_secs: u64,
 ) -> Result<Value, String> {
+    super::control::check()?;
+    retire_click_capture(tool_name, args, session);
     let enriched = with_session(args, session);
 
     match call_cua_mcp_persistent(tool_name, &enriched, Duration::from_secs(timeout_secs)).await {
         Ok(val) => return Ok(val),
-        Err(mcp_err) => {
-            // If it's a domain/tool-level error from cua-driver itself (not a pipe/spawn failure), return directly without double-executing!
-            let is_transport_failure = mcp_err.contains("无法启动持久")
-                || mcp_err.contains("握手超时")
-                || mcp_err.contains("管道")
-                || mcp_err.contains("已关闭")
-                || mcp_err.contains("已退出");
-            if !is_transport_failure {
-                return Err(mcp_err);
-            }
-        }
+        Err(McpFailure::Failed(error)) => return Err(error),
+        Err(McpFailure::Unavailable) => {}
     }
 
     let bin = resolve_cua_driver_executable_cached()
@@ -1025,11 +1241,12 @@ pub async fn call_cua_tool_with_session(
     let payload =
         serde_json::to_string(&enriched).map_err(|e| format!("序列化 cua-driver 参数失败：{e}"))?;
 
+    super::control::check()?;
     let mut out = run_cua_cli_once(&bin, tool_name, &payload, timeout_secs).await?;
     if !out.status.success() {
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
-        if looks_like_daemon_down(&stderr, &stdout) {
+        if replay_safe(tool_name) && looks_like_daemon_down(&stderr, &stdout) {
             ensure_cua_daemon_running(&bin).await?;
             out = run_cua_cli_once(&bin, tool_name, &payload, timeout_secs).await?;
         }
@@ -1107,7 +1324,7 @@ pub fn select_best_window_candidate(
         .filter(|s| !s.is_empty())
         .map(str::to_ascii_lowercase);
 
-    let mut scored: Vec<((bool, bool, bool, bool, i64), i64, i64)> = Vec::new();
+    let mut best = None;
     for w in windows {
         let Some(pid) = w.get("pid").and_then(Value::as_i64) else {
             continue;
@@ -1126,21 +1343,20 @@ pub fn select_best_window_candidate(
         if width <= 1.0 || height <= 1.0 {
             continue;
         }
-        if let Some(ref want) = needle {
+        let exact = if let Some(want) = &needle {
             let title = w
                 .get("title")
                 .and_then(Value::as_str)
                 .unwrap_or("")
+                .trim()
                 .to_ascii_lowercase();
-            let app_name = w
-                .get("app_name")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            if !title.contains(want) && !app_name.contains(want) {
+            if !title.contains(want) {
                 continue;
             }
-        }
+            title == *want
+        } else {
+            false
+        };
         let on_space = w
             .get("on_current_space")
             .and_then(Value::as_bool)
@@ -1160,27 +1376,39 @@ pub fn select_best_window_candidate(
             width >= 300.0 && height >= 200.0
         };
         let z = w.get("z_index").and_then(Value::as_i64).unwrap_or(i64::MIN);
-        scored.push(((on_space, on_screen, is_primary, has_work_area, z), pid, wid));
+        let score = (exact, on_space, on_screen, is_primary, has_work_area, z);
+        if best.is_none_or(|(old, _)| score > old) {
+            best = Some((score, (pid, wid)));
+        }
     }
-
-    scored.sort_by(|a, b| b.0.cmp(&a.0));
-    scored.first().map(|(_, pid, wid)| (*pid, *wid))
+    best.map(|(_, pair)| pair)
 }
 
-fn extract_windows_array(val: &Value) -> Vec<Value> {
-    if let Some(arr) = val.as_array() {
-        return arr.clone();
+fn select_requested_window(
+    windows: &[Value],
+    window_id: Option<i64>,
+    title: Option<&str>,
+) -> Option<(i64, i64)> {
+    match window_id {
+        Some(id) => windows.iter().find_map(|w| {
+            if w.get("window_id")?.as_i64()? != id {
+                return None;
+            }
+            select_best_window_candidate(std::slice::from_ref(w), title)
+        }),
+        None => select_best_window_candidate(windows, title),
     }
-    if let Some(arr) = val.get("windows").and_then(Value::as_array) {
-        return arr.clone();
-    }
-    if let Some(arr) = val
-        .pointer("/structuredContent/windows")
-        .and_then(Value::as_array)
-    {
-        return arr.clone();
-    }
-    Vec::new()
+}
+
+pub(super) fn extract_windows_array(val: &Value) -> &[Value] {
+    val.as_array()
+        .or_else(|| val.get("windows").and_then(Value::as_array))
+        .or_else(|| {
+            val.pointer("/structuredContent/windows")
+                .and_then(Value::as_array)
+        })
+        .map(Vec::as_slice)
+        .unwrap_or_default()
 }
 
 fn looks_like_bundle_id(s: &str) -> bool {
@@ -1213,7 +1441,7 @@ pub async fn resolve_target_window(
         list_args.insert("pid".to_string(), json!(p));
     } else if let Some(a) = app.map(str::trim).filter(|s| !s.is_empty()) {
         list_args.insert("app".to_string(), json!(a));
-    } else {
+    } else if window_id.is_none() {
         list_args.insert("on_screen_only".to_string(), json!(true));
     }
 
@@ -1225,12 +1453,14 @@ pub async fn resolve_target_window(
     )
     .await?;
     let windows = extract_windows_array(&listed);
-    if let Some(pair) = select_best_window_candidate(&windows, window_title) {
-        remember_resolved_window(session, app, window_title, pair.0, pair.1);
+    if let Some(pair) = select_requested_window(windows, window_id, window_title) {
+        if window_id.is_none() && pid.is_none() {
+            remember_resolved_window(session, app, window_title, pair.0, pair.1);
+        }
         return Ok(pair);
     }
 
-    if launch_if_needed {
+    if launch_if_needed && window_id.is_none() && pid.is_none() {
         if let Some(app_spec) = app.map(str::trim).filter(|s| !s.is_empty()) {
             let mut launch_args = Map::new();
             if looks_like_bundle_id(app_spec) {
@@ -1246,14 +1476,16 @@ pub async fn resolve_target_window(
             )
             .await?;
             let launched_windows = extract_windows_array(&launched);
-            if let Some(pair) = select_best_window_candidate(&launched_windows, window_title) {
+            if let Some(pair) = select_best_window_candidate(launched_windows, window_title) {
                 remember_resolved_window(session, app, window_title, pair.0, pair.1);
                 return Ok(pair);
             }
             if let Some(launched_pid) = launched.get("pid").and_then(Value::as_i64) {
                 let deadline = Instant::now() + Duration::from_millis(2_500);
+                let mut delay = Duration::from_millis(24);
                 while Instant::now() < deadline {
-                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    super::control::sleep(delay).await?;
+                    delay = (delay * 2).min(Duration::from_millis(200));
                     let retry = call_cua_tool_with_session(
                         "list_windows",
                         &json!({ "pid": launched_pid }),
@@ -1262,7 +1494,7 @@ pub async fn resolve_target_window(
                     )
                     .await?;
                     if let Some(pair) =
-                        select_best_window_candidate(&extract_windows_array(&retry), window_title)
+                        select_best_window_candidate(extract_windows_array(&retry), window_title)
                     {
                         remember_resolved_window(session, app, window_title, pair.0, pair.1);
                         return Ok(pair);
@@ -1273,7 +1505,7 @@ pub async fn resolve_target_window(
     }
 
     Err(format!(
-        "未找到匹配的目标窗口（pid={:?}, app={:?}, title={:?}）。请先通过 desktop_windows 查询或传入 launchIfNeeded=true 后台启动应用。",
+        "未找到匹配的目标窗口（pid={:?}, windowId={window_id:?}, app={:?}, title={:?}）。请先通过 desktop_windows 查询或传入 launchIfNeeded=true 后台启动应用。",
         pid, app, window_title
     ))
 }
@@ -1435,13 +1667,134 @@ fn snapshot_tree_looks_empty_or_degraded(snap: &Value) -> bool {
     false
 }
 
+const FRAME_DRIFT: &str =
+    "[STALE_CAPTURE] 截图与窗口位置不一致，请等待窗口稳定后重新截图。";
+
+fn frame_drifted(snapshot: &Value) -> bool {
+    snapshot["screenshot_frame_valid"] == false
+        || snapshot.pointer("/structuredContent/screenshot_frame_valid") == Some(&Value::Bool(false))
+}
+
+// An unstable capture cannot authorize an explicit or implicit coordinate,
+// even if this session has no previously cached ID. Other windows are unrelated.
+fn reject_frame(session: Option<&str>, pid: i64, wid: i64) {
+    let mut cache = window_cache();
+    cache.get_or_insert((effective_session(session), pid, wid));
+    for ((_, p, w), (_, state)) in &mut cache.entries {
+        if (*p, *w) == (pid, wid) {
+            state.invalidate_pixels();
+            state.geometry_invalid = true;
+        }
+    }
+}
+
+// Retry only the read. Discard the complete observation, including AX anchors,
+// and never combine a fresh image with the first response's capture ID.
+async fn recover_frame(
+    session: Option<&str>,
+    pid: i64,
+    wid: i64,
+    recapture: impl std::future::Future<Output = Result<Value, String>>,
+) -> Result<Value, String> {
+    reject_frame(session, pid, wid);
+    super::control::check()?;
+    let fresh = recapture.await?;
+    super::control::check()?;
+    for root in [Some(&fresh), fresh.get("structuredContent")].into_iter().flatten() {
+        if root.get("pid").is_some_and(|p| p.as_i64() != Some(pid))
+            || root.get("window_id").is_some_and(|w| w.as_i64() != Some(wid))
+        {
+            return Err(FRAME_DRIFT.into());
+        }
+    }
+    if extract_screenshot_and_size(&fresh).is_none() || extract_capture_id(&fresh).is_none() {
+        return Err(FRAME_DRIFT.into());
+    }
+    Ok(fresh)
+}
+
+fn remember_observation(session: Option<&str>, pid: i64, wid: i64, snapshot: &Value) {
+    if frame_drifted(snapshot) {
+        reject_frame(session, pid, wid);
+    } else if let Some(cid) = extract_capture_id(snapshot) {
+        remember_window_capture_id(session, pid, wid, &cid);
+    }
+}
+
 fn extract_capture_id(snap: &Value) -> Option<String> {
+    if frame_drifted(snap) {
+        return None;
+    }
     snap.get("capture_id")
         .or_else(|| snap.pointer("/structuredContent/capture_id"))
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn capture_moved(before: Option<[f64; 4]>, after: Option<[f64; 4]>) -> bool {
+    match (before, after) {
+        // Use the same one-point rounding tolerance as AX window matching.
+        (Some(a), Some(b)) => a.iter().zip(b).any(|(x, y)| (x - y).abs() > 1.0),
+        (None, None) => false, // Only driver metadata is available.
+        _ => true,
+    }
+}
+
+async fn window_state_once(args: &Value, session: Option<&str>) -> Result<Value, String> {
+    let read = call_cua_tool_with_session("get_window_state", args, session, CUA_CALL_TIMEOUT_SECS);
+    #[cfg(target_os = "macos")]
+    if args["include_screenshot"] == true {
+        if let (Some(pid), Some(wid)) = (args["pid"].as_i64(), args["window_id"].as_i64()) {
+            let before = super::native_ax::capture_bounds(pid, wid).await;
+            let mut snapshot = read.await?;
+            let after = super::native_ax::capture_bounds(pid, wid).await;
+            if capture_moved(before, after) {
+                // A capture ID is not proof that the compositor and the
+                // accessibility layout describe the same instant.
+                if let Some(root) = snapshot.as_object_mut() {
+                    root.insert("screenshot_frame_valid".into(), json!(false));
+                } else {
+                    reject_frame(session, pid, wid);
+                    return Err(FRAME_DRIFT.into());
+                }
+                #[cfg(test)]
+                if std::env::var_os("WISE_CU_PROFILE").is_some() {
+                    println!("discarded moving frame {before:?} -> {after:?}");
+                }
+            }
+            return Ok(snapshot);
+        }
+    }
+    read.await
+}
+
+// Only a proven drift pays for a settling check. Require two consecutive
+// stable refresh intervals before using the single permitted retry.
+#[cfg(target_os = "macos")]
+async fn wait_for_capture_bounds(pid: i64, wid: i64) -> Result<(), String> {
+    let mut last = super::native_ax::capture_bounds(pid, wid).await;
+    if last.is_none() {
+        return Ok(());
+    }
+    let mut stable = 0;
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_millis(240) {
+        super::control::sleep(Duration::from_millis(16)).await?;
+        let current = super::native_ax::capture_bounds(pid, wid).await;
+        if current.is_some() && !capture_moved(last, current) {
+            stable += 1;
+            if stable == 2 {
+                return Ok(());
+            }
+        } else {
+            last = current;
+            stable = 0;
+        }
+    }
+    Err(FRAME_DRIFT.into())
 }
 
 pub async fn desktop_inspect(
@@ -1460,6 +1813,13 @@ pub async fn desktop_inspect(
     )
     .await?;
 
+    guard_resolved_process(config, pid)?;
+    if config.auto_visual_regions_on_empty_ax
+        && !req.parse_visual_regions
+        && req.include_accessibility_tree != Some(false)
+    {
+        warm_local_vision();
+    }
     let need_capture_for_regions = req.parse_visual_regions;
     let mut args = Map::new();
     args.insert("pid".to_string(), json!(pid));
@@ -1492,18 +1852,21 @@ pub async fn desktop_inspect(
     if let Some(include_ax) = req.include_accessibility_tree {
         args.insert("include_accessibility_tree".to_string(), json!(include_ax));
     }
-    if !req.include_screenshot && !need_capture_for_regions {
-        args.insert("include_screenshot".to_string(), json!(false));
+    args.insert("include_screenshot".into(), json!(req.include_screenshot || need_capture_for_regions));
+
+    #[cfg(target_os = "macos")]
+    if config.native_ax_actions && (req.include_screenshot || need_capture_for_regions)
+        && req.include_accessibility_tree != Some(false)
+    {
+        let first = window_cache().get(&(effective_session(session), pid, window_id))
+            .is_none_or(|state| state.capture_id.is_none() && state.retired_capture.is_none());
+        if first {
+            super::native_ax::prepare_capture(pid, window_id).await;
+            super::control::check()?;
+        }
     }
 
-    let mut raw = match call_cua_tool_with_session(
-        "get_window_state",
-        &Value::Object(args.clone()),
-        session,
-        CUA_CALL_TIMEOUT_SECS,
-    )
-    .await
-    {
+    let mut raw = match Box::pin(window_state_once(&Value::Object(args.clone()), session)).await {
         Ok(val) => val,
         Err(err)
             if looks_like_window_not_found(&err)
@@ -1519,58 +1882,58 @@ pub async fn desktop_inspect(
                 session,
             )
             .await?;
+            guard_resolved_process(config, fresh_pid)?;
             pid = fresh_pid;
             window_id = fresh_wid;
             args.insert("pid".to_string(), json!(pid));
             args.insert("window_id".to_string(), json!(window_id));
-            call_cua_tool_with_session(
-                "get_window_state",
-                &Value::Object(args),
-                session,
-                CUA_CALL_TIMEOUT_SECS,
-            )
-            .await?
+            Box::pin(window_state_once(&Value::Object(args.clone()), session)).await?
         }
         Err(err) => return Err(err),
     };
 
-    let wants_auto_regions =
-        config.auto_visual_regions_on_empty_ax && snapshot_tree_looks_empty_or_degraded(&raw);
+    if (req.include_screenshot || need_capture_for_regions) && frame_drifted(&raw) {
+        let next = Value::Object(args.clone());
+        raw = Box::pin(recover_frame(session, pid, window_id, async {
+            #[cfg(target_os = "macos")]
+            wait_for_capture_bounds(pid, window_id).await?;
+            guard_resolved_process(config, pid)?;
+            window_state_once(&next, session).await
+        })).await?;
+    }
+
+    // A filtered miss or an empty diff says nothing about the full AX tree.
+    let wants_auto_regions = config.auto_visual_regions_on_empty_ax
+        && req.include_accessibility_tree != Some(false)
+        && req.query.as_deref().is_none_or(|q| q.trim().is_empty())
+        && req.since.as_deref().is_none_or(|q| q.trim().is_empty())
+        && snapshot_tree_looks_empty_or_degraded(&raw);
     let should_parse_regions = req.parse_visual_regions || wants_auto_regions;
 
     if should_parse_regions {
-        let mut img_info = extract_screenshot_and_size(&raw);
-        let mut cap_id = extract_capture_id(&raw);
-        if img_info.is_none() {
-            if let Ok(with_cap) = call_cua_tool_with_session(
-                "get_window_state",
-                &json!({
-                    "pid": pid,
-                    "window_id": window_id,
-                    "include_screenshot": true,
-                    "include_accessibility_tree": false,
-                }),
-                session,
-                CUA_CALL_TIMEOUT_SECS,
-            )
-            .await
-            {
-                if cap_id.is_none() {
-                    cap_id = extract_capture_id(&with_cap);
+        // A fallback capture must replace the whole observation. Mixing new
+        // pixels with the previous capture ID or AX bounds can misdirect clicks.
+        if extract_screenshot_and_size(&raw).is_none() {
+            args.insert("include_screenshot".into(), json!(true));
+            if let Ok(fresh) = Box::pin(window_state_once(&Value::Object(args), session)).await {
+                if frame_drifted(&fresh) {
+                    reject_frame(session, pid, window_id);
+                    return Err(FRAME_DRIFT.into());
                 }
-                img_info = extract_screenshot_and_size(&with_cap);
+                replace_with_valid_capture(&mut raw, fresh);
             }
         }
-
+        let img_info = extract_screenshot_and_size(&raw);
+        let cap_id = extract_capture_id(&raw);
         let mut populated_by_native = false;
-        if let Some((ref img_b64, width, height)) = img_info {
+        if let Some((img_b64, width, height)) = img_info {
             if let Ok(regions) =
                 recognize_text_regions_from_base64(img_b64, width, height, 80, 0.35).await
             {
                 if let Some(obj) = raw.as_object_mut() {
                     obj.insert("visualRegions".to_string(), regions);
                     if let Some(ref cid) = cap_id {
-                        obj.entry("capture_id".to_string()).or_insert_with(|| json!(cid));
+                        obj.insert("capture_id".to_string(), json!(cid));
                     }
                 }
                 populated_by_native = true;
@@ -1614,9 +1977,7 @@ pub async fn desktop_inspect(
         }
     }
 
-    if let Some(cid) = extract_capture_id(&raw) {
-        remember_window_capture_id(session, pid, window_id, &cid);
-    }
+    remember_capture(session, pid, window_id, &raw);
     remember_snapshot_element_anchors(session, pid, window_id, &raw);
 
     if let Some(obj) = raw.as_object_mut() {
@@ -1633,8 +1994,8 @@ pub async fn desktop_inspect(
 }
 
 pub async fn desktop_verify(req: &VerifyRequest) -> Result<Value, String> {
-    if req.expect.is_empty() {
-        return Err("desktop_verify 需要至少 1 条 expect 断言条件".to_string());
+    if !(1..=8).contains(&req.expect.len()) {
+        return Err("desktop_verify 需要 1 到 8 条 expect 断言条件".to_string());
     }
     let session = req.session.as_deref();
     let (pid, window_id) = resolve_target_window(
@@ -1653,12 +2014,114 @@ pub async fn desktop_verify(req: &VerifyRequest) -> Result<Value, String> {
             "pid": pid,
             "window_id": window_id,
             "expect": req.expect,
+            "stable_samples": req.stable_samples.unwrap_or(2).clamp(1, 5),
+            "timeout_ms": req.timeout_ms.unwrap_or(5000).min(10000),
             "include_screenshot": req.include_screenshot,
         }),
         session,
         CUA_CALL_TIMEOUT_SECS,
     )
     .await
+}
+
+// A downsampled screenshot still reports the native display scale. Store
+// both sizes, never the pixels, with the exact capture that provided them.
+#[derive(Clone, Copy, Debug)]
+struct CaptureSize {
+    image: [u32; 2],
+    logical: [f64; 2],
+    native: [f64; 2],
+}
+
+impl CaptureSize {
+    fn from_snapshot(snapshot: &Value) -> Option<Self> {
+        let (_, width, height) = extract_screenshot_and_size(snapshot)?;
+        let root = snapshot.get("structuredContent").unwrap_or(snapshot);
+        let scale = root["screenshot_scale"].as_f64()?;
+        let bounds = &root["window_bounds"];
+        let logical = [bounds["width"].as_f64()?, bounds["height"].as_f64()?];
+        if scale <= 0.0 || logical.iter().any(|&n| n <= 0.0) {
+            return None;
+        }
+        let native = logical.map(|points| (points * scale).round());
+        if !native.iter().all(|&n| (1.0..=f64::from(u32::MAX)).contains(&n)) {
+            return None;
+        }
+        Some(Self { image: [width, height], logical, native })
+    }
+}
+
+fn remember_capture(session: Option<&str>, pid: i64, wid: i64, snapshot: &Value) -> Option<String> {
+    if frame_drifted(snapshot) {
+        reject_frame(session, pid, wid);
+        return None;
+    }
+    let cid = extract_capture_id(snapshot)?;
+    let size = CaptureSize::from_snapshot(snapshot);
+    let mut cache = window_cache();
+    let state = cache.get_or_insert((effective_session(session), pid, wid));
+    if state.geometry_invalid {
+        extract_screenshot_and_size(snapshot)?;
+        state.geometry_invalid = false;
+    }
+    state.capture_id = Some(cid.clone());
+    state.capture_size = size;
+    state.zoom = None;
+    Some(cid)
+}
+
+// Zooming pads each side by 20%, clips to the native window and caps the
+// output width at 500 px. Verify both returned dimensions before projecting.
+// If the driver uses another convention, let it do its own projection.
+#[derive(Clone, Copy, Debug)]
+struct ZoomProjection {
+    origin: [f64; 2],
+    extent: [f64; 2],
+    output: [i64; 2],
+}
+
+impl ZoomProjection {
+    fn from_crop(req: &ZoomRequest, response: &Value, size: CaptureSize) -> Option<Self> {
+        let output = [response["width"].as_i64()?, response["height"].as_i64()?];
+        let mut origin = [0.0; 2];
+        let mut extent = [0.0; 2];
+        let mut pixels = [0.0; 2];
+        for (i, (start, end)) in [(req.x1, req.x2), (req.y1, req.y2)].into_iter().enumerate() {
+            let limit = f64::from(size.image[i]);
+            if !(0.0 <= start && start < end && end <= limit) || output[i] <= 0 {
+                return None;
+            }
+            let pad = (end - start) / 5.0;
+            let scale = size.native[i] / limit;
+            let a = ((start - pad).max(0.0) * scale).floor();
+            let b = ((end + pad).min(limit) * scale).floor();
+            pixels[i] = b - a;
+            if pixels[i] < 1.0 {
+                return None;
+            }
+            origin[i] = a / scale;
+            extent[i] = pixels[i] / scale;
+        }
+        let shrink = (500.0 / pixels[0]).min(1.0);
+        if output[0] != (pixels[0] * shrink).round() as i64
+            || (output[1] as f64 - pixels[1] * shrink).abs() > 1.0
+        {
+            return None;
+        }
+        Some(Self { origin, extent, output })
+    }
+
+    fn project(self, x: i64, y: i64) -> Result<(i64, i64), String> {
+        let mut source = [0; 2];
+        for (i, p) in [x, y].into_iter().enumerate() {
+            if !(0..self.output[i]).contains(&p) {
+                return Err("输入坐标超出当前放大区域。".into());
+            }
+            // Map pixel centres, including the very last pixel at a clipped edge.
+            source[i] = (self.origin[i] + (p as f64 + 0.5) * self.extent[i] / self.output[i] as f64).floor() as i64;
+        }
+        Ok((source[0], source[1]))
+    }
 }
 
 /// Captures a high-detail <=500px cropped region of a target window (`zoom`) on the persistent MCP connection
@@ -1675,6 +2138,18 @@ pub async fn desktop_zoom(req: &ZoomRequest) -> Result<Value, String> {
     )
     .await?;
 
+    check_frame(session, (pid, window_id), None)?;
+    let key = (effective_session(session), pid, window_id);
+    let mut source = {
+        let mut cache = window_cache();
+        // The driver scopes its last zoom by process within a session.
+        for ((s, p, _), (_, state)) in &mut cache.entries {
+            if s == &key.0 && *p == pid {
+                state.zoom = None;
+            }
+        }
+        cache.get(&key).and_then(|w| w.capture_id.clone())
+    };
     // Ensure the session holds a registered window capture before zooming if none exists yet.
     let mut res = call_cua_tool_with_session(
         "zoom",
@@ -1693,8 +2168,7 @@ pub async fn desktop_zoom(req: &ZoomRequest) -> Result<Value, String> {
 
     if let Err(ref err) = res {
         if err.contains("screenshot_context_missing") || err.contains("zoom_context_missing") {
-            let _ = call_cua_tool_with_session(
-                "get_window_state",
+            let fresh = Box::pin(window_state_once(
                 &json!({
                     "pid": pid,
                     "window_id": window_id,
@@ -1702,9 +2176,9 @@ pub async fn desktop_zoom(req: &ZoomRequest) -> Result<Value, String> {
                     "include_accessibility_tree": false,
                 }),
                 session,
-                CUA_CALL_TIMEOUT_SECS,
-            )
-            .await;
+            )).await?;
+            source = remember_capture(session, pid, window_id, &fresh);
+            check_frame(session, (pid, window_id), None)?;
             res = call_cua_tool_with_session(
                 "zoom",
                 &json!({
@@ -1722,8 +2196,14 @@ pub async fn desktop_zoom(req: &ZoomRequest) -> Result<Value, String> {
         }
     }
     if let Ok(ref z) = res {
-        if let Some(cid) = extract_capture_id(z) {
-            remember_window_capture_id(session, pid, window_id, &cid);
+        remember_observation(session, pid, window_id, z);
+        if frame_drifted(z) {
+            return Err(FRAME_DRIFT.into());
+        }
+        if let Some(state) = window_cache().get(&key) {
+            if source.is_some() && state.capture_id == source {
+                state.zoom = state.capture_size.and_then(|size| ZoomProjection::from_crop(req, z, size));
+            }
         }
     }
     res
@@ -2022,11 +2502,18 @@ pub async fn desktop_browser(req: &BrowserRequest) -> Result<Value, String> {
         let mut last_err: Option<String> = None;
 
         for (idx, step) in steps.iter().enumerate() {
+            if let Err(err) = super::control::check() {
+                last_err = Some(err);
+                break;
+            }
             let step_started = Instant::now();
             match compile_browser_batch_step(tid, tab, step) {
                 Ok(None) => {
                     let ms = step.ms.unwrap_or(200).min(5_000);
-                    tokio::time::sleep(Duration::from_millis(ms)).await;
+                    if let Err(err) = super::control::sleep(Duration::from_millis(ms)).await {
+                        last_err = Some(err);
+                        break;
+                    }
                     step_outcomes.push(json!({
                         "index": idx,
                         "action": "wait_ms",
@@ -2220,25 +2707,46 @@ pub async fn desktop_run_script(
                 Some(b)
             }
         });
-    let resolved_window = resolve_target_window(
-        req.pid,
-        req.window_id,
-        app_hint,
-        req.window_title.as_deref(),
-        false,
-        session,
-    )
-    .await
-    .ok();
+    guard_protected_app(config, req.app.as_deref(), Some(&req.app_bundle_id))?;
+    let resolved_window = if req.pid.is_some()
+        || req.window_id.is_some()
+        || app_hint.is_some()
+        || req
+            .window_title
+            .as_deref()
+            .is_some_and(|t| !t.trim().is_empty())
+    {
+        Some(
+            resolve_target_window(
+                req.pid,
+                req.window_id,
+                app_hint,
+                req.window_title.as_deref(),
+                false,
+                session,
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
 
+    if let Some((pid, _)) = resolved_window {
+        guard_resolved_process(config, pid)?;
+    }
+
+    // The driver's run_script schema accepts no top-level pid/window_id.
+    // Bind only validated numeric IDs, never interpolated UI text or app names.
+    let program = match resolved_window {
+        Some((pid, wid)) => format!(
+            "const wiseTarget = Object.freeze({{pid:{pid},windowId:{wid}}});\nreturn await (async () => {{\n{script}\n}})();"
+        ),
+        None => script.to_owned(),
+    };
     let timeout_ms = req.timeout_ms.unwrap_or(20_000).clamp(1_000, 45_000);
     let mut args = Map::new();
-    args.insert("script".to_string(), json!(script));
+    args.insert("script".to_string(), Value::String(program));
     args.insert("timeout_ms".to_string(), json!(timeout_ms));
-    if let Some((pid, wid)) = resolved_window {
-        args.insert("pid".to_string(), json!(pid));
-        args.insert("window_id".to_string(), json!(wid));
-    }
 
     let res = call_cua_tool_with_session(
         "run_script",
@@ -2339,6 +2847,8 @@ fn strip_volatile_state_fields(value: &mut Value) {
                 "image_base64",
                 "screenshot_base64",
                 "snapshot_id",
+                "since",
+                "invalidated_snapshot_ids",
                 "capture_id",
                 "timestamp",
                 "captured_at",
@@ -2348,6 +2858,10 @@ fn strip_volatile_state_fields(value: &mut Value) {
                 "sequence",
             ] {
                 map.remove(key);
+            }
+            if map.get("since_status").and_then(Value::as_str) == Some("no_change") {
+                // Human-readable diff embeds changing snapshot IDs twice.
+                map.remove("tree_diff");
             }
             for v in map.values_mut() {
                 strip_volatile_state_fields(v);
@@ -2386,6 +2900,14 @@ pub fn decode_image_dimensions_from_base64(raw_b64: &str) -> Option<(u32, u32)> 
     };
     if cleaned.is_empty() {
         return None;
+    }
+    // IHDR fits in the first 32 base64 characters even for multi-MB Retina captures.
+    if let Some(header) = cleaned.get(..32).filter(|v| v.starts_with("iVBORw0K")) {
+        let mut bytes = [0u8; 24];
+        base64::engine::general_purpose::STANDARD
+            .decode_slice(header, &mut bytes)
+            .ok()?;
+        return decode_image_dimensions_from_bytes(&bytes);
     }
     let bytes = base64::engine::general_purpose::STANDARD.decode(cleaned).ok()?;
     decode_image_dimensions_from_bytes(&bytes)
@@ -2443,7 +2965,13 @@ pub fn decode_image_dimensions_from_bytes(bytes: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
-fn extract_screenshot_and_size(value: &Value) -> Option<(String, u32, u32)> {
+fn replace_with_valid_capture(snapshot: &mut Value, fresh: Value) {
+    if extract_screenshot_and_size(&fresh).is_some() {
+        *snapshot = fresh;
+    }
+}
+
+fn extract_screenshot_and_size(value: &Value) -> Option<(&str, u32, u32)> {
     let root = value.get("structuredContent").unwrap_or(value);
     let b64 = root
         .get("screenshot")
@@ -2452,150 +2980,52 @@ fn extract_screenshot_and_size(value: &Value) -> Option<(String, u32, u32)> {
         .or_else(|| root.get("image"))
         .or_else(|| value.get("screenshot"))
         .and_then(Value::as_str)?
-        .trim()
-        .to_string();
-    if b64.is_empty() {
+        .trim();
+    if b64.is_empty() || frame_drifted(value) {
         return None;
     }
-    if let Some((w, h)) = decode_image_dimensions_from_base64(&b64) {
+    if let Some((w, h)) = decode_image_dimensions_from_base64(b64) {
         return Some((b64, w, h));
     }
-    let width = root
-        .get("screenshot_width")
-        .or_else(|| root.get("image_width"))
-        .or_else(|| root.get("width"))
-        .or_else(|| root.pointer("/bounds/width"))
-        .and_then(Value::as_u64)
-        .unwrap_or(1440) as u32;
-    let height = root
-        .get("screenshot_height")
-        .or_else(|| root.get("image_height"))
-        .or_else(|| root.get("height"))
-        .or_else(|| root.pointer("/bounds/height"))
-        .and_then(Value::as_u64)
-        .unwrap_or(900) as u32;
-    Some((b64, width, height))
+    // Never project through a guessed display size or logical macOS window bounds.
+    let dimension = |key: &str, alias: &str| {
+        root.get(key)
+            .or_else(|| root.get(alias))?
+            .as_u64()?
+            .try_into()
+            .ok()
+            .filter(|v: &u32| *v > 0)
+    };
+    Some((
+        b64,
+        dimension("screenshot_width", "image_width")?,
+        dimension("screenshot_height", "image_height")?,
+    ))
 }
 
-fn normalize_ocr_label(raw: &str) -> String {
-    raw.trim()
-        .trim_end_matches(|c: char| matches!(c, '.' | '…' | ':' | '：' | ' ' | '\t'))
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .flat_map(char::to_lowercase)
-        .collect()
-}
-
-fn char_bigram_similarity(a: &str, b: &str) -> f32 {
-    let ca: Vec<char> = a.chars().collect();
-    let cb: Vec<char> = b.chars().collect();
-    if ca.len() < 3 || cb.len() < 3 {
-        return 0.0;
-    }
-    let bigrams_a: Vec<(char, char)> = ca.windows(2).map(|w| (w[0], w[1])).collect();
-    let bigrams_b: Vec<(char, char)> = cb.windows(2).map(|w| (w[0], w[1])).collect();
-    let mut hits = 0usize;
-    let mut used = vec![false; bigrams_b.len()];
-    for pair in &bigrams_a {
-        if let Some(pos) = bigrams_b
-            .iter()
-            .enumerate()
-            .position(|(idx, p)| !used[idx] && p == pair)
-        {
-            used[pos] = true;
-            hits += 1;
+pub(super) fn normalize_ocr_label(raw: &str) -> String {
+    let label = raw.trim().trim_end_matches(['.', '…', ':', '：', ' ', '\t']);
+    let mut normalized = String::with_capacity(label.len());
+    for c in label.chars() {
+        if c.is_ascii() {
+            // char::is_whitespace also includes ASCII vertical tab.
+            if !c.is_ascii_whitespace() && c != '\x0b' {
+                normalized.push(c.to_ascii_lowercase());
+            }
+        } else if !c.is_whitespace() {
+            normalized.extend(c.to_lowercase());
         }
     }
-    let denom = bigrams_a.len() + bigrams_b.len();
-    if denom == 0 {
-        0.0
-    } else {
-        (2.0 * hits as f32) / (denom as f32)
-    }
+    normalized
 }
 
-/// Matches a target label against Apple Vision / `parse_visual_regions` output with whitespace/punctuation
-/// normalization, tightest-length + confidence ranking, bigram fuzzy fallback, and `nth` match selection.
+/// Candidate retrieval only. Automatic clicks use visual_click_point.
 pub fn match_visual_region_center_nth(
     regions_payload: &Value,
     target: &str,
     nth: usize,
 ) -> Option<(i64, i64, String)> {
-    let needle_raw = target.trim().to_ascii_lowercase();
-    let needle = normalize_ocr_label(target);
-    if needle.is_empty() {
-        return None;
-    }
-    let regions = regions_payload
-        .get("regions")
-        .or_else(|| regions_payload.pointer("/structuredContent/regions"))
-        .or_else(|| regions_payload.as_array().map(|_| regions_payload))
-        .and_then(Value::as_array)?;
-
-    let needle_len = needle.chars().count() as isize;
-    // Tuple: (tier, neg_length_delta, confidence_milli, original_order, x, y, label)
-    let mut candidates: Vec<(i32, isize, i32, usize, i64, i64, String)> = Vec::new();
-    for (idx, r) in regions.iter().enumerate() {
-        let label = r
-            .get("text")
-            .or_else(|| r.get("label"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim();
-        if label.is_empty() {
-            continue;
-        }
-        let lower_raw = label.to_ascii_lowercase();
-        let norm = normalize_ocr_label(label);
-        if norm.is_empty() {
-            continue;
-        }
-        let tier = if lower_raw == needle_raw || norm == needle {
-            4
-        } else if norm.contains(&needle) {
-            3
-        } else if needle.contains(&norm) && norm.chars().count() >= 2 {
-            2
-        } else if char_bigram_similarity(&norm, &needle) >= 0.70 {
-            1
-        } else {
-            0
-        };
-        if tier == 0 {
-            continue;
-        }
-        let Some(center) = extract_region_center(r) else {
-            continue;
-        };
-        let len_delta = (norm.chars().count() as isize - needle_len).abs();
-        let conf_milli = (r
-            .get("confidence")
-            .and_then(Value::as_f64)
-            .unwrap_or(0.5)
-            * 1000.0)
-            .round() as i32;
-        candidates.push((
-            tier,
-            -len_delta,
-            conf_milli,
-            idx,
-            center.0,
-            center.1,
-            label.to_string(),
-        ));
-    }
-    if candidates.is_empty() {
-        return None;
-    }
-    candidates.sort_by(|a, b| {
-        b.0.cmp(&a.0)
-            .then_with(|| b.1.cmp(&a.1))
-            .then_with(|| b.2.cmp(&a.2))
-            .then_with(|| a.3.cmp(&b.3))
-    });
-    candidates
-        .get(nth)
-        .map(|(_, _, _, _, x, y, label)| (*x, *y, label.clone()))
+    super::visual_match::Index::new(regions_payload).find(target, nth)
 }
 
 /// Matches a target label against `parse_visual_regions` output (Apple Vision system OCR / icon regions)
@@ -2605,20 +3035,13 @@ pub fn match_visual_region_center(regions_payload: &Value, target: &str) -> Opti
     match_visual_region_center_nth(regions_payload, target, 0)
 }
 
-fn extract_region_center(region: &Value) -> Option<(i64, i64)> {
-    if let (Some(cx), Some(cy)) = (
-        region
-            .pointer("/center/x")
-            .or_else(|| region.get("x"))
-            .and_then(Value::as_f64),
-        region
-            .pointer("/center/y")
-            .or_else(|| region.get("y"))
-            .and_then(Value::as_f64),
+pub(super) fn extract_region_center(region: &Value) -> Option<(i64, i64)> {
+    let center = &region["center"];
+    if let (Some(x), Some(y)) = (
+        center["x"].as_f64(),
+        center["y"].as_f64(),
     ) {
-        if region.get("width").is_none() && region.pointer("/bounds/width").is_none() {
-            return Some((cx.round() as i64, cy.round() as i64));
-        }
+        return Some((x.round() as i64, y.round() as i64));
     }
     let bounds = region.get("bounds").or_else(|| region.get("frame")).unwrap_or(region);
     let x = bounds.get("x").and_then(Value::as_f64)?;
@@ -2626,6 +3049,248 @@ fn extract_region_center(region: &Value) -> Option<(i64, i64)> {
     let w = bounds.get("width").and_then(Value::as_f64).unwrap_or(0.0);
     let h = bounds.get("height").and_then(Value::as_f64).unwrap_or(0.0);
     Some(((x + w * 0.5).round() as i64, (y + h * 0.5).round() as i64))
+}
+
+// Fuzzy matching is useful for suggesting candidates, but an automatic click
+// needs a complete label. In particular 保存 must not match 不保存.
+fn visual_click_point(
+    regions: &Value,
+    target: &str,
+    nth: Option<usize>,
+    width: u32,
+    height: u32,
+) -> Result<Option<(i64, i64, String)>, String> {
+    if regions["truncated"] == true {
+        return Err("识别结果不完整，无法确认同名目标，请先缩小定位范围。".into());
+    }
+    let needle = normalize_ocr_label(target);
+    if needle.is_empty() {
+        return Err("视觉点击目标不能为空".to_owned());
+    }
+    let Some(rows) = regions
+        .get("regions")
+        .or_else(|| regions.pointer("/structuredContent/regions"))
+        .unwrap_or(regions)
+        .as_array()
+    else {
+        return Ok(None);
+    };
+    let mut hits = Vec::new();
+    for row in rows {
+        let Some(label) = row
+            .get("text")
+            .or_else(|| row.get("label"))
+            .and_then(Value::as_str)
+        else {
+            continue;
+        };
+        if normalize_ocr_label(label) != needle {
+            continue;
+        }
+        let Some((x, y)) = extract_region_center(row) else {
+            continue;
+        };
+        if !(0..i64::from(width)).contains(&x) || !(0..i64::from(height)).contains(&y) {
+            return Err("视觉定位超出截图边界，请重新检查窗口".to_owned());
+        }
+        hits.push((x, y, label, row.get("confidence").and_then(Value::as_f64)));
+    }
+    if hits.len() > 1 && nth.is_none() {
+        return Err(format!(
+            "发现 {} 个同名目标「{target}」，请检查画面并指定 nth（从 0 开始）",
+            hits.len()
+        ));
+    }
+    hits.sort_by_key(|(x, y, _, _)| (*y / 12, *x));
+    let Some(&(x, y, label, confidence)) = hits.get(nth.unwrap_or(0)) else {
+        return Ok(None);
+    };
+    if confidence.is_some_and(|c| c < 0.5) {
+        return Err("视觉目标置信度不足，请放大核对后再操作".to_owned());
+    }
+    Ok(Some((x, y, label.to_owned())))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LocateManyRequest {
+    pub targets: Vec<String>,
+    pub pid: Option<i64>,
+    #[serde(alias = "window_id")]
+    pub window_id: Option<i64>,
+    pub app: Option<String>,
+    #[serde(alias = "window_title")]
+    pub window_title: Option<String>,
+    #[serde(default, alias = "use_local_model")]
+    pub use_local_model: bool,
+    #[serde(default, alias = "include_screenshot")]
+    pub include_screenshot: bool,
+}
+
+/// One immutable observation per call. Never feed its candidates to an
+/// automatic click or mix coordinates from separately captured windows.
+pub async fn desktop_locate_many(
+    config: &ComputerUseConfig,
+    req: &LocateManyRequest,
+    session: Option<&str>,
+) -> Result<Value, String> {
+    if !(1..=32).contains(&req.targets.len())
+        || req
+            .targets
+            .iter()
+            .any(|s| s.trim().is_empty() || s.chars().count() > 512 || s.contains('\0'))
+    {
+        return Err("请提供 1 到 32 个非空定位目标，每项最多 512 个字符。".into());
+    }
+    if req.use_local_model {
+        if req.targets.len() > 6 {
+            return Err("本机模型每次最多定位 6 个目标。".into());
+        }
+        super::grounding::local_batch_endpoint(&config.grounding)?;
+    }
+    #[cfg(test)]
+    let timing = Instant::now();
+    #[cfg(target_os = "macos")]
+    if let Some(name) = req.targets.iter().find_map(|q| super::symbols::symbol_name(q)) {
+        super::symbols::prime(name);
+    }
+    let mut local = config.clone();
+    local.auto_visual_regions_on_empty_ax = false;
+    let snap = desktop_inspect(
+        &local,
+        &InspectRequest {
+            pid: req.pid,
+            window_id: req.window_id,
+            app: req.app.clone(),
+            window_title: req.window_title.clone(),
+            include_screenshot: true,
+            include_accessibility_tree: Some(true),
+            tree_format: Some("elements".into()),
+            max_elements: Some(super::semantic_point::LIMIT as u32),
+            session: session.map(str::to_owned),
+            ..Default::default()
+        },
+    )
+    .await?;
+    let cid = extract_capture_id(&snap).ok_or("当前窗口缺少截图标识，请重新检查窗口。")?;
+    let (pixels, width, height) =
+        extract_screenshot_and_size(&snap).ok_or("未取得有效截图及像素尺寸，请重新检查窗口。")?;
+    let controls = super::semantic_point::Controls::new(&snap, width, height);
+    let mut results: Vec<_> = req.targets.iter().map(|s| controls.resolve(s)).collect();
+    #[cfg(test)]
+    let screenshot_time = timing.elapsed();
+    let pending: Vec<_> = results
+        .iter()
+        .enumerate()
+        .filter_map(|(i, slot)| matches!(slot, Ok(None)).then_some(i))
+        .collect();
+    let unresolved: Vec<_> = pending.iter().map(|&i| req.targets[i].as_str()).collect();
+    // Start OCR immediately only if at least one target cannot be a glyph.
+    // Icon-only batches can still finish without ever initializing Vision.
+    let text_targets: Vec<_> = unresolved.iter().copied()
+        .filter(|q| !q.trim().starts_with("symbol:")).collect();
+    let recognize = || super::vision_ocr::locate_text(pixels, width, height, &text_targets);
+    // The live AX read and shape search share no data. Keep their indices
+    // in the same compact order and let exclusion win over a shape hit.
+    let check_disabled = async {
+        #[cfg(target_os = "macos")]
+        if config.native_ax_actions {
+            if let (Some(pid), Some(wid)) = (snap["resolvedPid"].as_i64(), snap["resolvedWindowId"].as_i64()) {
+                return super::native_ax::excluded((pid, wid), &unresolved).await;
+            }
+        }
+        0u32
+    };
+    let filtered_ocr = async {
+        let blocked = check_disabled.await;
+        let has_text = !req.use_local_model && unresolved.iter().enumerate().any(|(slot, text)| {
+            blocked & (1u32 << slot) == 0 && !text.trim().starts_with("symbol:")
+                && super::symbols::symbol_name(text).is_none()
+        });
+        let regions = if has_text { Some(recognize().await) } else { None };
+        (blocked, regions)
+    };
+    let ((blocked, early_ocr), shapes) = tokio::join!(
+        filtered_ocr,
+        super::symbols::locate(pixels, width, height, &unresolved),
+    );
+    #[cfg(test)]
+    if std::env::var_os("WISE_CU_PROFILE").is_some() {
+        println!("locate_many snapshot={screenshot_time:?}, matching={:?}", timing.elapsed()-screenshot_time);
+    }
+    for (slot, (i, icon)) in pending.into_iter().zip(shapes).enumerate() {
+        results[i] = if blocked & (1u32 << slot) != 0 {
+            Err("原生控件已禁用、受保护或被对话框遮挡。")
+        } else {
+            Ok(icon)
+        };
+    }
+    let mut ocr_failed = false;
+    let remaining: Vec<_> = results
+        .iter()
+        .zip(&req.targets)
+        .enumerate()
+        .filter_map(|(i, (point, text))| {
+            (matches!(point, Ok(None)) && !text.trim().starts_with("symbol:")).then_some(i)
+        })
+        .collect();
+    let needs_ocr = !req.use_local_model && !remaining.is_empty();
+    let model_requested = req.use_local_model && !remaining.is_empty();
+    if model_requested {
+        let queries: Vec<_> = remaining.iter().map(|&i| req.targets[i].as_str()).collect();
+        let points = super::grounding::locate_local_batch(
+            &config.grounding,
+            pixels,
+            &queries,
+            width,
+            height,
+        )
+        .await?;
+        for (index, point) in remaining.iter().zip(points) {
+            results[*index] = Ok(point);
+        }
+    }
+    if needs_ocr {
+        let regions = match early_ocr {
+            Some(regions) => regions,
+            None => recognize().await,
+        };
+        if let Ok(regions) = regions {
+            let index = super::visual_match::Proposals::new(&regions);
+            let queries: Vec<_> = remaining.iter().map(|&i| req.targets[i].as_str()).collect();
+            let points = index.locate(pixels, width, height, &queries).await;
+            for (i, point) in remaining.into_iter().zip(points) {
+                if let Some((x, y, text, engine)) = point {
+                    if (0..i64::from(width)).contains(&x) && (0..i64::from(height)).contains(&y) {
+                        results[i] = Ok(Some(json!({"x":x, "y":y, "matchedText":text,
+                            "engine":engine, "requiresVerification":true})));
+                    }
+                }
+            }
+        } else {
+            ocr_failed = true;
+        }
+    }
+    let count = results.iter().filter(|p| matches!(p, Ok(Some(_)))).count();
+    let entries: Vec<_> = req
+        .targets
+        .iter()
+        .zip(results)
+        .map(|(target, result)| match result {
+            Ok(point) => json!({"target":target,"candidate":point}),
+            Err(reason) => json!({"target":target,"candidate":null,"reason":reason}),
+        })
+        .collect();
+    let mut out = json!({
+        "captureId":cid, "imageWidth":width, "imageHeight":height,
+        "resolvedPid":snap["resolvedPid"], "resolvedWindowId":snap["resolvedWindowId"],
+        "ocrRequested":needs_ocr, "ocrFailed":ocr_failed, "modelRequested":model_requested, "matchedCount":count, "results":entries,
+        "requiresVerification":true
+    });
+    if req.include_screenshot {
+        out["screenshot"] = Value::String(pixels.to_owned());
+    }
+    Ok(out)
 }
 
 pub async fn locate_visual_in_window(
@@ -2637,52 +3302,163 @@ pub async fn locate_visual_in_window(
     target: &str,
     nth: Option<usize>,
     session: Option<&str>,
+    include_screenshot: bool,
 ) -> Result<Value, String> {
+    locate_visual_target(
+        config,
+        pid,
+        window_id,
+        app,
+        window_title,
+        target,
+        nth,
+        session,
+        VisualPurpose::Locate { include_screenshot },
+    )
+    .await
+}
+
+#[derive(Clone, Copy)]
+enum VisualPurpose {
+    Locate { include_screenshot: bool },
+    Click,
+}
+
+async fn locate_visual_target(
+    config: &ComputerUseConfig,
+    pid: Option<i64>,
+    window_id: Option<i64>,
+    app: Option<&str>,
+    window_title: Option<&str>,
+    target: &str,
+    nth: Option<usize>,
+    session: Option<&str>,
+    purpose: VisualPurpose,
+) -> Result<Value, String> {
+    let for_click = matches!(purpose, VisualPurpose::Click);
     guard_protected_app(config, app, None)?;
     let (resolved_pid, resolved_wid) =
         resolve_target_window(pid, window_id, app, window_title, false, session).await?;
     let match_index = nth.unwrap_or(0);
 
-    // Prefer native in-process macOS Apple Vision OCR whenever external VLM grounding is disabled.
-    if config.grounding.provider == GroundingProvider::Disabled {
-        let snap = call_cua_tool_with_session(
-            "get_window_state",
-            &json!({
-                "pid": resolved_pid,
-                "window_id": resolved_wid,
-                "include_screenshot": true,
-                "include_accessibility_tree": false,
-                "max_dimension": 1280,
-            }),
-            session,
-            CUA_CALL_TIMEOUT_SECS,
-        )
-        .await?;
-        let cid = extract_capture_id(&snap);
-        if let Some(ref c) = cid {
-            remember_window_capture_id(session, resolved_pid, resolved_wid, c);
+    let simple_label = target.split_whitespace().count() <= 3 && target.chars().count() <= 24;
+    // In a locate request use AX and pixels from one capture. Explicit
+    // visual_click still requires the existing visual match and safety checks.
+    let hint = super::visual_match::label_hint(target);
+    let use_ax = nth.is_none() && (simple_label ||
+        (hint != target && hint.split_whitespace().count() <= 5 && hint.chars().count() <= 64));
+    #[cfg(target_os = "macos")]
+    if !for_click && nth.is_none() {
+        if let Some(name) = super::symbols::symbol_name(target) {
+            super::symbols::prime(name);
         }
-        if let Some((img_b64, width, height)) = extract_screenshot_and_size(&snap) {
-            if let Ok(regions) =
-                recognize_text_regions_from_base64(&img_b64, width, height, 120, 0.25).await
-            {
-                if let Some((x, y, matched)) =
-                    match_visual_region_center_nth(&regions, target, match_index)
-                {
-                    return Ok(json!({
-                        "x": x,
-                        "y": y,
-                        "imageWidth": width,
-                        "imageHeight": height,
-                        "matchedText": matched,
-                        "captureId": cid,
-                        "resolvedPid": resolved_pid,
-                        "resolvedWindowId": resolved_wid,
-                        "engine": "apple_vision_native",
-                    }));
-                }
+    }
+    let mut capture_config = config.clone();
+    capture_config.auto_visual_regions_on_empty_ax = false;
+    // Always bind the result to a fresh frame, even on a recognition cache
+    // hit. If a label is explicit, try local recognition before a model round trip.
+    let snap = desktop_inspect(
+        &capture_config,
+        &InspectRequest {
+            pid: Some(resolved_pid),
+            window_id: Some(resolved_wid),
+            include_screenshot: true,
+            include_accessibility_tree: Some(use_ax),
+            tree_format: use_ax.then(|| "elements".into()),
+            max_elements: use_ax.then_some(super::semantic_point::LIMIT as u32),
+            session: session.map(str::to_owned),
+            ..Default::default()
+        },
+    ).await?;
+    let cid = extract_capture_id(&snap);
+    let (img_b64, width, height) = extract_screenshot_and_size(&snap)
+        .ok_or_else(|| "未取得有效截图及像素尺寸，请重新检查窗口。".to_owned())?;
+    if for_click && cid.is_none() {
+        return Err("视觉点击缺少 capture_id，请重新截图。".to_owned());
+    }
+    // The caller can verify the exact frame used by either locator without
+    // recapturing a window that may have moved. No pixels by default.
+    let reply = |mut value: Value| {
+        if matches!(purpose, VisualPurpose::Locate { include_screenshot: true }) {
+            value["screenshot"] = Value::String(img_b64.to_owned());
+        }
+        Ok(value)
+    };
+    let local_only = config.grounding.provider == GroundingProvider::Disabled;
+    if use_ax && cid.is_some() {
+        let controls = super::semantic_point::Controls::new(&snap, width, height);
+        let point = if for_click { controls.literal(target) } else { controls.resolve(target) }?;
+        #[cfg(target_os = "macos")]
+        if config.native_ax_actions && point.is_none()
+            && super::native_ax::excluded((resolved_pid, resolved_wid), &[target]).await != 0
+        {
+            return Err("原生控件已禁用、受保护或被对话框遮挡。".into());
+        }
+        if let Some(mut point) = point.filter(|_| !for_click) {
+            point["captureId"] = json!(cid);
+            point["resolvedPid"] = json!(resolved_pid);
+            point["resolvedWindowId"] = json!(resolved_wid);
+            return reply(point);
+        }
+    }
+    // Never send a shape prediction through visual_click. If multiple
+    // symbols fit, return no match and let the caller inspect the frame.
+    if !for_click && nth.is_none() && cid.is_some() {
+        let mut points = super::symbols::locate(img_b64, width, height, &[target]).await;
+        if let Some(Some(mut point)) = points.pop() {
+            point["captureId"] = json!(cid);
+            point["resolvedPid"] = json!(resolved_pid);
+            point["resolvedWindowId"] = json!(resolved_wid);
+            return reply(point);
+        }
+        if target.trim().starts_with("symbol:") {
+            return Err("未定位到唯一可信的系统图标，请检查截图或缩小范围。".into());
+        }
+    }
+    let choose = |regions: &Value| {
+        if for_click || !local_only {
+            visual_click_point(regions, target, nth, width, height)
+        } else {
+            Ok(match_visual_region_center_nth(regions, target, match_index))
+        }
+    };
+    if local_only || (config.auto_visual_regions_on_empty_ax && simple_label) {
+        let proposals = !for_click && local_only && nth.is_none();
+        let regions = if proposals {
+            super::vision_ocr::locate_text(img_b64, width, height, &[target]).await
+        } else {
+            recognize_text_regions_from_base64(img_b64, width, height, 1024, if for_click { 0.0 } else { 0.25 }).await
+        };
+        if let Ok(regions) = regions {
+            let found = if proposals {
+                super::visual_match::Proposals::new(&regions)
+                    .locate(img_b64, width, height, &[target]).await.pop().flatten()
+            } else {
+                choose(&regions)?.map(|(x, y, text)| (x, y, text, &regions["engine"]))
+            };
+            if let Some((x, y, matched, engine)) = found {
+                return reply(json!({
+                    "x": x,
+                    "y": y,
+                    "imageWidth": width,
+                    "imageHeight": height,
+                    "matchedText": matched,
+                    "captureId": cid,
+                    "resolvedPid": resolved_pid,
+                    "resolvedWindowId": resolved_wid,
+                    "engine": engine,
+                    "requiresVerification": !for_click && (engine == "apple_vision_preview" || engine == "apple_vision_latin"
+                        || engine == "control_geometry"
+                        || (proposals && (engine == "tesseract_local" || engine == "tesseract_han"))
+                        || !matches!(
+                            visual_click_point(&regions, target, nth, width, height),
+                            Ok(Some((px, py, _))) if (px, py) == (x, y)
+                        )),
+                }));
             }
         }
+    }
+    if local_only {
         if !PARSE_VISUAL_REGIONS_UNAVAILABLE.load(Ordering::Relaxed) {
             if let Some(capture_id) = cid {
                 match call_cua_tool_with_session(
@@ -2697,10 +3473,8 @@ pub async fn locate_visual_in_window(
                 .await
                 {
                     Ok(regions) => {
-                        if let Some((x, y, matched)) =
-                            match_visual_region_center_nth(&regions, target, match_index)
-                        {
-                            return Ok(json!({
+                        if let Some((x, y, matched)) = choose(&regions)? {
+                            return reply(json!({
                                 "x": x,
                                 "y": y,
                                 "matchedText": matched,
@@ -2708,6 +3482,7 @@ pub async fn locate_visual_in_window(
                                 "resolvedPid": resolved_pid,
                                 "resolvedWindowId": resolved_wid,
                                 "engine": "cua_parse_visual_regions",
+                                "requiresVerification": !for_click,
                             }));
                         }
                     }
@@ -2723,26 +3498,20 @@ pub async fn locate_visual_in_window(
         ));
     }
 
-    let snap = desktop_inspect(
-        config,
-        &InspectRequest {
-            pid: Some(resolved_pid),
-            window_id: Some(resolved_wid),
-            include_screenshot: true,
-            include_accessibility_tree: Some(false),
-            session: session.map(str::to_string),
-            ..InspectRequest::default()
-        },
-    )
-    .await?;
-    let cid = extract_capture_id(&snap);
-    if let Some(ref c) = cid {
-        remember_window_capture_id(session, resolved_pid, resolved_wid, c);
-    }
-    let (img_b64, width, height) = extract_screenshot_and_size(&snap)
-        .ok_or_else(|| "get_window_state 未返回窗口截图，无法执行视觉定位。".to_string())?;
-    let point = locate_element_visual(&config.grounding, &img_b64, target, width, height).await?;
-    Ok(json!({
+    let indexed_target = nth.map(|n| {
+        format!(
+            "{target} (match number {} in reading order)",
+            n.saturating_add(1)
+        )
+    });
+    let query = indexed_target.as_deref().unwrap_or(target);
+    let point = if for_click {
+        super::grounding::locate_for_click(&config.grounding, img_b64, query, width, height).await?
+    } else {
+        locate_element_visual(&config.grounding, img_b64, query, width, height).await?
+    };
+    reply(json!({
+        "requiresVerification": point.requires_verification,
         "x": point.x,
         "y": point.y,
         "width": width,
@@ -2771,22 +3540,22 @@ pub fn normalize_scroll_params(
     }
     let rx = dx.unwrap_or(0);
     let ry = dy.unwrap_or(0);
-    if ry.abs() >= rx.abs() {
+    if ry.saturating_abs() >= rx.saturating_abs() {
         let dir = if ry < 0 { "up" } else { "down" };
         let notches = if ry == 0 {
             amount.unwrap_or(3)
-        } else if ry.abs() > 50 {
-            (ry.abs() / 80).max(1)
+        } else if ry.saturating_abs() > 50 {
+            (ry.saturating_abs() / 80).max(1)
         } else {
-            ry.abs()
+            ry.saturating_abs()
         };
         (dir.to_string(), notches.clamp(1, 50))
     } else {
         let dir = if rx < 0 { "left" } else { "right" };
-        let notches = if rx.abs() > 50 {
-            (rx.abs() / 80).max(1)
+        let notches = if rx.saturating_abs() > 50 {
+            (rx.saturating_abs() / 80).max(1)
         } else {
-            rx.abs()
+            rx.saturating_abs()
         };
         (dir.to_string(), notches.clamp(1, 50))
     }
@@ -2795,7 +3564,9 @@ pub fn normalize_scroll_params(
 fn can_compile_into_run_steps(step: &BatchStep) -> bool {
     !matches!(
         step,
-        BatchStep::InvokeMenu { .. }
+        BatchStep::SetChecked(_)
+            | BatchStep::ScrollTo(_)
+            | BatchStep::InvokeMenu { .. }
             | BatchStep::Sleep { .. }
             | BatchStep::VisualClick { .. }
             | BatchStep::Paste { .. }
@@ -2837,6 +3608,17 @@ fn apply_semantic_or_token_target(
     Err("步骤缺少定位目标：请提供 elementToken、(role + name) 或 (x, y)".to_string())
 }
 
+// Tools without a native capture_id parameter still have to use the
+// caller's current window and session, never silently substitute another frame.
+fn validate_current_capture(explicit: Option<&str>, cached: Option<&str>) -> Result<(), String> {
+    if let Some(id) = explicit.map(str::trim).filter(|id| !id.is_empty()) {
+        if Some(id) != cached {
+            return Err("来源截图不是该窗口当前截图，请重新截图定位。".to_owned());
+        }
+    }
+    Ok(())
+}
+
 fn attach_pixel_coord_context(
     args: &mut Map<String, Value>,
     from_zoom: bool,
@@ -2861,6 +3643,39 @@ fn attach_pixel_coord_context(
     }
 }
 
+// Use the same frame for coordinate validation and motion timing. A Retina
+// screenshot, a downsampled screenshot and a zoom can represent the same
+// physical gesture using very different numbers of pixels.
+fn drag_distance(
+    from: [f64; 2],
+    to: [f64; 2],
+    size: Option<CaptureSize>,
+    zoom: Option<ZoomProjection>,
+    from_zoom: bool,
+) -> Result<f64, String> {
+    let mut delta = [0.0; 2];
+    for axis in 0..2 {
+        let span = match (from_zoom, zoom, size) {
+            (true, Some(crop), _) => Some(crop.output[axis] as f64),
+            (false, _, Some(frame)) => Some(f64::from(frame.image[axis])),
+            _ => None,
+        };
+        for point in [from[axis], to[axis]] {
+            if !point.is_finite() || point < 0.0 || span.is_some_and(|limit| point >= limit) {
+                return Err("拖拽起点或终点超出当前截图范围，请重新定位。".into());
+            }
+        }
+        let mut distance = to[axis] - from[axis];
+        if let (Some(frame), Some(span)) = (size, span) {
+            let image = f64::from(frame.image[axis]);
+            let extent = zoom.filter(|_| from_zoom).map_or(image, |crop| crop.extent[axis]);
+            distance *= extent / span * (frame.logical[axis] / image);
+        }
+        delta[axis] = distance;
+    }
+    Ok(delta[0].hypot(delta[1]))
+}
+
 /// Compiles a slice of `BatchStep`s into a single native `cua-driver run_steps` JSON payload.
 /// Returns `(payload_value, source_step_indices_for_each_emitted_run_step)`.
 pub fn compile_run_steps_segment(
@@ -2872,10 +3687,18 @@ pub fn compile_run_steps_segment(
 ) -> Result<(Value, Vec<(usize, String)>), String> {
     let mut out_steps: Vec<Value> = Vec::with_capacity(segment.len() + 2);
     let mut mapping: Vec<(usize, String)> = Vec::with_capacity(segment.len() + 2);
-    let cached_cid = resolved_window
-        .and_then(|(pid, wid)| cached_window_capture_id(req.session.as_deref(), pid, wid));
+    let (cached_cid, frame_size, cached_zoom, invalid_frame) = resolved_window
+        .and_then(|(pid, wid)| {
+            let mut cache = window_cache();
+            let state = cache.get(&(effective_session(req.session.as_deref()), pid, wid))?;
+            Some((state.capture_id.clone(), state.capture_size, state.zoom, state.geometry_invalid))
+        })
+        .unwrap_or_default();
 
     for &(orig_idx, step) in segment {
+        if invalid_frame && pixel_source(step).is_some() {
+            return Err(FRAME_DRIFT.into());
+        }
         let label = step_action_label(step).to_string();
         match step {
             BatchStep::Click {
@@ -2890,6 +3713,8 @@ pub fn compile_run_steps_segment(
                 button,
                 clicks,
                 ax_action,
+                timeout_ms,
+                fallback_visual_target,
                 modifiers,
                 delivery_mode,
                 ..
@@ -2911,12 +3736,14 @@ pub fn compile_run_steps_segment(
                     args.insert("delivery_mode".to_string(), json!(dm));
                 }
 
-                let tool_name = if is_right {
+                let pixel_context =
+                    args.contains_key("capture_id") || args.contains_key("from_zoom");
+                let tool_name = if is_right && !pixel_context {
                     if !modifiers.is_empty() && x.is_some() && y.is_some() {
                         args.insert("modifier".to_string(), json!(modifiers));
                     }
                     "right_click"
-                } else if is_double {
+                } else if is_double && !pixel_context {
                     "double_click"
                 } else {
                     if let Some(btn) = button.as_deref().filter(|s| !s.trim().is_empty()) {
@@ -2934,7 +3761,19 @@ pub fn compile_run_steps_segment(
                     "click"
                 };
 
-                out_steps.push(json!({ "tool": tool_name, "args": Value::Object(args) }));
+                let semantic = args.contains_key("name") || args.contains_key("role");
+                let mut emitted = json!({ "tool": tool_name, "args": Value::Object(args) });
+                if semantic {
+                    let fast_fallback = config.micro_reflection
+                        && config.auto_visual_regions_on_empty_ax
+                        && fallback_visual_target
+                            .as_deref()
+                            .is_some_and(|t| !t.trim().is_empty());
+                    if let Some(ms) = timeout_ms.or(fast_fallback.then_some(450)) {
+                        emitted["timeout_ms"] = json!(ms.min(10_000));
+                    }
+                }
+                out_steps.push(emitted);
                 mapping.push((orig_idx, label));
             }
             BatchStep::DoubleClick {
@@ -2959,7 +3798,13 @@ pub fn compile_run_steps_segment(
                 if let Some(dm) = delivery_mode.as_deref().filter(|s| !s.trim().is_empty()) {
                     args.insert("delivery_mode".to_string(), json!(dm));
                 }
-                out_steps.push(json!({ "tool": "double_click", "args": Value::Object(args) }));
+                let tool = if args.contains_key("capture_id") || args.contains_key("from_zoom") {
+                    args.insert("count".into(), json!(2));
+                    "click"
+                } else {
+                    "double_click"
+                };
+                out_steps.push(json!({ "tool": tool, "args": Value::Object(args) }));
                 mapping.push((orig_idx, label));
             }
             BatchStep::TripleClick {
@@ -3010,7 +3855,13 @@ pub fn compile_run_steps_segment(
                 if let Some(dm) = delivery_mode.as_deref().filter(|s| !s.trim().is_empty()) {
                     args.insert("delivery_mode".to_string(), json!(dm));
                 }
-                out_steps.push(json!({ "tool": "right_click", "args": Value::Object(args) }));
+                let tool = if args.contains_key("capture_id") || args.contains_key("from_zoom") {
+                    args.insert("button".into(), json!("right"));
+                    "click"
+                } else {
+                    "right_click"
+                };
+                out_steps.push(json!({ "tool": tool, "args": Value::Object(args) }));
                 mapping.push((orig_idx, label));
             }
             BatchStep::SetValue {
@@ -3055,12 +3906,40 @@ pub fn compile_run_steps_segment(
                         *y,
                     )?;
                 }
-                attach_pixel_coord_context(
-                    &mut args,
-                    *from_zoom,
-                    capture_id.as_deref(),
-                    cached_cid.as_deref(),
-                );
+                // Native type_text(x, y) focuses and inserts in one background action.
+                // A separate pixel click can activate AppKit fields even in background
+                // mode. Project exact crops locally and let the driver handle others.
+                let coords = args
+                    .get("x")
+                    .and_then(Value::as_i64)
+                    .zip(args.get("y").and_then(Value::as_i64));
+                if coords.is_some() {
+                    validate_current_capture(capture_id.as_deref(), cached_cid.as_deref())?;
+                }
+                if let (true, Some((x, y))) = (*from_zoom, coords) {
+                    let zoom = resolved_window.and_then(|(p, w)| {
+                        let mut cache = window_cache();
+                        let state =
+                            cache.get(&(effective_session(req.session.as_deref()), p, w))?;
+                        (state.capture_id == cached_cid)
+                            .then_some(state.zoom)
+                            .flatten()
+                    });
+                    if let Some(projection) = zoom {
+                        let (px, py) = projection.project(x, y)?;
+                        args.insert("x".into(), json!(px));
+                        args.insert("y".into(), json!(py));
+                    } else {
+                        args.insert("from_zoom".into(), json!(true));
+                        if let Some(dm) = delivery_mode.as_deref().filter(|s| !s.trim().is_empty())
+                        {
+                            args.insert("delivery_mode".into(), json!(dm));
+                        }
+                        out_steps.push(json!({"tool":"click","args":Value::Object(args)}));
+                        mapping.push((orig_idx, "type_focus".into()));
+                        args = Map::new();
+                    }
+                }
                 args.insert("text".to_string(), json!(text));
                 if let Some(dm) = delivery_mode.as_deref().filter(|s| !s.trim().is_empty()) {
                     args.insert("delivery_mode".to_string(), json!(dm));
@@ -3177,6 +4056,7 @@ pub fn compile_run_steps_segment(
                 from_y,
                 to_x,
                 to_y,
+                from_zoom,
                 duration_ms,
                 capture_id,
                 delivery_mode,
@@ -3186,15 +4066,23 @@ pub fn compile_run_steps_segment(
                 args.insert("from_y".to_string(), json!(from_y));
                 args.insert("to_x".to_string(), json!(to_x));
                 args.insert("to_y".to_string(), json!(to_y));
-                if let Some(dur) = duration_ms {
-                    args.insert("duration_ms".to_string(), json!((*dur).min(10_000)));
+                validate_current_capture(capture_id.as_deref(), cached_cid.as_deref())?;
+                let distance = drag_distance(
+                    [*from_x, *from_y], [*to_x, *to_y], frame_size, cached_zoom, *from_zoom,
+                )?;
+                // Keep enough time for the target app to recognize a drag, then
+                // sample at roughly 90 Hz. Explicit long-press durations win.
+                let duration = duration_ms
+                    .unwrap_or_else(|| (145.0 + 0.22 * distance).round().clamp(160.0, 460.0) as u64)
+                    .min(10_000);
+                let samples = (duration * 90).div_ceil(1000).clamp(1, 200);
+                args.insert("duration_ms".to_string(), json!(duration));
+                args.insert("steps".to_string(), json!(samples));
+                // drag uses the latest window screenshot (or zoom) and rejects
+                // capture_id on 0.35. The caller's frame was checked locally.
+                if *from_zoom {
+                    args.insert("from_zoom".into(), json!(true));
                 }
-                attach_pixel_coord_context(
-                    &mut args,
-                    false,
-                    capture_id.as_deref(),
-                    cached_cid.as_deref(),
-                );
                 let dm = delivery_mode
                     .as_deref()
                     .filter(|s| !s.trim().is_empty())
@@ -3282,11 +4170,24 @@ pub fn compile_run_steps_segment(
                 out_steps.push(json!({ "expect": checks }));
                 mapping.push((orig_idx, label));
             }
-            BatchStep::InvokeMenu { .. }
+            BatchStep::SetChecked(_)
+            | BatchStep::ScrollTo(_)
+            | BatchStep::InvokeMenu { .. }
             | BatchStep::Sleep { .. }
             | BatchStep::VisualClick { .. }
             | BatchStep::Paste { .. } => {
                 return Err("内部错误：非 run_steps 步骤不应进入段编译器".to_string());
+            }
+        }
+    }
+
+    // The driver consumes a bound capture atomically. Catch reuse before
+    // committing a prefix that is guaranteed to leave the batch half done.
+    let mut used = std::collections::HashSet::new();
+    for step in &out_steps {
+        if let Some(cid) = step.pointer("/args/capture_id").and_then(Value::as_str) {
+            if !used.insert(cid) {
+                return Err("同一截图只能用于一次绑定点击。请合并为多击，或在下一次点击前重新截图。".into());
             }
         }
     }
@@ -3423,92 +4324,149 @@ fn parse_run_steps_response(
     let observe = root
         .get("observe")
         .or_else(|| root.get("observation"))
+        .filter(|v| v.is_object() && v.get("ok") != Some(&Value::Bool(false)))
+        .map(|v| v.get("state").unwrap_or(v))
+        .filter(|v| v.is_object())
         .cloned()
         .map(strip_screenshot_payload);
-
-    let top_ok = root.get("ok").and_then(Value::as_bool);
-    let top_error = root
-        .get("error")
-        .and_then(|e| e.as_str().map(str::to_string).or_else(|| Some(e.to_string())));
-
-    let mut outcomes = Vec::new();
-    let mut failure_msg: Option<String> = None;
-    let per_step_ms = if mapping.is_empty() {
-        0
-    } else {
-        (elapsed_ms / mapping.len() as u64).max(1)
-    };
-
-    if let Some(arr) = step_results {
-        for (pos, item) in arr.iter().enumerate() {
-            let Some(&(orig_idx, ref action)) = mapping.get(pos) else {
-                break;
+    let top_error = root.get("error").filter(|v| !v.is_null()).map(|v| {
+        v.as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| v.to_string())
+    });
+    let failed = root.get("failed_step").and_then(Value::as_u64);
+    let mut outcomes: Vec<BatchStepOutcome> = Vec::with_capacity(mapping.len());
+    let mut failure_msg = None;
+    let per_step_ms = elapsed_ms / step_results.map_or(mapping.len(), Vec::len).max(1) as u64;
+    for (pos, (index, action)) in mapping.iter().enumerate() {
+        let item = step_results.and_then(|arr| arr.get(pos));
+        let valid = item.is_some_and(|v| {
+            v.is_object()
+                && v.get("index")
+                    .is_none_or(|i| i.as_u64() == Some(pos as u64))
+        });
+        let ok = valid
+            && item.is_some_and(|v| v.get("error").is_none_or(Value::is_null))
+            && item.and_then(|v| v.get("ok")).and_then(Value::as_bool) == Some(true)
+            && failed != Some(pos as u64);
+        let mut detail = item
+            .and_then(|v| {
+                v.get("error")
+                    .filter(|e| !e.is_null())
+                    .or_else(|| v.get("message"))
+            })
+            .map(|v| {
+                v.as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| v.to_string())
+            });
+        if !ok {
+            let error = if !valid {
+                top_error.clone().unwrap_or_else(|| {
+                    format!("第 {} 步缺少有效执行回执，请核对窗口状态", index + 1)
+                })
+            } else {
+                detail
+                    .clone()
+                    .or_else(|| top_error.clone())
+                    .unwrap_or_else(|| format!("第 {} 步执行失败", index + 1))
             };
-            if action == "type_submit" && item.get("ok").and_then(Value::as_bool) != Some(false) {
-                continue;
+            detail = Some(error.clone());
+            failure_msg = Some(error);
+        }
+        let duration_ms = item
+            .and_then(|v| v.get("duration_ms"))
+            .and_then(Value::as_u64)
+            .unwrap_or(per_step_ms);
+        if action == "type_focus" && ok {
+            continue;
+        }
+        if action == "type_submit" {
+            // A failed Return must not count the preceding insertion as a completed
+            // source step, nor trigger a second insertion.
+            if let Some(prev) = outcomes.last_mut() {
+                prev.duration_ms += duration_ms;
+                prev.ok = ok;
+                if !ok {
+                    prev.detail = detail;
+                }
             }
-            let step_ok = item
-                .get("ok")
-                .and_then(Value::as_bool)
-                .unwrap_or_else(|| item.get("error").is_none());
-            let err_detail = item
-                .get("error")
-                .or_else(|| item.get("message"))
-                .and_then(|v| v.as_str().map(str::to_string).or_else(|| Some(v.to_string())));
+        } else {
             outcomes.push(BatchStepOutcome {
-                index: orig_idx,
-                action: if action == "type_submit" {
-                    "type".to_string()
+                index: *index,
+                action: if action == "type_focus" {
+                    "type".into()
                 } else {
                     action.clone()
                 },
-                ok: step_ok,
-                duration_ms: item
-                    .get("duration_ms")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(per_step_ms),
-                route_tier: "R3".to_string(),
+                ok,
+                duration_ms,
+                route_tier: "R3".to_owned(),
                 state_changed: None,
                 retried_with_visual: false,
                 auto_healed: false,
-                detail: err_detail.clone(),
+                detail,
             });
-            if !step_ok {
-                failure_msg = err_detail
-                    .or_else(|| top_error.clone())
-                    .or_else(|| Some(format!("第 {} 步执行失败", orig_idx + 1)));
-                break;
-            }
         }
-    } else {
-        let succeeded = top_ok.unwrap_or(top_error.is_none());
-        for &(orig_idx, ref action) in mapping {
-            if action == "type_submit" {
-                continue;
-            }
-            outcomes.push(BatchStepOutcome {
-                index: orig_idx,
-                action: action.clone(),
-                ok: succeeded,
-                duration_ms: per_step_ms,
-                route_tier: "R3".to_string(),
-                state_changed: None,
-                retried_with_visual: false,
-                auto_healed: false,
-                detail: if succeeded { None } else { top_error.clone() },
-            });
-            if !succeeded {
-                failure_msg = top_error.clone();
-                break;
-            }
+        if !ok {
+            break;
         }
     }
-
-    if failure_msg.is_none() && top_ok == Some(false) {
-        failure_msg = top_error.or_else(|| Some("run_steps 批量执行返回未通过状态".to_string()));
+    if failure_msg.is_none()
+        && (root.get("ok") == Some(&Value::Bool(false))
+            || failed.is_some()
+            || root
+                .get("executed")
+                .and_then(Value::as_u64)
+                .is_some_and(|n| n != mapping.len() as u64)
+            || root
+                .get("total")
+                .and_then(Value::as_u64)
+                .is_some_and(|n| n != mapping.len() as u64)
+            || top_error.is_some()
+            || step_results.is_some_and(|arr| arr.len() != mapping.len()))
+    {
+        failure_msg = Some(
+            top_error.unwrap_or_else(|| "run_steps 批量执行回执不一致，请核对窗口状态".to_owned()),
+        );
     }
-
     (outcomes, observe, failure_msg)
+}
+
+/// Only a confirmed failed action can be retried. Diagnostics on successful
+/// actions, observed document text, and failures in later checks are not commands.
+fn failed_action_hint(
+    raw: &Value,
+    mapping: &[(usize, String)],
+    allow_fg: bool,
+) -> Option<HealingHint> {
+    let root = raw.get("structuredContent").unwrap_or(raw);
+    let steps = root
+        .get("steps")
+        .or_else(|| root.get("results"))?
+        .as_array()?;
+    let (pos, step) = steps.iter().enumerate().find(|(_, s)| s["ok"] == false)?;
+    if step
+        .get("index")
+        .is_some_and(|v| v.as_u64() != Some(pos as u64))
+        || root
+            .get("failed_step")
+            .is_some_and(|v| v.as_u64() != Some(pos as u64))
+        || steps.len() != pos + 1
+        || steps[..pos].iter().enumerate().any(|(i, s)| {
+            s["ok"] != true
+                || s.get("index").is_some_and(|n| n.as_u64() != Some(i as u64))
+                || s.get("error").is_some_and(|e| !e.is_null())
+        })
+        || matches!(step["phase"].as_str(), Some("wait_for" | "expect"))
+        || matches!(
+            mapping.get(pos)?.1.as_str(),
+            "type_submit" | "wait_for" | "assert_state" | "paste_submit"
+        )
+    {
+        return None;
+    }
+    detect_healing_hint(Some(step), None, allow_fg)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3890,9 +4848,91 @@ pub fn build_healed_step(step: &BatchStep, hint: &HealingHint) -> Option<BatchSt
     build_healed_step_with_anchor(step, hint, None)
 }
 
+fn requires_change(step: &BatchStep) -> bool {
+    matches!(
+        step,
+        BatchStep::Click {
+            expect_change: true,
+            ..
+        }
+    )
+}
+
+// A named lookup can itself create snapshots. Pin the baseline before dispatch
+// instead of comparing against "latest", which can refer to the new state.
+async fn change_baseline(payload: &Value, session: Option<&str>) -> Result<String, String> {
+    if let Some(token) = payload
+        .pointer("/steps/0/args/element_token")
+        .and_then(Value::as_str)
+    {
+        // Taking another AX snapshot here would invalidate the token.
+        return token
+            .split_once(':')
+            .filter(|(id, _)| !id.is_empty())
+            .map(|(id, _)| id.to_owned())
+            .ok_or_else(|| "无法从元素标识获取变化检查的基准快照。".into());
+    }
+    let snapshot = call_cua_tool_with_session(
+        "get_window_state",
+        &json!({"pid":payload["pid"],"window_id":payload["window_id"],"include_screenshot":false}),
+        session,
+        CUA_CALL_TIMEOUT_SECS,
+    )
+    .await?;
+    snapshot["snapshot_id"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| "无法取得变化检查的基准快照，未点击。".into())
+}
+
+fn observed_change(state: &Value, baseline: &str) -> Option<bool> {
+    if state["since"].as_str() != Some(baseline) {
+        return None;
+    }
+    match state["since_status"].as_str() {
+        Some("no_change") => Some(false),
+        Some("too_much_changed") => Some(true),
+        _ => {
+            let counts = &state["diff_counts"];
+            Some(
+                counts["added"].as_u64()? > 0
+                    || counts["changed"].as_u64()? > 0
+                    || counts["removed"].as_u64()? > 0,
+            )
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn background_request(req: &BatchActionRequest, config: &ComputerUseConfig) -> bool {
+    if !config.native_ax_actions
+        || req
+            .foreground_fallback
+            .unwrap_or(config.allow_foreground_fallback)
+    {
+        return false;
+    }
+    req.steps.iter().all(|step| match step {
+        BatchStep::Click { delivery_mode, .. }
+        | BatchStep::DoubleClick { delivery_mode, .. }
+        | BatchStep::TripleClick { delivery_mode, .. }
+        | BatchStep::RightClick { delivery_mode, .. }
+        | BatchStep::Type { delivery_mode, .. }
+        | BatchStep::Paste { delivery_mode, .. }
+        | BatchStep::Press { delivery_mode, .. }
+        | BatchStep::Hotkey { delivery_mode, .. }
+        | BatchStep::Scroll { delivery_mode, .. }
+        | BatchStep::Drag { delivery_mode, .. } => !delivery_mode
+            .as_deref()
+            .is_some_and(|m| m.trim().eq_ignore_ascii_case("foreground")),
+        _ => true,
+    })
+}
+
 /// Executes a Code-as-Action batch sequence with native `cua-driver run_steps` compilation,
 /// automatic window resolution, Rust-side L3 multi-step self-healing (with snapshot element anchor
-/// cache + transient UI settle + Apple Vision OCR fallback), hoisted clipboard transactions,
+/// cache + driver-side target waits + Apple Vision OCR fallback), hoisted clipboard transactions,
 /// stuck detection, and S4 telemetry.
 pub async fn execute_act_batch(
     db: &WiseDb,
@@ -3905,7 +4945,15 @@ pub async fn execute_act_batch(
     if req.steps.len() > MAX_BATCH_STEPS {
         return Err(format!("单次批量动作最多支持 {MAX_BATCH_STEPS} 步。"));
     }
+    super::control::check()?;
     guard_batch_safety(config, &req)?;
+    validate_pixel_order(&req.steps)?;
+    if config.auto_visual_regions_on_empty_ax
+        && config.grounding.provider == GroundingProvider::Disabled
+        && !matches!(req.steps.first(), Some(BatchStep::VisualClick { .. }))
+    {
+        warm_local_vision();
+    }
 
     let started = Instant::now();
     let session = req.session.as_deref();
@@ -3922,7 +4970,17 @@ pub async fn execute_act_batch(
             }
         });
 
-    let mut resolved_window = resolve_target_window(
+    // Retain driver ownership of mixed coordinate/semantic sequences.
+    #[cfg(target_os = "macos")]
+    let allow_native = config.native_ax_actions
+        && req.delay_ms.unwrap_or(0) == 0
+        && !req.steps.iter().any(|step| pixel_source(step).is_some());
+    // Overlap read-only system initialization with target resolution.
+    #[cfg(target_os = "macos")]
+    if allow_native {
+        super::native_ax::warm();
+    }
+    let initial_window = resolve_target_window(
         req.pid,
         req.window_id,
         app_hint,
@@ -3930,8 +4988,41 @@ pub async fn execute_act_batch(
         false,
         session,
     )
-    .await
-    .ok();
+    .await?;
+    guard_resolved_process(config, initial_window.0)?;
+    for source in req.steps.iter().filter_map(pixel_source) {
+        check_frame(session, initial_window, source)?;
+    }
+    let mut resolved_window = Some(initial_window);
+    if config.safety_guard_enabled && !req.confirm_high_risk {
+        for (idx, step) in req.steps.iter().enumerate() {
+            if let Some(anchor) = extract_step_element_token(step).and_then(|token| {
+                lookup_element_anchor(session, initial_window.0, initial_window.1, token)
+            }) {
+                if let Some(label) = anchor.name {
+                    crate::computer_use::safety::guard_click_label(step, &label, idx)?;
+                }
+            }
+        }
+    }
+
+    let interruptible = super::control::current().is_some();
+    if interruptible && req.steps.len() > 1 {
+        // Preflight across dispatch boundaries so invalid suffixes and
+        // repeated single-use captures cannot commit a partial prefix.
+        let refs: Vec<_> = req.steps.iter().enumerate()
+            .filter(|(_, step)| can_compile_into_run_steps(step)).collect();
+        compile_run_steps_segment(&req, resolved_window, &refs, config, false)?;
+    }
+
+    #[cfg(target_os = "macos")]
+    if interruptible && background_request(&req, config)
+        && req.steps.iter().any(|s| !matches!(s, BatchStep::WaitFor { .. } | BatchStep::AssertState { .. } | BatchStep::Sleep { .. }))
+    {
+        if let Ok(pid) = i32::try_from(initial_window.0) {
+            super::control::watch_background(vec![pid]).await?;
+        }
+    }
 
     // Hoist clipboard backup once across the entire batch when any `Paste` requests restoration,
     // avoiding N redundant backup/sleep/restore cycles in multi-field Chinese/code form fills.
@@ -3968,9 +5059,37 @@ pub async fn execute_act_batch(
 
     let mut cursor = 0usize;
     while cursor < total_steps {
+        if let Err(err) = super::control::check() {
+            last_error = Some(err);
+            break;
+        }
         if can_compile_into_run_steps(&req.steps[cursor]) {
             let seg_start = cursor;
+            let expect_change = requires_change(&req.steps[cursor]);
+            // type + Return emits two driver steps. Never split that source action.
+            let mut emitted = 0;
             while cursor < total_steps && can_compile_into_run_steps(&req.steps[cursor]) {
+                // The driver cannot retract an RPC. Bundle read-only checks
+                // with a write, but never queue another write behind it or
+                // behind a potentially long wait inside the same RPC.
+                if interruptible && cursor > seg_start
+                    && !matches!(req.steps[cursor], BatchStep::WaitFor { .. } | BatchStep::AssertState { .. })
+                {
+                    break;
+                }
+                // Only opt-in change checks need an isolated before/after pair.
+                if cursor > seg_start && (expect_change || requires_change(&req.steps[cursor])) {
+                    break;
+                }
+                emitted += match &req.steps[cursor] {
+                    BatchStep::Type { submit, from_zoom, .. } => {
+                        1 + usize::from(*submit) + usize::from(*from_zoom)
+                    }
+                    _ => 1,
+                };
+                if emitted > MAX_BATCH_STEPS {
+                    break;
+                }
                 cursor += 1;
             }
             let is_last_segment = cursor == total_steps;
@@ -3983,21 +5102,129 @@ pub async fn execute_act_batch(
                 .collect();
             let mut heals_used = 0usize;
             let mut window_reresolved = false;
-            let mut transient_retried: Vec<usize> = Vec::new();
             let mut healed_pairs: Vec<(usize, HealingHint)> = Vec::new();
             let mut pending_heal_mark: Option<(usize, String, bool)> = None;
 
             loop {
+                if let Err(err) = super::control::check() {
+                    last_error = Some(err);
+                    break;
+                }
                 let seg_refs: Vec<(usize, &BatchStep)> =
                     seg_queue.iter().map(|(i, s)| (*i, s)).collect();
                 let seg_started = Instant::now();
-                let (payload, mapping) = compile_run_steps_segment(
+                let compiled = compile_run_steps_segment(
                     &req,
                     resolved_window,
                     &seg_refs,
                     config,
                     include_observe,
-                )?;
+                );
+                let (mut payload, mapping) = match compiled {
+                    Ok(value) => value,
+                    Err(error) => {
+                        last_error = Some(error);
+                        break;
+                    }
+                };
+
+                // Compile the full segment first. A malformed suffix must not
+                // commit an otherwise valid prefix. Only an untouched miss can
+                // fall through to the original driver with the same step.
+                #[cfg(target_os = "macos")]
+                if allow_native
+                    && pending_heal_mark.is_none() && !expect_change
+                {
+                    if let (Some(window), Some((index, step))) = (resolved_window, seg_queue.first()) {
+                        let is_check = matches!(step, BatchStep::WaitFor { .. } | BatchStep::AssertState { .. });
+                        if matches!(step, BatchStep::AssertState { .. }) {
+                            if let Some((passed, error)) = Box::pin(super::native_ax::confirm_fields(
+                                window, &seg_queue, &mut payload,
+                            )).await {
+                                final_state = None;
+                                // Charge shared lookup time once, preserving a separate
+                                // receipt for every verified step and the first failure.
+                                let elapsed = seg_started.elapsed().as_millis() as u64;
+                                let consumed = passed + usize::from(error.is_some());
+                                for (offset, (idx, check)) in seg_queue.drain(..consumed).enumerate() {
+                                    outcomes.push(BatchStepOutcome {
+                                        index: idx,
+                                        action: step_action_label(&check).to_string(),
+                                        ok: offset < passed,
+                                        duration_ms: if offset == 0 { elapsed } else { 0 },
+                                        route_tier: "R3-AX-check".into(),
+                                        state_changed: None,
+                                        retried_with_visual: false,
+                                        auto_healed: false,
+                                        detail: if offset == passed { error.clone() } else { None },
+                                    });
+                                }
+                                if error.is_some() || seg_queue.is_empty() {
+                                    last_error = error;
+                                    break;
+                                }
+                                continue;
+                            }
+                        }
+                        let direct = if is_check {
+                            // Named checks need the same readiness and ambiguity
+                            // checks even when a final driver snapshot is requested.
+                            // Standalone text checks can share the final observation.
+                            let named = matches!(step, BatchStep::WaitFor { name: Some(_), .. }
+                                | BatchStep::AssertState { name: Some(_), .. });
+                            let final_check = include_observe && seg_queue.len() == 1;
+                            if final_check && !named && !outcomes.last().is_some_and(|s| s.ok && s.route_tier == "R3-AX") {
+                                None
+                            } else {
+                                super::native_ax::confirm(window, step, &mut payload).await
+                            }
+                        } else {
+                            super::native_ax::perform(window, step).await
+                        };
+                        if let Some(result) = direct {
+                            if !is_check {
+                                retire_window_pixels(window.0, window.1);
+                            }
+                            final_state = None;
+                            let error = result.err();
+                            outcomes.push(BatchStepOutcome {
+                                index: *index,
+                                action: step_action_label(step).to_string(),
+                                ok: error.is_none(),
+                                duration_ms: seg_started.elapsed().as_millis() as u64,
+                                route_tier: if is_check { "R3-AX-check" } else { "R3-AX" }.into(),
+                                state_changed: None,
+                                retried_with_visual: false,
+                                auto_healed: false,
+                                detail: error.clone(),
+                            });
+                            if error.is_some() {
+                                last_error = error;
+                                break;
+                            }
+                            seg_queue.remove(0);
+                            if seg_queue.is_empty() {
+                                break;
+                            }
+                            continue;
+                        }
+                    }
+                }
+
+                let baseline = if expect_change {
+                    match change_baseline(&payload, session).await {
+                        Ok(id) => {
+                            payload["observe"] = json!({"include_screenshot":false,"since":id});
+                            Some(id)
+                        }
+                        Err(error) => {
+                            last_error = Some(error);
+                            break;
+                        }
+                    }
+                } else {
+                    None
+                };
 
                 let call_res = call_cua_tool_with_session(
                     "run_steps",
@@ -4013,15 +5240,16 @@ pub async fn execute_act_batch(
                         let elapsed = seg_started.elapsed().as_millis() as u64;
                         let (so, ob, er) = parse_run_steps_response(&raw, &mapping, elapsed);
                         if let (Some((pid, wid)), Some(ref ob_val)) = (resolved_window, &ob) {
-                            if let Some(cid) = extract_capture_id(ob_val) {
-                                remember_window_capture_id(session, pid, wid, &cid);
-                            }
+                            remember_observation(session, pid, wid, ob_val);
                             remember_snapshot_element_anchors(session, pid, wid, ob_val);
                         }
                         (Some(raw), so, ob, er)
                     }
                     Err(err_msg) => {
-                        if looks_like_window_not_found(&err_msg) {
+                        if mapping.len() == 1
+                            && !err_msg.starts_with("[ACTION_OUTCOME_UNKNOWN]")
+                            && looks_like_window_not_found(&err_msg)
+                        {
                             invalidate_window_cache_for_session(session);
                             if !window_reresolved
                                 && (req.pid.is_none() || req.window_id.is_none())
@@ -4037,6 +5265,10 @@ pub async fn execute_act_batch(
                                 )
                                 .await
                                 {
+                                    if let Err(error) = guard_resolved_process(config, fresh_win.0) {
+                                        last_error = Some(error);
+                                        break;
+                                    }
                                     resolved_window = Some(fresh_win);
                                     warnings.push(
                                         "目标窗口句柄已更新，已自动重新解析窗口并继续执行。"
@@ -4064,7 +5296,7 @@ pub async fn execute_act_batch(
 
                 if let Some((mark_idx, mark_detail, via_ocr)) = pending_heal_mark.take() {
                     if let Some(o) = seg_outcomes.iter_mut().find(|o| o.index == mark_idx) {
-                        o.auto_healed = true;
+                        o.auto_healed = o.ok;
                         o.retried_with_visual = via_ocr;
                         if via_ocr {
                             o.route_tier = "R3-OCR".to_string();
@@ -4075,61 +5307,30 @@ pub async fn execute_act_batch(
                     }
                 }
 
-                if obs.is_some() {
-                    final_state = obs;
-                }
-
-                let hint = if config.micro_reflection {
-                    detect_healing_hint(raw_opt.as_ref(), err.as_deref(), allow_fg)
+                // Discard a failed attempt's observation before trying the remaining suffix.
+                final_state = obs;
+                let hint = if config.micro_reflection && err.is_some() {
+                    raw_opt
+                        .as_ref()
+                        .and_then(|raw| failed_action_hint(raw, &mapping, allow_fg))
                 } else {
                     None
                 };
-
-                let failed_orig_idx = seg_outcomes
-                    .iter()
-                    .rev()
-                    .find(|o| !o.ok)
-                    .map(|o| o.index)
-                    .or_else(|| {
-                        if hint.is_some() {
-                            seg_outcomes.last().map(|o| o.index)
-                        } else {
-                            None
-                        }
-                    });
+                let failed_orig_idx = seg_outcomes.iter().find(|o| !o.ok).map(|o| o.index);
 
                 if let (Some(h), Some(fail_idx)) = (hint, failed_orig_idx) {
                     if heals_used < MAX_SEGMENT_HEALS {
-                        let current_start = seg_queue.first().map(|(i, _)| *i).unwrap_or(fail_idx);
                         let fail_step = seg_queue
                             .iter()
                             .find(|(i, _)| *i == fail_idx)
                             .map(|(_, s)| s.clone())
                             .unwrap_or_else(|| req.steps[fail_idx].clone());
 
-                        // Fast transient UI transition settle: if an earlier step in this segment
-                        // just mutated the UI and the follow-up step hit `not_found`, wait 160ms
-                        // and retry once before escalating to OCR or failing.
-                        if h == HealingHint::EscalateVisualOcr
-                            && fail_idx > current_start
-                            && !transient_retried.contains(&fail_idx)
+                        // run_steps already polls named targets until timeout_ms.
+                        if !healed_pairs
+                            .iter()
+                            .any(|(i, prev_h)| *i == fail_idx && prev_h == &h)
                         {
-                            transient_retried.push(fail_idx);
-                            heals_used += 1;
-                            outcomes.extend(seg_outcomes.into_iter().filter(|o| o.index < fail_idx));
-                            seg_queue.retain(|(i, _)| *i >= fail_idx);
-                            tokio::time::sleep(Duration::from_millis(160)).await;
-                            pending_heal_mark = Some((
-                                fail_idx,
-                                "auto-healed after brief UI transition settle".to_string(),
-                                false,
-                            ));
-                            warnings.push(format!(
-                                "第 {} 步在连续界面切换后短暂未就绪，已等待 160ms 自动重试。",
-                                fail_idx + 1
-                            ));
-                            continue;
-                        } else if !healed_pairs.iter().any(|(i, prev_h)| *i == fail_idx && prev_h == &h) {
                             let cached_anchor = resolved_window.and_then(|(pid, wid)| {
                                 extract_step_element_token(&fail_step)
                                     .and_then(|tok| lookup_element_anchor(session, pid, wid, tok))
@@ -4156,7 +5357,7 @@ pub async fn execute_act_batch(
                                     let (pid_opt, wid_opt) = resolved_window
                                         .map(|(p, w)| (Some(p), Some(w)))
                                         .unwrap_or((req.pid, req.window_id));
-                                    if let Ok(located) = locate_visual_in_window(
+                                    if let Ok(located) = locate_visual_target(
                                         config,
                                         pid_opt,
                                         wid_opt,
@@ -4165,6 +5366,7 @@ pub async fn execute_act_batch(
                                         &target_label,
                                         nth_opt,
                                         session,
+                                        VisualPurpose::Click,
                                     )
                                     .await
                                     {
@@ -4209,7 +5411,7 @@ pub async fn execute_act_batch(
                                         true,
                                     ));
                                     warnings.push(format!(
-                                        "第 {} 步 AX 未命中，已通过原生 Apple Vision OCR 自动精确定位并恢复执行。",
+                                        "第 {} 步 AX 未命中，已改用视觉定位重试。",
                                         fail_idx + 1
                                     ));
                                 } else {
@@ -4219,13 +5421,37 @@ pub async fn execute_act_batch(
                                         false,
                                     ));
                                     warnings.push(format!(
-                                        "第 {} 步触发自动自愈（{h:?}）并已恢复执行。",
+                                        "第 {} 步正在按驱动提示重试（{h:?}）。",
                                         fail_idx + 1
                                     ));
                                 }
                                 continue;
                             }
                         }
+                    }
+                }
+
+                if let (Some(id), None, Some(outcome)) =
+                    (baseline.as_deref(), &err, seg_outcomes.first_mut())
+                {
+                    // A failed postcondition is never grounds to click twice.
+                    outcome.state_changed =
+                        final_state.as_ref().and_then(|s| observed_change(s, id));
+                    if outcome.state_changed != Some(true) {
+                        let reason = if outcome.state_changed == Some(false) {
+                            "可访问性树未变化"
+                        } else {
+                            "无法核实界面变化"
+                        };
+                        let message = format!(
+                            "已投递点击，{reason}。已停止后续步骤，请核对窗口，勿直接重试。"
+                        );
+                        outcome.ok = false;
+                        outcome.detail = Some(message.clone());
+                        last_error = Some(message);
+                    }
+                    if !include_observe {
+                        final_state = None;
                     }
                 }
 
@@ -4239,12 +5465,63 @@ pub async fn execute_act_batch(
             if last_error.is_some() {
                 break;
             }
+            if interruptible && cursor < total_steps && can_compile_into_run_steps(&req.steps[cursor]) {
+                if let Some(ms) = req.delay_ms.filter(|ms| *ms > 0) {
+                    if let Err(err) = super::control::sleep(Duration::from_millis(ms.min(2_000))).await {
+                        last_error = Some(err);
+                        break;
+                    }
+                }
+            }
         } else {
             let step = &req.steps[cursor];
             let step_started = Instant::now();
             match step {
+                BatchStep::SetChecked(_) | BatchStep::ScrollTo(_) => {
+                    // Preserve prior receipts and clipboard cleanup on any
+                    // failure, including a late change in window ownership.
+                    let result: Result<bool, String> = async {
+                        let window = resolved_window.ok_or("原生控件目标窗口不可用")?;
+                        guard_resolved_process(config, window.0)?;
+                        #[cfg(target_os = "macos")]
+                        let status = match step {
+                            BatchStep::SetChecked(target) => {
+                                super::native_ax::set_checked(window, &target.name, target.checked).await
+                            }
+                            BatchStep::ScrollTo(target) => super::native_ax::scroll_to(window, target).await,
+                            _ => unreachable!(),
+                        };
+                        #[cfg(not(target_os = "macos"))]
+                        let status: Result<bool, String> = Err("当前平台不支持此原生控件操作。".into());
+                        if !matches!(status, Ok(false)) {
+                            retire_window_pixels(window.0, window.1);
+                            final_state = None;
+                        }
+                        status
+                    }.await;
+                    let changed = result.as_ref().ok().copied();
+                    let error = result.err();
+                    outcomes.push(BatchStepOutcome {
+                        index: cursor,
+                        action: step_action_label(step).into(),
+                        ok: error.is_none(),
+                        duration_ms: step_started.elapsed().as_millis() as u64,
+                        route_tier: "R3-AX".into(),
+                        state_changed: changed,
+                        retried_with_visual: false,
+                        auto_healed: false,
+                        detail: error.clone(),
+                    });
+                    if let Some(reason) = error {
+                        last_error = Some(reason);
+                        break;
+                    }
+                }
                 BatchStep::Sleep { ms } => {
-                    tokio::time::sleep(Duration::from_millis((*ms).min(5_000))).await;
+                    if let Err(err) = super::control::sleep(Duration::from_millis((*ms).min(5_000))).await {
+                        last_error = Some(err);
+                        break;
+                    }
                     outcomes.push(BatchStepOutcome {
                         index: cursor,
                         action: "sleep".to_string(),
@@ -4339,7 +5616,7 @@ pub async fn execute_act_batch(
                     let (pid_opt, wid_opt) = resolved_window
                         .map(|(p, w)| (Some(p), Some(w)))
                         .unwrap_or((req.pid, req.window_id));
-                    match locate_visual_in_window(
+                    match locate_visual_target(
                         config,
                         pid_opt,
                         wid_opt,
@@ -4348,6 +5625,7 @@ pub async fn execute_act_batch(
                         target,
                         nth.map(|n| n as usize),
                         session,
+                        VisualPurpose::Click,
                     )
                     .await
                     {
@@ -4463,10 +5741,8 @@ pub async fn execute_act_batch(
                             CUA_CALL_TIMEOUT_SECS,
                         )
                         .await?;
-                        if *restore_clipboard {
-                            clipboard_dirty = true;
-                            last_pasted_text = Some(text.clone());
-                        }
+                        clipboard_dirty = *restore_clipboard;
+                        last_pasted_text = Some(text.clone());
 
                         // Verify clipboard read-back before replacing or pasting into editor (`WORKFLOW.md` invariant).
                         let readback = call_cua_tool_with_session(
@@ -4600,8 +5876,15 @@ pub async fn execute_act_batch(
                         warnings.extend(extract_action_quality_warnings(&raw));
                         let (_, paste_obs, paste_err) = parse_run_steps_response(&raw, &paste_mapping, 1);
                         if let Some(err_msg) = paste_err {
-                            let heal_hint = if config.micro_reflection {
-                                detect_healing_hint(Some(&raw), Some(&err_msg), allow_fg)
+                            // A prefix may already include Cmd+V. Only retry the initial focus.
+                            let heal_hint = if config.micro_reflection
+                                && paste_mapping
+                                    .first()
+                                    .is_some_and(|(_, a)| a == "paste_focus")
+                                && raw.pointer("/steps/0/ok").and_then(Value::as_bool)
+                                    == Some(false)
+                            {
+                                failed_action_hint(&raw, &paste_mapping, allow_fg)
                             } else {
                                 None
                             };
@@ -4652,9 +5935,7 @@ pub async fn execute_act_batch(
                     match paste_res {
                         Ok((paste_obs, healed)) => {
                             if let (Some((pid, wid)), Some(ref ob_val)) = (resolved_window, &paste_obs) {
-                                if let Some(cid) = extract_capture_id(ob_val) {
-                                    remember_window_capture_id(session, pid, wid, &cid);
-                                }
+                                remember_observation(session, pid, wid, ob_val);
                                 remember_snapshot_element_anchors(session, pid, wid, ob_val);
                             }
                             if paste_obs.is_some() {
@@ -4695,23 +5976,48 @@ pub async fn execute_act_batch(
         }
     }
 
-    // Restore user's original clipboard once after the entire batch finishes (even on early error).
-    if clipboard_dirty {
-        if let Some(prev) = hoisted_clipboard_backup {
-            if last_pasted_text.as_deref() != Some(prev.as_str()) {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-                let _ = call_cua_tool_with_session(
-                    "clipboard_write",
-                    &json!({ "text": prev }),
-                    session,
-                    CUA_CALL_TIMEOUT_SECS,
-                )
-                .await;
+    // Restore only if the clipboard still contains our last write.
+    super::control::clipboard_cleanup(async {
+        if clipboard_dirty {
+            if let Some(prev) = hoisted_clipboard_backup {
+                if last_pasted_text.as_deref() != Some(prev.as_str()) {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    let current = call_cua_tool_with_session(
+                        "clipboard_read",
+                        &json!({"include_text":true}),
+                        session,
+                        CUA_CALL_TIMEOUT_SECS,
+                    )
+                    .await;
+                    if current
+                        .as_ref()
+                        .ok()
+                        .and_then(|v| {
+                            v.get("text")
+                                .or_else(|| v.pointer("/structuredContent/text"))
+                        })
+                        .and_then(Value::as_str)
+                        == last_pasted_text.as_deref()
+                    {
+                        if let Err(err) = call_cua_tool_with_session(
+                            "clipboard_write",
+                            &json!({ "text": prev }),
+                            session,
+                            CUA_CALL_TIMEOUT_SECS,
+                        )
+                        .await
+                        {
+                            warnings.push(format!("无法恢复剪贴板：{err}"));
+                        }
+                    } else {
+                        warnings.push("剪贴板已变化或无法核对，已保留当前内容。".to_owned());
+                    }
+                }
             }
         }
-    }
+    }).await;
 
-    if final_state.is_none() && !req.skip_observe {
+    if super::control::check().is_ok() && final_state.is_none() && !req.skip_observe {
         if let Some((pid, wid)) = resolved_window {
             final_state = desktop_inspect(
                 config,
@@ -4733,8 +6039,21 @@ pub async fn execute_act_batch(
         }
     }
 
+    let interruption = super::control::check().err();
+    let interrupted = interruption.is_some();
+    #[cfg(target_os = "macos")]
+    if interruption.as_deref() == Some(super::focus::INTERRUPTED) {
+        // Keep every confirmed write in the prefix, including an in-flight
+        // write which completed during activation. Never replay it.
+        final_state = None;
+        last_error.get_or_insert_with(|| super::focus::INTERRUPTED.to_owned());
+        if let Some((pid, wid)) = resolved_window {
+            retire_window_pixels(pid, wid);
+        }
+    }
+
     warnings.dedup();
-    let ok = last_error.is_none() && outcomes.iter().all(|s| s.ok);
+    let ok = last_error.is_none() && outcomes.len() == total_steps && outcomes.iter().all(|s| s.ok);
     let total_duration_ms = started.elapsed().as_millis() as u64;
     let route_tier = if req.skill_name.is_some() {
         "R2"
@@ -4768,7 +6087,7 @@ pub async fn execute_act_batch(
         None
     };
 
-    if let Some(skill_name) = req.skill_name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(skill_name) = req.skill_name.as_deref().map(str::trim).filter(|s| !s.is_empty() && !interrupted) {
         let conn = db.conn();
         let _ = record_skill_outcome_conn(
             &conn,
@@ -4783,7 +6102,8 @@ pub async fn execute_act_batch(
     let (stuck_detected, unchanged_streak) = match (resolved_window, final_state.as_ref()) {
         (Some((pid, wid)), Some(fs)) => {
             let has_verified = outcomes.iter().any(|o| {
-                o.ok && (o.action == "assert_state" || o.action == "invoke_menu" || o.state_changed == Some(true))
+                o.ok && (matches!(o.action.as_str(), "assert_state" | "invoke_menu" | "set_checked" | "scroll_to")
+                    || o.state_changed == Some(true))
             });
             update_stuck_guard(&effective_session(session), pid, wid, fs, has_verified)
         }
@@ -4821,6 +6141,8 @@ fn step_action_label(step: &BatchStep) -> &'static str {
         BatchStep::TripleClick { .. } => "triple_click",
         BatchStep::RightClick { .. } => "right_click",
         BatchStep::SetValue { .. } => "set_value",
+        BatchStep::SetChecked(_) => "set_checked",
+        BatchStep::ScrollTo(_) => "scroll_to",
         BatchStep::VisualClick { .. } => "visual_click",
         BatchStep::Type { .. } => "type",
         BatchStep::Paste { .. } => "paste",
@@ -4838,6 +6160,183 @@ fn step_action_label(step: &BatchStep) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prevents_old_pixels_after_native_scroll_or_toggle_before_a_batch_commits() {
+        let valid = |steps: Value| {
+            let req: BatchActionRequest = serde_json::from_value(json!({"steps":steps})).unwrap();
+            validate_pixel_order(&req.steps).is_ok()
+        };
+        let click = json!({"action":"click","x":5,"y":5,"captureId":"old"});
+        let semantic = json!({"action":"click","name":"继续","role":"button"});
+        for write in [
+            json!({"action":"scroll_to","percent":75}),
+            json!({"action":"set_checked","name":"已读","checked":true}),
+        ] {
+            assert!(valid(json!([click, write, semantic])));
+            assert!(!valid(json!([write, semantic, click])));
+            assert!(!valid(json!([write, {"action":"scroll","x":2,"y":3,"direction":"up"}])));
+            assert!(!valid(json!([write, {"action":"type","x":5,"y":1,"fromZoom":true,"text":"a"}])));
+            assert!(!valid(json!([write, {"action":"drag","fromX":1,"fromY":2,"toX":3,"toY":4}])));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn explicit_foreground_delivery_keeps_its_original_focus_policy() {
+        let mut config = ComputerUseConfig::default();
+        let request = |step: Value| -> BatchActionRequest {
+            serde_json::from_value(json!({"steps":[step]})).unwrap()
+        };
+        let click = json!({"action":"click","role":"button","name":"继续"});
+        let mut req = request(click.clone());
+        assert!(background_request(&req, &config));
+        config.allow_foreground_fallback = true;
+        assert!(!background_request(&req, &config));
+        req.foreground_fallback = Some(false);
+        assert!(background_request(&req, &config));
+        config.allow_foreground_fallback = false;
+        for action in [
+            json!({"action":"click","role":"button","name":"继续","deliveryMode":"foreground"}),
+            json!({"action":"type","text":"测试","delivery_mode":"foreground"}),
+            json!({"action":"drag","fromX":1,"fromY":2,"toX":3,"toY":4,"deliveryMode":"foreground"}),
+        ] {
+            assert!(!background_request(&request(action), &config));
+        }
+        config.native_ax_actions = false;
+        assert!(!background_request(&request(click), &config));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn activation_retires_all_target_frames_until_new_pixels_are_supplied() {
+        let pid = 41687;
+        for (session, wid) in [("sender", 31), ("sender", 32), ("peer", 31)] {
+            remember_window_capture_id(Some(session), pid, wid, "stale");
+        }
+        remember_window_capture_id(Some("peer"), pid + 1, 31, "independent");
+        invalidate_activated_app(pid);
+        for (session, wid) in [("sender", 31), ("sender", 32), ("peer", 31)] {
+            let key = Some(session);
+            assert!(cached_window_capture_id(key, pid, wid).is_none());
+            remember_window_capture_id(key, pid, wid, "id-only");
+            assert!(check_frame(key, (pid, wid), None).is_err());
+            assert!(check_frame(key, (pid, wid), Some("stale")).is_err());
+        }
+        assert!(check_frame(Some("peer"), (pid + 1, 31), Some("independent")).is_ok());
+        let fresh = json!({"capture_id":"fresh","screenshot":"AQID","screenshot_width":400,"screenshot_height":200});
+        assert!(remember_capture(Some("sender"), pid, 31, &fresh).is_some());
+        assert!(check_frame(Some("sender"), (pid, 31), Some("fresh")).is_ok());
+        assert!(check_frame(Some("peer"), (pid, 31), Some("stale")).is_err());
+    }
+
+    #[test]
+    fn native_mutations_retire_only_matching_window_across_sessions() {
+        for session in ["native-one", "native-two"] {
+            remember_window_capture_id(Some(session), 41551, 992, "old");
+        }
+        remember_window_capture_id(Some("other"), 41551, 993, "untouched");
+        retire_window_pixels(41551, 992);
+        for session in ["native-one", "native-two"] {
+            assert!(check_frame(Some(session), (41551, 992), None).is_err());
+            assert!(check_frame(Some(session), (41551, 992), Some("old")).is_err());
+        }
+        assert!(check_frame(Some("other"), (41551, 993), None).is_ok());
+        remember_window_capture_id(Some("native-one"), 41551, 992, "new");
+        assert!(check_frame(Some("native-one"), (41551, 992), Some("new")).is_ok());
+        assert!(check_frame(Some("native-one"), (41551, 992), Some("old")).is_err());
+        assert!(check_frame(Some("native-two"), (41551, 992), None).is_err());
+    }
+
+    #[test]
+    fn capture_bounds_reject_scaling_translation_and_lost_windows() {
+        let stable = Some([-520.0, 987.0, 420.0, 262.0]);
+        assert!(!capture_moved(stable, stable));
+        assert!(!capture_moved(stable, Some([-519.5, 987.0, 420.0, 262.0])));
+        assert!(!capture_moved(None, None));
+        for moved in [None, Some([-520.0, 987.0, 380.0, 237.0]),
+            Some([-510.0, 987.0, 420.0, 262.0]), Some([-520.0, 1000.0, 420.0, 262.0])] {
+            assert!(capture_moved(stable, moved));
+            assert!(capture_moved(moved, stable));
+        }
+    }
+
+    #[tokio::test]
+    async fn unstable_capture_requires_a_fresh_pinned_frame_in_each_session() {
+        let (pid, wid) = (42311, 781);
+        let session = Some("moving-first");
+        let other = Some("moving-other");
+        remember_window_capture_id(session, pid, wid, "before");
+        remember_window_capture_id(other, pid, wid, "other-window-view");
+        remember_window_capture_id(other, pid, wid + 1, "unrelated");
+        let bad = json!({"capture_id":"drifted","screenshot_frame_valid":false,
+            "structuredContent":{"screenshot":"AQID","screenshot_width":300,
+            "screenshot_height":200,"capture_id":"nested","screenshot_frame_valid":true}});
+        assert!(extract_capture_id(&bad).is_none());
+        assert!(extract_screenshot_and_size(&bad).is_none());
+        assert!(remember_capture(session, pid, wid, &bad).is_none());
+        assert_eq!(cached_window_capture_id(session, pid, wid), None);
+        assert_eq!(cached_window_capture_id(other, pid, wid), None);
+        assert!(check_frame(other, (pid, wid + 1), Some("unrelated")).is_ok());
+        remember_observation(session, pid, wid, &json!({"capture_id":"id-only"}));
+        for source in [None, Some("before"), Some("id-only"), Some("drifted")] {
+            assert_eq!(check_frame(session, (pid, wid), source).unwrap_err(), FRAME_DRIFT);
+        }
+        let req: BatchActionRequest = serde_json::from_value(json!({
+            "session":"moving-first","pid":pid,"windowId":wid,
+            "steps":[{"action":"click","x":30,"y":20},{"action":"click","role":"button","name":"OK"}]
+        })).unwrap();
+        let compile = |idx| compile_run_steps_segment(
+            &req, Some((pid, wid)), &[(idx, &req.steps[idx])],
+            &ComputerUseConfig::default(), false,
+        );
+        assert_eq!(compile(0).unwrap_err(), FRAME_DRIFT);
+        assert!(compile(1).is_ok());
+        let fresh = json!({"structuredContent":{"pid":pid,"window_id":wid,"capture_id":"fresh",
+            "screenshot":"AQID","screenshot_width":300,"screenshot_height":200,
+            "screenshot_frame_valid":true,"elements":[{"label":"OK"}]}});
+        let second = recover_frame(session, pid, wid, async { Ok(fresh.clone()) }).await.unwrap();
+        assert_eq!(second, fresh);
+        assert_eq!(remember_capture(session, pid, wid, &second).as_deref(), Some("fresh"));
+        assert!(check_frame(session, (pid, wid), Some("fresh")).is_ok());
+        assert!(check_frame(session, (pid, wid), Some("before")).is_err());
+        assert!(check_frame(other, (pid, wid), None).is_err());
+        assert_eq!(compile(0).unwrap().0["steps"][0]["args"]["capture_id"], "fresh");
+    }
+
+    #[tokio::test]
+    async fn a_second_bad_capture_cannot_provide_coordinates_or_change_windows() {
+        let session = Some("unstable-first-ever");
+        let (pid, wid) = (42312, 782);
+        for field in ["pid", "window_id", "screenshot_frame_valid", "capture_id", "screenshot"] {
+            let mut fresh = json!({"pid":pid,"window_id":wid,"capture_id":"new","screenshot":"AQID",
+                "screenshot_width":300,"screenshot_height":200,"screenshot_frame_valid":true});
+            fresh[field] = match field {
+                "pid" | "window_id" => json!(13),
+                "screenshot_frame_valid" => json!(false),
+                _ => Value::Null,
+            };
+            let result = recover_frame(session, pid, wid, async { Ok(fresh) }).await;
+            assert_eq!(result.unwrap_err(), FRAME_DRIFT, "{field}");
+            assert!(check_frame(session, (pid, wid), None).is_err());
+        }
+        remember_observation(session, pid, wid, &json!({"structuredContent":{
+            "screenshot_frame_valid":false,"capture_id":"invalid"}}));
+        assert!(cached_window_capture_id(session, pid, wid).is_none());
+    }
+
+    #[test]
+    fn recapture_replaces_pixels_and_metadata_together() {
+        let mut current = json!({"capture_id":"old", "snapshot_id":"before", "elements":[1]});
+        let mut fresh = json!({"capture_id":"new", "snapshot_id":"after", "elements":[2],
+            "screenshot_frame_valid":false,"screenshot":"AQID","screenshot_width":512,
+            "screenshot_height":320, "screenshot_scale":2});
+        replace_with_valid_capture(&mut current, fresh.clone());
+        assert_eq!(current["capture_id"], "old");
+        fresh["screenshot_frame_valid"] = json!(true);
+        replace_with_valid_capture(&mut current, fresh.clone());
+        assert_eq!(current, fresh);
+    }
 
     #[test]
     fn strip_screenshot_payload_removes_large_image_fields_and_preserves_ax_tree() {
@@ -4886,6 +6385,7 @@ mod tests {
 
     #[test]
     fn scroll_normalizer_translates_legacy_dx_dy_into_cua_direction_and_notches() {
+        assert_eq!(normalize_scroll_params(None, None, Some(i64::MIN), None), ("left".into(), 50));
         assert_eq!(
             normalize_scroll_params(None, None, Some(0), Some(320)),
             ("down".to_string(), 4)
@@ -4992,8 +6492,46 @@ mod tests {
     }
 
     #[test]
-    fn drag_defaults_to_background_and_propagates_capture_id() {
+    fn drag_timing_is_in_window_points_and_checks_both_endpoints() {
+        let session = Some("motion-scale");
+        let window = (51781, 61892);
+        let args_for = |x: f64, end: f64, zoom: bool, duration: Option<u64>| {
+            let req: BatchActionRequest = serde_json::from_value(json!({
+                "session":session, "steps":[{"action":"drag","fromX":x,"fromY":8,
+                "toX":end,"toY":8,"durationMs":duration,"fromZoom":zoom,"captureId":"motion"}]
+            })).unwrap();
+            compile_run_steps_segment(
+                &req, Some(window), &[(0, &req.steps[0])], &ComputerUseConfig::default(), false
+            ).map(|(p, _)| p["steps"][0]["args"].clone())
+        };
+        for width in [400, 800, 1600] {
+            let scale = f64::from(width) / 800.0;
+            let snap = json!({"structuredContent":{"capture_id":"motion","screenshot":"test",
+                "screenshot_scale":2,"screenshot_width":width,"screenshot_height":width/2,
+                "window_bounds":{"width":800,"height":400}}});
+            remember_capture(session, window.0, window.1, &snap);
+            let args = args_for(20.0*scale, 420.0*scale, false, None).unwrap();
+            assert_eq!(args["duration_ms"], 233);
+            assert_eq!(args["steps"], 21);
+            assert_eq!(args["to_x"], 420.0*scale);
+            assert!(args_for(0.0, width as f64, false, None).is_err());
+            assert!(args_for(-0.1, 10.0, false, Some(300)).is_err());
+        }
+        window_cache().get(&(effective_session(session), window.0, window.1)).unwrap().zoom =
+            Some(ZoomProjection {origin:[100.0, 40.0], extent:[1000.0, 200.0], output:[500, 100]});
+        let zoomed = args_for(10.0, 410.0, true, None).unwrap();
+        assert_eq!(zoomed["duration_ms"], 233);
+        assert_eq!(zoomed["from_zoom"], true);
+        assert_eq!(args_for(1.0, 10.0, true, Some(520)).unwrap()["duration_ms"], 520);
+        assert!(args_for(500.0, 0.0, true, None).is_err());
+        invalidate_window_cache_for_session(session);
+    }
+
+    #[test]
+    fn drag_validates_capture_locally_and_defaults_to_background() {
+        remember_window_capture_id(Some("drag-test"), 12, 34, "cap_42");
         let json_req = json!({
+            "session":"drag-test",
             "app": "Figma",
             "steps": [
                 { "action": "click", "x": 100, "y": 200, "captureId": "cap_42" },
@@ -5012,7 +6550,18 @@ mod tests {
         .unwrap();
         assert_eq!(payload["steps"][0]["args"]["capture_id"], "cap_42");
         assert_eq!(payload["steps"][1]["args"]["delivery_mode"], "background");
-        assert_eq!(payload["steps"][1]["args"]["capture_id"], "cap_42");
+        assert!(payload["steps"][1]["args"].get("capture_id").is_none());
+        remember_window_capture_id(Some("drag-test"), 12, 34, "newer");
+        assert!(compile_run_steps_segment(
+            &req,
+            Some((12, 34)),
+            &seg,
+            &ComputerUseConfig::default(),
+            false
+        )
+        .is_err());
+        assert_eq!(payload["steps"][1]["args"]["duration_ms"], 176);
+        assert_eq!(payload["steps"][1]["args"]["steps"], 16);
     }
 
     #[test]
@@ -5107,6 +6656,88 @@ mod tests {
     }
 
     #[test]
+    fn click_retires_only_its_own_capture_binding() {
+        let sess = Some("cid-lease");
+        remember_window_capture_id(sess, 1, 2, "fresh");
+        retire_click_capture(
+            "click",
+            &json!({"target":{"pid":1,"window_id":2},"capture_id":"old"}),
+            sess,
+        );
+        assert_eq!(
+            cached_window_capture_id(sess, 1, 2).as_deref(),
+            Some("fresh")
+        );
+        retire_click_capture(
+            "run_steps",
+            &json!({"pid":1,"window_id":2,"steps":[{"tool":"click","args":{"capture_id":"fresh"}}]}),
+            sess,
+        );
+        assert!(cached_window_capture_id(sess, 1, 2).is_none());
+    }
+
+    #[test]
+    fn zoom_input_maps_unscaled_clipped_and_resampled_crops() {
+        let original = CaptureSize {image:[840,524], logical:[420.0,262.0], native:[840.0,524.0]};
+        let req = ZoomRequest {x1:100.0,y1:60.0,x2:200.0,y2:90.0,..Default::default()};
+        let crop = ZoomProjection::from_crop(&req,&json!({"width":140,"height":42}),original).unwrap();
+        assert_eq!(crop.project(70, 21).unwrap(), (150, 75));
+        assert!(crop.project(140,21).is_err());
+        assert!(ZoomProjection::from_crop(&req,&json!({"width":130,"height":42}),original).is_none());
+        let clipped = ZoomRequest {x1:10.0,y1:10.0,x2:260.0,y2:180.0,..Default::default()};
+        let crop = ZoomProjection::from_crop(&clipped,&json!({"width":310,"height":214}),original).unwrap();
+        assert_eq!(crop.project(0,0).unwrap(),(0,0));
+        let small = CaptureSize {image:[511,319],..original};
+        let whole = ZoomRequest {x2:511.0,y2:319.0,..Default::default()};
+        let crop = ZoomProjection::from_crop(&whole,&json!({"width":500,"height":312}),small).unwrap();
+        assert_eq!(crop.project(499,311).unwrap(),(510,318));
+        assert_eq!(crop.project(250,156).unwrap(),(256,160));
+        assert!(crop.project(-1,0).is_err());
+        let invalid = ZoomRequest {x2:512.0,..whole};
+        assert!(ZoomProjection::from_crop(&invalid,&json!({"width":500,"height":312}),small).is_none());
+    }
+
+    #[test]
+    fn reject_duplicate_capture_before_dispatch() {
+        let req: BatchActionRequest = serde_json::from_value(json!({"steps":[
+            {"action":"click","x":5,"y":6,"captureId":"shot"},
+            {"action":"right_click","x":9,"y":20,"captureId":"shot"}
+        ]}))
+        .unwrap();
+        let steps: Vec<_> = req.steps.iter().enumerate().collect();
+        let result = compile_run_steps_segment(
+            &req,
+            Some((1, 2)),
+            &steps,
+            &ComputerUseConfig::default(),
+            false,
+        );
+        assert!(result.unwrap_err().contains("同一截图"));
+    }
+
+    #[test]
+    fn change_requires_evidence_from_the_requested_snapshot() {
+        let state = json!({"since":"s1","since_status":"too_much_changed"});
+        assert_eq!(observed_change(&state, "s1"), Some(true));
+        assert_eq!(observed_change(&state, "s2"), None);
+        assert_eq!(
+            observed_change(&json!({"since":"s1","since_status":"no_change"}), "s1"),
+            Some(false)
+        );
+        assert_eq!(
+            observed_change(&json!({"since":"s1","since_status":"expired"}), "s1"),
+            None
+        );
+        assert_eq!(
+            observed_change(
+                &json!({"since":"s1","diff_counts":{"added":0,"changed":1,"removed":0}}),
+                "s1"
+            ),
+            Some(true)
+        );
+    }
+
+    #[test]
     fn compiler_auto_attaches_cached_capture_id_for_raw_pixel_steps_but_not_from_zoom() {
         let sess = "test-capture-id-auto-attach";
         remember_window_capture_id(Some(sess), 321, 654, "cap_wps_99");
@@ -5114,7 +6745,7 @@ mod tests {
         let json_req = json!({
             "session": sess,
             "steps": [
-                { "action": "click", "x": 531, "y": 329 },
+                { "action": "click", "role":"button", "name":"OK" },
                 { "action": "click", "x": 120, "y": 44, "fromZoom": true },
                 { "action": "double_click", "x": 400, "y": 200 },
                 { "action": "type", "x": 300, "y": 180, "text": "hello" }
@@ -5131,11 +6762,17 @@ mod tests {
         )
         .unwrap();
         let steps = payload["steps"].as_array().unwrap();
-        assert_eq!(steps[0]["args"]["capture_id"], "cap_wps_99");
+        assert!(steps[0]["args"].get("capture_id").is_none());
         assert_eq!(steps[1]["args"]["from_zoom"], true);
         assert!(steps[1]["args"].get("capture_id").is_none());
         assert_eq!(steps[2]["args"]["capture_id"], "cap_wps_99");
-        assert_eq!(steps[3]["args"]["capture_id"], "cap_wps_99");
+        assert_eq!(steps[2]["tool"], "click");
+        assert_eq!(steps[2]["args"]["count"], 2);
+        assert_eq!(steps[3]["tool"], "type_text");
+        assert_eq!(steps[3]["args"], json!({"text":"hello","x":300,"y":180}));
+        assert_eq!(steps.len(), 4);
+        assert!(validate_current_capture(Some("other"), Some("cap_wps_99")).is_err());
+        assert!(validate_current_capture(Some("cap_wps_99"), None).is_err());
     }
 
     #[test]
@@ -5234,6 +6871,37 @@ mod tests {
     }
 
     #[test]
+    fn window_cache_bounds_churn_and_keeps_recent_windows() {
+        let mut cache = WindowCache::default();
+        let key = |id| ("cache-churn".to_string(), 123, id);
+        for id in 0..MAX_TRACKED_WINDOWS as i64 {
+            cache.get_or_insert(key(id)).capture_id = Some(id.to_string());
+        }
+        cache.entries.get_mut(&key(0)).unwrap().0 -= Duration::from_secs(2);
+        cache.entries.get_mut(&key(1)).unwrap().0 -= Duration::from_secs(1);
+        assert!(cache.get(&key(0)).is_some());
+        cache.get_or_insert(key(999));
+        assert!(cache.get(&key(1)).is_none());
+        assert_eq!(cache.get(&key(0)).unwrap().capture_id.as_deref(), Some("0"));
+        for id in 1000..5000 {
+            cache.get_or_insert(key(id));
+        }
+        assert_eq!(cache.entries.len(), MAX_TRACKED_WINDOWS);
+    }
+
+    #[test]
+    fn oversized_snapshot_respects_element_anchor_limit() {
+        let md = (0..2048)
+            .map(|i| format!("[s:{i}] button \"ok\"\n"))
+            .collect::<String>();
+        let count =
+            remember_snapshot_element_anchors(Some("large"), 77, 7, &json!({"tree_markdown": md}));
+        assert_eq!(count, MAX_ELEMENT_ANCHORS_PER_WINDOW);
+        assert!(lookup_element_anchor(Some("large"), 77, 7, "s:0").is_some());
+        assert!(lookup_element_anchor(Some("large"), 77, 7, "s:1024").is_none());
+    }
+
+    #[test]
     fn window_resolution_cache_remembers_and_invalidates_per_session() {
         let sess = Some("test-win-cache-sess");
         invalidate_window_cache_for_session(sess);
@@ -5269,6 +6937,7 @@ mod tests {
             modifiers: vec![],
             delivery_mode: None,
             fallback_visual_target: Some("发送".to_string()),
+            timeout_ms: None,
             expect_change: false,
         };
         assert_eq!(
@@ -5379,6 +7048,30 @@ mod tests {
         assert!(!looks_like_window_not_found("element_not_found"));
     }
 
+    #[tokio::test]
+    async fn browser_pause_returns_prefix_without_dispatching_the_suffix() {
+        let gate = crate::computer_use::control::Control::default();
+        let req = serde_json::from_value(json!({
+            "action":"batch","targetId":"fixture","tabId":"dummy",
+            "steps":[{"action":"wait_ms","ms":5000},{"action":"invalid"}]
+        })).unwrap();
+        let job = gate.run(desktop_browser(&req));
+        tokio::pin!(job);
+        tokio::select! {
+            biased;
+            _ = &mut job => panic!("wait should be pending"),
+            _ = tokio::task::yield_now() => (),
+        }
+        gate.pause(true);
+        gate.pause(false);
+        let report = tokio::time::timeout(Duration::from_millis(500), job)
+            .await.unwrap().unwrap().unwrap();
+        assert_eq!(report["ok"], false);
+        assert_eq!(report["completedSteps"], 0);
+        assert_eq!(report["steps"], json!([]));
+        assert!(report["error"].as_str().unwrap().contains("COMPUTER_USE_PAUSED"));
+    }
+
     #[test]
     fn browser_batch_step_compiler_supports_chained_actions_and_wait_ms() {
         let wait_step: BrowserBatchStep = serde_json::from_value(json!({
@@ -5417,5 +7110,165 @@ mod tests {
             .unwrap();
         assert_eq!(click_tool, "browser_click");
         assert_eq!(click_args["input_route"], "dom_event");
+    }
+
+    #[test]
+    fn exact_window_id_and_title_do_not_drift_to_the_frontmost_document() {
+        let windows = vec![
+            json!({"pid":1,"window_id":1,"app_name":"Editor","title":"Draft copy","z_index":9}),
+            json!({"pid":1,"window_id":2,"app_name":"Editor","title":"Draft","z_index":1}),
+        ];
+        assert_eq!(
+            select_requested_window(&windows, Some(2), None),
+            Some((1, 2))
+        );
+        assert_eq!(
+            select_requested_window(&windows, None, Some("Draft")),
+            Some((1, 2))
+        );
+        assert_eq!(select_requested_window(&windows, Some(3), None), None);
+        assert_eq!(
+            select_requested_window(&windows, None, Some("Editor")),
+            None
+        );
+    }
+
+    #[test]
+    fn recovery_is_scoped_to_the_failed_step_and_keeps_the_real_observation() {
+        let raw = crate::computer_use::mcp_client::unpack_mcp_tool_call_result("run_steps", json!({
+            "isError": true,
+            "structuredContent": {
+                "failed_step":1, "executed":2,
+                "steps":[
+                    {"index":0,"ok":true,"message":"Inserted stale text"},
+                    {"index":1,"ok":false,"code":"not_found","phase":"find","message":"no button"}
+                ],
+                "observation":{"ok":true,"state":{"snapshot_id":"s0042","tree_markdown":"[3] AXButton \"保存\"","screenshot":"large"}}
+            }
+        })).unwrap();
+        let map = vec![
+            (3, "type".to_owned()),
+            (4, "click".to_owned()),
+            (5, "press".to_owned()),
+        ];
+        let (steps, state, err) = parse_run_steps_response(&raw, &map, 80);
+        assert_eq!(
+            steps.iter().map(|s| (s.index, s.ok)).collect::<Vec<_>>(),
+            vec![(3, true), (4, false)]
+        );
+        assert_eq!(err.as_deref(), Some("no button"));
+        let state = state.unwrap();
+        assert!(state.get("screenshot").is_none());
+        assert_eq!(state["snapshot_id"], "s0042");
+        assert_eq!(
+            failed_action_hint(&raw, &map, false),
+            Some(HealingHint::EscalateVisualOcr)
+        );
+        let mut successful = raw;
+        successful["steps"][1]["ok"] = json!(true);
+        assert_eq!(failed_action_hint(&successful, &map, true), None);
+    }
+
+    #[test]
+    fn missing_truncated_and_out_of_order_receipts_never_pass() {
+        let map = vec![(0, "type".to_owned()), (1, "click".to_owned())];
+        for raw in [
+            json!({}),
+            json!({"ok":true,"steps":[]}),
+            json!({"ok":true,"steps":[{"ok":true}]}),
+            json!({"ok":true,"steps":[{"ok":true,"index":1},{"ok":true,"index":0}]}),
+            json!({"steps":[{"ok":true},{"message":"maybe"}]}),
+        ] {
+            let (steps, _, err) = parse_run_steps_response(&raw, &map, 10);
+            assert!(err.is_some() && !steps.last().unwrap().ok, "{raw}");
+        }
+    }
+
+    #[test]
+    fn failed_submit_cannot_replay_a_successful_insertion() {
+        let raw = json!({"ok":false,"failed_step":1,"steps":[{"ok":true},{"ok":false,"code":"stale_token"}]});
+        let map = vec![(2, "type".into()), (2, "type_submit".into())];
+        let (steps, _, err) = parse_run_steps_response(&raw, &map, 10);
+        assert_eq!(steps.len(), 1);
+        assert!(!steps[0].ok && err.is_some());
+        assert_eq!(failed_action_hint(&raw, &map, true), None);
+    }
+
+    #[test]
+    fn click_requires_exact_unambiguous_visible_text_and_valid_geometry() {
+        let regions = json!({"regions":[
+            {"text":"不保存","x":9,"y":12},
+            {"text":"保存","x":300,"y":80,"confidence":0.99},
+            {"text":"保 存…","x":100,"y":80,"confidence":0.86},
+            {"text":"删除","x":10,"y":34,"confidence":0.3},
+            {"text":"退出","x":500,"y":34}
+        ]});
+        let pick = |label, nth| visual_click_point(&regions, label, nth, 500, 200);
+        assert!(pick("保存", None).is_err());
+        assert_eq!(pick("保存", Some(0)).unwrap().unwrap().0, 100);
+        assert_eq!(pick("保存", Some(1)).unwrap().unwrap().0, 300);
+        assert!(pick("保存", Some(2)).unwrap().is_none());
+        assert!(pick("保存文件", None).unwrap().is_none());
+        assert!(pick("删除", None).is_err());
+        assert!(pick("退出", None).is_err());
+        assert!(visual_click_point(
+            &json!([{"text":"不保存","x":10,"y":10}]),
+            "保存",
+            None,
+            50,
+            50
+        )
+        .unwrap()
+        .is_none());
+    }
+
+    #[test]
+    fn ax_field_values_and_screen_points_are_not_click_anchors() {
+        let (_, a) = parse_markdown_anchor_line(
+            r#"- [1] AXTextField = "Ada" (姓名) [id=name]"#,
+            Some("s12"),
+        )
+        .unwrap();
+        assert_eq!(a.name.as_deref(), Some("姓名"));
+        let snap = json!({"elements":[{"role":"AXButton","label":"Save","element_token":"s12:2","frame":{"x":2000,"y":190,"w":120,"h":36}}]});
+        remember_snapshot_element_anchors(Some("frame-test"), 81, 33, &snap);
+        let a = lookup_element_anchor(Some("frame-test"), 81, 33, "s12:2").unwrap();
+        assert_eq!((a.x, a.y), (None, None));
+        assert_eq!(a.name.as_deref(), Some("Save"));
+        invalidate_window_cache_for_session(Some("frame-test"));
+        assert!(lookup_element_anchor(Some("frame-test"), 81, 33, "s12:2").is_none());
+    }
+
+    #[test]
+    fn unchanged_driver_diff_is_stable_across_new_snapshot_ids() {
+        let diff = |sid: &str| {
+            json!({"since_status":"no_change","since":sid,"invalidated_snapshot_ids":[sid],
+            "tree_diff":format!("no change since {sid}"),"window_title":"Document"})
+        };
+        assert_eq!(
+            fingerprint_state(&diff("s0010")),
+            fingerprint_state(&diff("s0011"))
+        );
+    }
+
+    #[test]
+    fn named_click_wait_is_bounded_and_fallback_label_is_guarded() {
+        let req: BatchActionRequest = serde_json::from_value(json!({"steps":[
+            {"action":"click","name":"A","fallbackVisualTarget":"A"},
+            {"action":"click","name":"B","timeoutMs":0},
+            {"action":"click","name":"C","timeoutMs":30000},
+            {"action":"click","name":"D"},
+            {"action":"click","name":"E","fallbackVisualTarget":"确认支付"}
+        ]}))
+        .unwrap();
+        let cfg = ComputerUseConfig::default();
+        assert!(guard_batch_safety(&cfg, &req).is_err());
+        let seg = req.steps.iter().enumerate().collect::<Vec<_>>();
+        let (payload, _) =
+            compile_run_steps_segment(&req, Some((1, 2)), &seg, &cfg, false).unwrap();
+        assert_eq!(payload["steps"][0]["timeout_ms"], 450);
+        assert_eq!(payload["steps"][1]["timeout_ms"], 0);
+        assert_eq!(payload["steps"][2]["timeout_ms"], 10000);
+        assert!(payload["steps"][3].get("timeout_ms").is_none());
     }
 }

@@ -29,6 +29,22 @@ pub fn computer_use_save_config(
     Ok(saved)
 }
 
+/// A connection test must never capture or send the user's live desktop.
+#[tauri::command]
+pub async fn computer_use_test_grounding(
+    config: crate::computer_use::VisualGroundingConfig,
+) -> Result<u64, String> {
+    use base64::Engine;
+    let started = std::time::Instant::now();
+    let sample = base64::engine::general_purpose::STANDARD
+        .encode(include_bytes!("../../icons/128x128.png"));
+    crate::computer_use::grounding::locate_element_visual(
+        &config, &sample, "The center of the application icon", 128, 128,
+    )
+    .await?;
+    Ok(started.elapsed().as_millis() as u64)
+}
+
 #[tauri::command]
 pub fn computer_use_gateway_status(
     db: State<'_, WiseDb>,

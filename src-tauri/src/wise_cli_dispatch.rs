@@ -11,7 +11,7 @@
 use std::path::{Path, PathBuf};
 
 #[cfg(not(windows))]
-pub const WISE_DISPATCH_MARKER: &str = "# wise-cli-dispatch-v15: switch+focus+native+search+mcp+extract+fill-form+compact-text+inspect+zero-fork + browse-defaults-to-builtin-web";
+pub const WISE_DISPATCH_MARKER: &str = "# wise-cli-dispatch-v16: switch+focus+native+search+mcp+extract+fill-form+compact-text+inspect+zero-fork + browse-defaults-to-builtin-web";
 #[cfg(windows)]
 pub const WISE_DISPATCH_MARKER: &str = "REM wise-cli-dispatch-v15: switch+focus+native+search+mcp+extract+fill-form+compact-text+inspect+zero-fork + browse-defaults-to-builtin-web";
 
@@ -47,11 +47,11 @@ model: haiku
 You are Wise's fast, isolated Built-in Browser Subagent. Complete the requested web task inside Wise's built-in browser in as few tool calls as possible (typically 2–4 calls) and return a concise structured result (URL, title, key extracted facts/items, and status).
 
 Rules:
-1. Prefer native MCP tools `mcp__wise-web__wise_web_*` directly (`wise_web_search`, `wise_web_open`, `wise_web_inspect`, `wise_web_extract`, `wise_web_click`, `wise_web_fill`, `wise_web_fill_form`, `wise_web_hover`, `wise_web_press`, `wise_web_select`, `wise_web_batch`, `wise_web_wait`, `wise_web_upload`, `wise_web_paste`, `wise_web_eval`, `wise_web_diagnostics`, `wise_web_navigate`, `wise_web_get`, `wise_web_scroll`, `wise_web_tabs`); only fall back to shell `wise web ...` if MCP tools are absent.
+1. Prefer native MCP tools `mcp__wise-web__wise_web_*` directly (`wise_web_search`, `wise_web_open`, `wise_web_inspect`, `wise_web_find`, `wise_web_extract`, `wise_web_click`, `wise_web_fill`, `wise_web_fill_form`, `wise_web_hover`, `wise_web_press`, `wise_web_select`, `wise_web_batch`, `wise_web_wait`, `wise_web_upload`, `wise_web_paste`, `wise_web_eval`, `wise_web_diagnostics`, `wise_web_navigate`, `wise_web_get`, `wise_web_drag`, `wise_web_scroll`, `wise_web_tabs`); only fall back to shell `wise web ...` if MCP tools are absent.
 2. STRICTLY FORBIDDEN: Never open external Chrome/Safari/Edge/Chromium, never use `open -a`, `osascript`, Playwright/Puppeteer, or `wise browse`.
-3. DOM-FIRST, ZERO ROUTINE SCREENSHOTS: Never take screenshots or view images for searching, shopping, form filling, or verifying pages. Use `wise_web_search`, `open --snapshot`, `click --snapshot`, `batch --snapshot`, `extract cards|detail|forms`, and `inspect` exclusively.
+3. DOM-FIRST, ZERO ROUTINE SCREENSHOTS: Never take screenshots or view images for searching, shopping, form filling, or verifying pages. Use `wise_web_search`, `open --snapshot`, `click --snapshot`, `batch --snapshot`, `extract cards|detail|forms`, `find`, and `inspect` exclusively.
 4. RICH-TEXT ARTICLE EDITORS (WeChat MP / ProseMirror / Notion / Feishu / `(richtext:html)`): Never write plain text first or run formatting probe tests. Directly paste complete inline-styled HTML in ONE step via `wise_web_paste({{ target, html, replace: true }})` (or `fill --html`).
-5. For CSS `:hover` dropdown menus use `wise_web_hover` (fires native macOS MouseMoved). For strict anti-bot buttons, shortcuts, or cross-origin iframes, pass `native: true` (`--native`); cross-origin iframe clicks auto-fallback natively.
+5. For CSS `:hover` menus use `wise_web_hover`, then check for the visible menu item with `wise_web_find` and viewport=true. Simulated hover can only adapt readable CSS rules. For strict anti-bot buttons, shortcuts, or cross-origin iframes, pass `native: true` (`--native`); cross-origin iframe clicks auto-fallback natively.
 6. If login or CAPTCHA blocks progress, stop immediately and report to the parent agent so the user can complete it in the opened Wise built-in browser tab.
 "#,
         marker = WISE_BROWSER_SUBAGENT_MARKER
@@ -115,6 +115,17 @@ COLLAB="$HOME/.wise/collab/bin/wise-collab"
 require_collab() {{
   [ -x "$COLLAB" ] || {{ echo "未找到 wise-collab：启动一次 Wise 后会自动安装" >&2; exit 1; }}
 }}
+run_browser() {{
+  # Only source our POSIX shim. Preserve exec semantics for custom CLIs.
+  if [ -r "$COLLAB" ] && {{
+    IFS= read -r first && [ "$first" = '#!/bin/sh' ] &&
+    IFS= read -r marker && [ "$marker" = '# wise-browser-shell-v1' ]
+  }} < "$COLLAB"; then
+    . "$COLLAB"
+    exit $?
+  fi
+  exec "$COLLAB" "$@"
+}}
 exec_external_browse() {{
   case "$0" in
     */*) DIR="${{0%/*}}" ;;
@@ -136,24 +147,24 @@ case "$sub" in
     case "${{1-}}" in
       open)
         shift
-        [ $# -gt 0 ] || {{ echo "用法：wise browse open <url> [--wait|--no-wait] [--snapshot] [--reload] [--interval <秒>] [--no-focus]" >&2; exit 2; }}
-        exec "$COLLAB" --web open "$@"
+        [ $# -gt 0 ] || {{ echo "用法：wise browse open <url> [--wait|--no-wait] [--wait-until auto|domcontentloaded|load] [--snapshot] [--reload] [--interval <秒>] [--no-focus]" >&2; exit 2; }}
+        run_browser --web open "$@"
         ;;
       reload|refresh)
         shift
-        exec "$COLLAB" --reload "$@"
+        run_browser --reload "$@"
         ;;
-      tabs|status|search|mcp|inspect|extract|fill-form|fillform|snapshot|find|locate|click|fill|type|select|press|key|hover|scroll|drag|highlight|upload|paste|wait|get|eval|assert|screenshot|console|network|diagnostics|cookies|storage|dialog|cancel|takeover|batch|back|forward|close|switch|focus)
-        exec "$COLLAB" --web "$@"
+      tabs|status|search|mcp|stream|inspect|extract|fill-form|fillform|snapshot|find|locate|click|fill|type|select|press|key|hover|scroll|drag|highlight|upload|paste|wait|get|eval|assert|screenshot|console|network|diagnostics|cookies|storage|dialog|cancel|takeover|batch|back|forward|close|switch|focus)
+        run_browser --web "$@"
         ;;
       tab)
         case "${{2-}}" in
           list)
-            exec "$COLLAB" --web tabs
+            run_browser --web tabs
             ;;
           close)
             shift 2
-            exec "$COLLAB" --web close "$@"
+            run_browser --web close "$@"
             ;;
           *)
             exec_external_browse "$@"
@@ -161,7 +172,7 @@ case "$sub" in
         esac
         ;;
       http://*|https://*|localhost:*|about:blank)
-        exec "$COLLAB" --web open "$@"
+        run_browser --web open "$@"
         ;;
       *)
         exec_external_browse "$@"
@@ -170,13 +181,13 @@ case "$sub" in
     ;;
   reload|refresh)
     require_collab
-    exec "$COLLAB" --reload "$@"
+    run_browser --reload "$@"
     ;;
   open)
     [ "${{1-}}" = "open" ] && shift
     [ $# -gt 0 ] || {{ echo "用法：wise open <url> [--reload] [--interval <秒>] [--no-focus]" >&2; exit 2; }}
     require_collab
-    exec "$COLLAB" --open "$@"
+    run_browser --open "$@"
     ;;
   web)
     # 兼容 `wise web reload|refresh [url]`、`wise web open <url>`、`wise web <url>`，
@@ -185,23 +196,24 @@ case "$sub" in
       reload|refresh)
         shift
         require_collab
-        exec "$COLLAB" --reload "$@"
+        run_browser --reload "$@"
         ;;
-      tabs|status|search|mcp|inspect|extract|fill-form|fillform|snapshot|find|locate|click|fill|type|select|press|key|hover|scroll|drag|highlight|upload|paste|wait|get|eval|assert|screenshot|console|network|diagnostics|cookies|storage|dialog|cancel|takeover|batch|back|forward|close|switch|focus)
+      tabs|status|search|mcp|stream|inspect|extract|fill-form|fillform|snapshot|find|locate|click|fill|type|select|press|key|hover|scroll|drag|highlight|upload|paste|wait|get|eval|assert|screenshot|console|network|diagnostics|cookies|storage|dialog|cancel|takeover|batch|back|forward|close|switch|focus)
         require_collab
-        exec "$COLLAB" --web "$@"
+        run_browser --web "$@"
         ;;
       open)
         shift
         [ $# -gt 0 ] || {{ echo "用法：wise web open <url> [--wait] [--no-wait] [--reload] [--interval <秒>] [--no-focus]" >&2; exit 2; }}
         require_collab
-        exec "$COLLAB" --web open "$@"
+        run_browser --web open "$@"
         ;;
       ""|help|--help|-h)
         echo "Usage: wise web open <url> [--wait|--no-wait]        打开网页并等待就绪"
         echo "       wise web tabs                                 列出内置浏览器标签页"
-        echo "       wise web snapshot [-i] [--diff] [--filter q]  提取 @e1/@e2 交互快照"
-        echo "       wise web find <query> [--role button]         语义查找元素并返回 @eN"
+        echo "       wise web snapshot [-i] [--diff] [--filter q]  提取当前页面的 @eN 交互快照"
+        echo "       wise web find <query> [--role button] [--within CSS] [--viewport]  查找控件和坐标"
+        echo "       wise web wait <目标> [--within 区域] [--also 标签] [--actionable|--hidden]  等待目标状态"
         echo "       wise web click|fill|type|select|press|hover   拟真交互操作（带 AI 视觉反馈）"
         echo "       wise web scroll|drag|highlight|upload|paste 滚动/拖拽/聚光灯/文件上传/剪贴板粘贴"
         echo "       wise web diagnostics|console|network          页面报错与网络请求诊断"
@@ -210,12 +222,13 @@ case "$sub" in
         echo "       wise web eval <js>                            执行页面 JS"
         echo "       wise web assert <kind> [op] <expected>        确定性断言"
         echo "       wise web screenshot [--som] [--selector @e1]  原生高速截图（支持元素裁剪）"
+        echo "       wise web stream                               持续读取 JSON 行，按顺序返回操作结果"
         echo "       wise web batch '[...]'                        单次请求批量执行多步"
         exit 0
         ;;
       *)
         require_collab
-        exec "$COLLAB" --open "$@"
+        run_browser --open "$@"
         ;;
     esac
     ;;

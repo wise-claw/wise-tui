@@ -104,7 +104,6 @@ import { WorkspaceViewportLoading } from "./WorkspaceViewportLoading";
 import { ActivityBar, type ActivityBarProps } from "./ActivityBar/ActivityBar";
 import type { ScheduledTasksWorkbenchProps } from "./ScheduledTasksWorkbench/ScheduledTasksWorkbench";
 import type { WorkflowsWorkbenchProps } from "./WorkflowsWorkbench/WorkflowsWorkbench";
-import type { WritingStudioProps } from "./WritingStudio/WritingStudio";
 import type { WiseCapabilityHubModalProps } from "./WiseCapabilityHub/WiseCapabilityHubModal";
 import { FloatingSessionHost } from "./FloatingSession";
 import type { Repository } from "../types";
@@ -166,9 +165,6 @@ const LazyRepositoryFilePreviewModal = lazyWithRetry(() =>
 
 const CockpitSurface = lazyWithRetry(() =>
   import("./CockpitSurface").then((module) => ({ default: module.CockpitSurface })),
-);
-const LazyWritingStudio = lazyWithRetry(() =>
-  import("./WritingStudio/WritingStudio").then((module) => ({ default: module.WritingStudio })),
 );
 const LazyScheduledTasksWorkbench = lazyWithRetry(() =>
   import("./ScheduledTasksWorkbench/ScheduledTasksWorkbench").then((module) => ({
@@ -837,7 +833,6 @@ export interface AppWorkspaceLayoutProps {
     | "onRunWorkflowNow"
     | "onOpenSessionInChat"
   >;
-  writingStudioProps: WritingStudioProps;
   capabilityHubProps?: WiseCapabilityHubModalProps;
   leftSidebarProps: LeftSidebarProps;
   authorPanelProps: AuthorPanelProps;
@@ -929,7 +924,6 @@ export function AppWorkspaceLayout({
   onOpenBotInStudio,
   scheduledTasksWorkbenchProps,
   workflowsWorkbenchRuntimeProps,
-  writingStudioProps,
   capabilityHubProps,
   leftSidebarProps,
   authorPanelProps,
@@ -1048,9 +1042,8 @@ export function AppWorkspaceLayout({
   const workflowsMode = viewMode.kind === "workflows";
   const scheduledTasksMode = viewMode.kind === "scheduled-tasks";
   const channelsMode = viewMode.kind === "channels";
-  const writingMode = viewMode.kind === "writing";
   const fullWidthStudioMode =
-    botMode || agentsMode || workflowsMode || scheduledTasksMode || channelsMode || writingMode;
+    botMode || agentsMode || workflowsMode || scheduledTasksMode || channelsMode;
   const missionControlMode = viewMode.kind === "cockpit";
   const cockpitHubPane =
     viewMode.kind === "cockpit" ? resolveCockpitHubPane(viewMode) : null;
@@ -1298,7 +1291,6 @@ export function AppWorkspaceLayout({
   const [workflowsShellMounted, setWorkflowsShellMounted] = useState(workflowsMode);
   const [scheduledTasksShellMounted, setScheduledTasksShellMounted] = useState(scheduledTasksMode);
   const [channelsShellMounted, setChannelsShellMounted] = useState(channelsMode);
-  const [writingShellMounted, setWritingShellMounted] = useState(writingMode);
   const [cockpitShellMounted, setCockpitShellMounted] = useState(missionControlMode);
   const showCockpitShell = missionControlMode || cockpitShellMounted;
 
@@ -1325,10 +1317,6 @@ export function AppWorkspaceLayout({
   useEffect(() => {
     if (channelsMode) setChannelsShellMounted(true);
   }, [channelsMode]);
-
-  useEffect(() => {
-    if (writingMode) setWritingShellMounted(true);
-  }, [writingMode]);
 
   useEffect(() => {
     if (!authorMode) return;
@@ -2343,20 +2331,6 @@ export function AppWorkspaceLayout({
                             <LazyChannelsWorkbench
                               onOpenScheduledTasks={activityBarProps.onSelectScheduledTasks}
                             />
-                          </Suspense>
-                        </ErrorBoundary>
-                      </FreezeWhenParked>
-                    </div>
-                  ) : null}
-
-                  {writingShellMounted ? (
-                    <div
-                      className={`app-full-width-main app-writing-workspace-layer${!writingMode ? " app-workspace-layer--parked" : ""}`}
-                    >
-                      <FreezeWhenParked parked={!writingMode}>
-                        <ErrorBoundary type="local" fallbackTitle="写作工坊出错">
-                          <Suspense fallback={<PanelLoadingFallback />}>
-                            <LazyWritingStudio {...writingStudioProps} />
                           </Suspense>
                         </ErrorBoundary>
                       </FreezeWhenParked>

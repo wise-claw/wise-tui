@@ -31,7 +31,6 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 use tokio::sync::oneshot;
@@ -47,7 +46,7 @@ struct RunningGateway {
 #[derive(Default)]
 pub struct ComputerUseGatewayState {
     inner: Mutex<Option<RunningGateway>>,
-    paused: AtomicBool,
+    control: super::control::Control,
 }
 
 #[derive(Clone)]
@@ -58,11 +57,11 @@ struct GatewayContext {
 
 impl ComputerUseGatewayState {
     pub fn is_paused(&self) -> bool {
-        self.paused.load(Ordering::Relaxed)
+        self.control.paused()
     }
 
     pub fn set_paused(&self, paused: bool) -> bool {
-        self.paused.store(paused, Ordering::Relaxed);
+        self.control.pause(paused);
         paused
     }
 
@@ -101,6 +100,15 @@ impl ComputerUseGatewayState {
 
         let db = app.state::<WiseDb>();
         let creds = load_or_init_gateway_credentials(&db)?;
+        #[cfg(target_os = "macos")]
+        if let Ok(cfg) = load_config(&db) {
+            if cfg.native_ax_actions {
+                super::native_ax::warm();
+            }
+            if cfg.mode == ComputerUseMode::Hybrid && cfg.auto_visual_regions_on_empty_ax {
+                super::vision_ocr::warm_local_vision();
+            }
+        }
 
         // Bind saved preferred port first so `~/.claude.json` URL never drifts across Wise restarts;
         // fall back to OS-assigned port and persist it only if the saved port is occupied by another app.
@@ -149,6 +157,7 @@ impl ComputerUseGatewayState {
             if let Some(existing) = guard.as_ref() {
                 return Ok((existing.url.clone(), existing.auth_token.clone()));
             }
+            self.control.set_stopped(false);
             *guard = Some(RunningGateway {
                 url: url.clone(),
                 auth_token: auth_token.clone(),
@@ -170,6 +179,7 @@ impl ComputerUseGatewayState {
 
     pub fn stop(&self) {
         let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        self.control.set_stopped(true);
         if let Some(mut running) = guard.take() {
             if let Some(tx) = running.shutdown_tx.take() {
                 let _ = tx.send(());
@@ -290,7 +300,11 @@ async fn handle_mcp_rpc(
     };
 
     let payload = match result {
-        Ok(res) => json!({ "jsonrpc": "2.0", "id": response_id, "result": res }),
+        Ok(res) => {
+            let mut payload = json!({ "jsonrpc": "2.0", "id": response_id });
+            payload["result"] = res;
+            payload
+        }
         Err((code, message)) => json!({
             "jsonrpc": "2.0",
             "id": response_id,
@@ -302,8 +316,9 @@ async fn handle_mcp_rpc(
 
 fn take_inline_image_from_object(obj: &mut serde_json::Map<String, Value>) -> Option<(String, &'static str)> {
     for key in ["screenshot", "screenshot_base64", "image_base64", "image"] {
-        if let Some(val) = obj.remove(key) {
-            if let Some(raw) = val.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(Value::String(val)) = obj.remove(key) {
+            let raw = val.trim();
+            if !raw.is_empty() {
                 let (mime, cleaned) = if let Some(rest) = raw.strip_prefix("data:image/jpeg;base64,") {
                     ("image/jpeg", rest.trim())
                 } else if let Some(rest) = raw.strip_prefix("data:image/png;base64,") {
@@ -316,7 +331,12 @@ fn take_inline_image_from_object(obj: &mut serde_json::Map<String, Value>) -> Op
                     ("image/png", raw)
                 };
                 if !cleaned.is_empty() {
-                    return Some((cleaned.to_string(), mime));
+                    let data = if cleaned.len() == val.len() {
+                        val
+                    } else {
+                        cleaned.to_owned()
+                    };
+                    return Some((data, mime));
                 }
             }
         }
@@ -339,19 +359,24 @@ pub fn tool_mcp_result(mut value: Value, is_error: bool) -> Value {
         }
     }
 
-    let text = serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string());
-    let mut content = vec![json!({ "type": "text", "text": text })];
-    if let Some((data, mime_type)) = extracted_image {
-        content.push(json!({
-            "type": "image",
-            "data": data,
-            "mimeType": mime_type
-        }));
+    if extracted_image.is_none() {
+        extracted_image = value
+            .get_mut("finalState")
+            .and_then(Value::as_object_mut)
+            .and_then(take_inline_image_from_object);
     }
-    json!({
-        "content": content,
-        "isError": is_error
-    })
+    let text = serde_json::to_string(&value).unwrap_or_else(|_| value.to_string());
+    let mut block = json!({ "type": "text" });
+    block["text"] = Value::String(text);
+    let mut content = vec![block];
+    if let Some((data, mime_type)) = extracted_image {
+        let mut block = json!({"type":"image", "mimeType":mime_type});
+        block["data"] = Value::String(data);
+        content.push(block);
+    }
+    let mut result = json!({"isError":is_error});
+    result["content"] = Value::Array(content);
+    result
 }
 
 async fn handle_tool_call(
@@ -365,10 +390,14 @@ async fn handle_tool_call(
         .ok_or((-32602, "tools/call 缺少 name 字段".to_string()))?;
     let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
     let db = app.state::<WiseDb>();
-    let config = load_config(&db).unwrap_or_default();
     let gateway_state = app.state::<ComputerUseGatewayState>();
     let is_mutating_call = match tool_name {
-        "desktop_act_batch" | "desktop_run_script" => true,
+        "desktop_act_batch" | "desktop_run_script" | "desktop_run_workflow" => true,
+        "desktop_inspect" => args
+            .get("launchIfNeeded")
+            .or_else(|| args.get("launch_if_needed"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         "desktop_browser" => args
             .get("action")
             .and_then(Value::as_str)
@@ -383,15 +412,24 @@ async fn handle_tool_call(
             .unwrap_or(false),
         _ => false,
     };
-    if is_mutating_call && gateway_state.is_paused() {
-        return Ok(tool_mcp_result(
-            json!({
-                "error": "[COMPUTER_USE_PAUSED] 用户已在 Wise 桌面控制设置中触发急停暂停，所有桌面写入操作已阻断。请停止操作并提示用户恢复桌面控制。"
-            }),
-            true,
-        ));
+    let execute = execute_tool(&db, tool_name, args, header_session);
+    if is_mutating_call {
+        match gateway_state.control.run(execute).await {
+            Ok(result) => result,
+            Err(error) => Ok(tool_mcp_result(json!({ "error": error }), true)),
+        }
+    } else {
+        execute.await
     }
+}
 
+async fn execute_tool(
+    db: &WiseDb,
+    tool_name: &str,
+    args: Value,
+    header_session: Option<String>,
+) -> Result<Value, (i32, String)> {
+    let config = load_config(db).unwrap_or_default();
     let outcome: Result<Value, String> = match tool_name {
         "desktop_windows" => match serde_json::from_value::<WindowsRequest>(args) {
             Ok(mut req) => {
@@ -420,18 +458,22 @@ async fn handle_tool_call(
                 if req.session.is_none() {
                     req.session = header_session;
                 }
-                execute_act_batch(&db, &config, req)
+                execute_act_batch(db, &config, req)
                     .await
                     .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
             }
             Err(e) => Err(format!("desktop_act_batch 参数无效：{e}")),
+        },
+        "desktop_run_workflow" => match serde_json::from_value::<super::workflow::Workflow>(args) {
+            Ok(flow) => super::workflow::run(db, &config, flow, header_session.as_deref(), || super::control::check().is_err()).await,
+            Err(e) => Err(format!("desktop_run_workflow 参数无效：{e}")),
         },
         "desktop_run_script" => match serde_json::from_value::<RunScriptRequest>(args) {
             Ok(mut req) => {
                 if req.session.is_none() {
                     req.session = header_session;
                 }
-                desktop_run_script(&db, &config, &req).await
+                desktop_run_script(db, &config, &req).await
             }
             Err(e) => Err(format!("desktop_run_script 参数无效：{e}")),
         },
@@ -462,6 +504,14 @@ async fn handle_tool_call(
             }
             Err(e) => Err(format!("desktop_verify 参数无效：{e}")),
         },
+        "desktop_locate_many" => {
+            match serde_json::from_value(args) {
+                Ok(request) => super::executor::desktop_locate_many(
+                    &config, &request, header_session.as_deref()
+                ).await,
+                Err(e) => Err(format!("批量定位参数错误：{e}")),
+            }
+        }
         "desktop_locate_visual" => {
             let target = args
                 .get("target")
@@ -493,6 +543,10 @@ async fn handle_tool_call(
                         t,
                         nth,
                         header_session.as_deref(),
+                        args.get("includeScreenshot")
+                            .or_else(|| args.get("include_screenshot"))
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
                     )
                     .await
                 }
@@ -504,7 +558,7 @@ async fn handle_tool_call(
                 .get("appBundleId")
                 .or_else(|| args.get("app_bundle_id"))
                 .and_then(Value::as_str);
-            list_skills(&db, app_bundle)
+            list_skills(db, app_bundle)
                 .and_then(|rows| serde_json::to_value(rows).map_err(|e| e.to_string()))
         }
         "desktop_record_skill" => {
@@ -549,7 +603,7 @@ async fn handle_tool_call(
                         .map(str::to_string);
 
                     upsert_evolved_skill(
-                        &db,
+                        db,
                         RecordSkillInput {
                             app_bundle_id: app_bundle_id.to_string(),
                             skill_name: skill_name.to_string(),
@@ -571,7 +625,12 @@ async fn handle_tool_call(
     };
 
     match outcome {
-        Ok(val) => Ok(tool_mcp_result(val, false)),
+        Ok(val) => {
+            let failed = val.get("ok").and_then(Value::as_bool) == Some(false)
+                || (tool_name == "desktop_verify"
+                    && (val["status"] != "satisfied" || val["stable"] != true));
+            Ok(tool_mcp_result(val, failed))
+        }
         Err(err) => Ok(tool_mcp_result(json!({ "error": err }), true)),
     }
 }
@@ -583,9 +642,9 @@ fn batch_step_item_schema() -> Value {
         json!({
             "type": "string",
             "enum": [
-                "set_value", "paste", "invoke_menu", "click", "double_click",
+                "set_value", "set_checked", "paste", "invoke_menu", "click", "double_click",
                 "triple_click", "right_click", "visual_click", "type", "press", "hotkey",
-                "scroll", "drag", "sleep", "wait_for", "assert_state"
+                "scroll", "scroll_to", "drag", "sleep", "wait_for", "assert_state"
             ]
         }),
     );
@@ -598,6 +657,10 @@ fn batch_step_item_schema() -> Value {
     props.insert("x".into(), json!({ "type": "integer" }));
     props.insert("y".into(), json!({ "type": "integer" }));
     props.insert("fromZoom".into(), json!({ "type": "boolean", "description": "True when (x,y) were measured on the latest desktop_zoom crop" }));
+    props.insert("checked".into(), json!({
+        "type": "boolean",
+        "description": "Required for set_checked. Give the exact, unique checkbox name. macOS only. Reads before pressing, verifies the result and never blindly toggles or retries. stateChanged=false means already satisfied."
+    }));
     props.insert("value".into(), json!({ "type": "string", "description": "Target value for set_value" }));
     props.insert("text".into(), json!({ "type": "string", "description": "Text for type or paste" }));
     props.insert("replace".into(), json!({ "type": "boolean", "description": "Select-all before paste" }));
@@ -607,21 +670,28 @@ fn batch_step_item_schema() -> Value {
     props.insert("keys".into(), json!({ "type": "array", "items": { "type": "string" }, "description": "Key chord for hotkey e.g. [\"cmd\", \"s\"]" }));
     props.insert("modifiers".into(), json!({ "type": "array", "items": { "type": "string" } }));
     props.insert("direction".into(), json!({ "type": "string", "enum": ["up", "down", "left", "right"] }));
+    props.insert("percent".into(), json!({
+        "type":"number", "minimum":0, "maximum":100,
+        "description":"Required for scroll_to. Absolute position in a native macOS top-level scroll area. Specify its unique name, or omit only for a sole area. Verifies the final position. Does not send wheel events."
+    }));
+    props.insert("axis".into(), json!({"type":"string","enum":["vertical","horizontal"],"default":"vertical"}));
     props.insert("amount".into(), json!({ "type": "integer", "description": "Scroll wheel notches (1..50)" }));
     props.insert("by".into(), json!({ "type": "string", "enum": ["line", "page"] }));
     props.insert("path".into(), json!({ "type": "array", "items": { "type": "string" }, "description": "Menu bar path for invoke_menu" }));
+    props.insert("durationMs".into(), json!({ "type": "integer", "minimum": 0, "maximum": 10000, "description":"Duration in milliseconds. Drag defaults to 160–460 ms based on distance. scroll_to defaults to instant. Positive durations enable interruptible smooth scrolling." }));
     props.insert("fromX".into(), json!({ "type": "number" }));
     props.insert("fromY".into(), json!({ "type": "number" }));
     props.insert("toX".into(), json!({ "type": "number" }));
     props.insert("toY".into(), json!({ "type": "number" }));
     props.insert("ms".into(), json!({ "type": "integer" }));
-    props.insert("textContains".into(), json!({ "type": "string" }));
+    props.insert("textContains".into(), json!({ "type": "string", "description": "For wait_for and assert_state, use a literal substring of a visible status message. To wait for a specific native button, textfield or checkbox, use role and its full unique name without textContains." }));
     props.insert("textNotContains".into(), json!({ "type": "string" }));
-    props.insert("valueContains".into(), json!({ "type": "string" }));
+    props.insert("valueContains".into(), json!({ "type": "string", "description": "For assert_state, match a substring of the field value. Use role=textfield and a unique name for each plain text field. Consecutive checks can share one native lookup." }));
     props.insert("gone".into(), json!({ "type": "boolean" }));
-    props.insert("captureId".into(), json!({ "type": "string", "description": "Source screenshot capture_id for DPI-safe pixel actions (auto-inherited from latest desktop_inspect screenshot when omitted)" }));
+    props.insert("expectChange".into(), json!({"type":"boolean","description":"For click only. Compare AX state immediately before and after. Stop without replay if unchanged or unknown. Use assert_state for a specific or delayed effect."}));
+    props.insert("captureId".into(), json!({ "type": "string", "description": "Source screenshot capture_id, single-use for bound clicks (auto-inherited from latest desktop_inspect screenshot when omitted)" }));
     props.insert("deliveryMode".into(), json!({ "type": "string", "enum": ["background", "foreground"], "description": "Optional delivery override; use \"foreground\" when background injection fails with off_space_or_ax_unresolved" }));
-    props.insert("timeoutMs".into(), json!({ "type": "integer" }));
+    props.insert("timeoutMs".into(), json!({ "type": "integer", "minimum":0, "maximum":10000, "description":"Named click target wait, wait_for or assert_state deadline. A click with explicit fallbackVisualTarget waits 450 ms by default before visual recovery." }));
 
     json!({
         "type": "object",
@@ -659,6 +729,11 @@ fn browser_batch_step_item_schema() -> Value {
 pub fn mcp_tool_definitions_with_options(include_visual_grounding: bool) -> Value {
     let step_item_schema = batch_step_item_schema();
     let browser_step_item_schema = browser_batch_step_item_schema();
+    let mut workflow_step = step_item_schema.clone();
+    workflow_step["properties"]["action"]["enum"] = json!(["set_value", "set_checked", "scroll_to", "type", "click", "wait_for", "assert_state"]);
+    for key in ["elementToken","x","y","captureId","fromZoom","fromX","fromY","toX","toY"] {
+        workflow_step["properties"].as_object_mut().unwrap().remove(key);
+    }
     let mut tools = vec![
         json!({
             "name": "desktop_windows",
@@ -710,7 +785,7 @@ pub fn mcp_tool_definitions_with_options(include_visual_grounding: bool) -> Valu
         }),
         json!({
             "name": "desktop_act_batch",
-            "description": "Compiled single-round-trip `cua-driver run_steps` batch executor over a persistent warm MCP pipe (~1ms IPC) with stale-token self-healing and incremental `observe` diff. Supports `set_value`, `paste` (verified atomic clipboard paste for CJK/code/rich editors), `invoke_menu`, `click`, `double_click`, `right_click`, `type`, `press`, `hotkey`, `scroll`, `drag`, `wait_for`, `assert_state`.",
+            "description": "Interruptible batch executor using direct native actions and a persistent driver connection with stale-token self-healing and incremental `observe` diff. Supports `set_value`, `set_checked` (verified native checkbox state), `paste` (verified atomic clipboard paste for CJK/code/rich editors), `invoke_menu`, `click`, `double_click`, `right_click`, `type`, `press`, `hotkey`, `scroll`, `scroll_to` (verified absolute position), `drag`, `wait_for`, `assert_state`.",
             "inputSchema": {
                 "type": "object",
                 "required": ["steps"],
@@ -734,13 +809,35 @@ pub fn mcp_tool_definitions_with_options(include_visual_grounding: bool) -> Valu
             }
         }),
         json!({
+            "name": "desktop_run_workflow",
+            "description": "Execute sequential verified batches across pinned windows in one call. Give every action a semantic role and name. Use wait_for or assert_state before switching windows. At most 64 steps. Stops on failure. Inspect completedStages, stoppedAtStage and per-stage receipts before resuming. Never replay a completed prefix.",
+            "inputSchema": {
+                "type":"object","required":["stages"],"additionalProperties":false,
+                "properties":{"stages":{"type":"array","minItems":1,"maxItems":16,"items":{
+                    "type":"object","required":["pid","windowId","steps"],"additionalProperties":false,
+                    "properties":{
+                        "pid":{"type":"integer","minimum":1},
+                        "windowId":{"type":"integer","minimum":1},
+                        "goal":{"type":"string"},
+                        "skipObserve":{"type":"boolean","default":false},
+                        "confirmHighRisk":{"type":"boolean","default":false,"description":"Only after explicit confirmation for this stage."},
+                        "copyPrevious":{"type":"object","additionalProperties":false,
+                            "description":"Only for an explicitly requested transfer. Prepend a set_value from a uniquely labeled plain text field of the previous window into the named field in this window. No clipboard. Counts as one step.",
+                            "required":["sourceLabel","destinationLabel"],
+                            "properties":{"sourceLabel":{"type":"string"},"destinationLabel":{"type":"string"}}},
+                        "steps":{"type":"array","items":workflow_step}
+                    }
+                }}}
+            }
+        }),
+        json!({
             "name": "desktop_run_script",
             "description": "Executes sandboxed JavaScript directly inside `cua-driver` (`run_script`) to collapse loops (scroll-until-found), conditional popups, and multi-row form fills into 1 MCP round-trip.",
             "inputSchema": {
                 "type": "object",
                 "required": ["script"],
                 "properties": {
-                    "script": { "type": "string", "description": "Sandboxed JS routine operating on the cua API" },
+                    "script": { "type": "string", "description": "Async JS function body. With a window target, use const app = await cua.getApp(wiseTarget); return await app.getState({include_screenshot:false});" },
                     "appBundleId": { "type": "string" },
                     "app": { "type": "string" },
                     "windowTitle": { "type": "string" },
@@ -820,16 +917,18 @@ pub fn mcp_tool_definitions_with_options(include_visual_grounding: bool) -> Valu
                     "windowId": { "type": "integer" },
                     "app": { "type": "string" },
                     "windowTitle": { "type": "string" },
-                    "expect": { "type": "array", "items": { "type": "object" } },
+                    "expect": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "type": "object" }, "description":"Example: [{\"element\":{\"selector\":{\"role\":\"AXTextField\",\"label_contains\":\"Email\"},\"value_equals\":\"ada@example.org\"}}]" },
+                    "timeoutMs": { "type": "integer", "minimum": 0, "maximum": 10000 },
+                    "stableSamples": { "type": "integer", "minimum": 1, "maximum": 5 },
                     "includeScreenshot": { "type": "boolean", "default": false }
                 }
             }
         }),
     ];
     let locate_desc = if include_visual_grounding {
-        "Fast visual element locator powered by the configured VLM grounding model (returns exact screenshot pixel coordinates + captureId)."
+        "Locate an exact accessibility label (including icon buttons), printed text, or a model-described target. Returns screenshot pixel coordinates and captureId. Set includeScreenshot=true to verify the point on the original frame. If requiresVerification is true, check the target before clicking. The target may be absent."
     } else {
-        "Fast zero-config visual text/button locator powered by native macOS Apple Vision Neural Engine OCR (~50ms, returns exact screenshot pixel coordinates + captureId)."
+        "Locate exact control labels and icon buttons with AX or printed text with local OCR. Returns screenshot pixel coordinates and captureId. For requiresVerification, check the original frame with includeScreenshot=true before clicking."
     };
     tools.push(json!({
         "name": "desktop_locate_visual",
@@ -838,12 +937,29 @@ pub fn mcp_tool_definitions_with_options(include_visual_grounding: bool) -> Valu
             "type": "object",
             "required": ["target"],
             "properties": {
-                "target": { "type": "string", "description": "Visible text/button label (or UI description when VLM grounding is enabled)" },
+                "target": { "type": "string", "description": "Visible text, button label, or macOS system symbol such as symbol:gearshape. A configured visual model can also take a UI description." },
                 "app": { "type": "string", "description": "App name or bundle ID (auto-resolves pid & windowId)" },
                 "windowTitle": { "type": "string", "description": "Optional window title substring" },
                 "pid": { "type": "integer" },
                 "windowId": { "type": "integer" },
+                "includeScreenshot": { "type": "boolean", "default": false, "description": "Return the same window image used for locating the candidate" },
                 "nth": { "type": "integer", "description": "0-based match index when multiple OCR labels match" }
+            }
+        }
+    }));
+    tools.push(json!({
+        "name": "desktop_locate_many",
+        "description": "Find 1–32 named controls, macOS symbols (symbol:bell), or printed labels in a single local observation. Returns ordered candidates or null and one shared captureId. Inspect the frame before acting. After a UI change, locate again. No clicks or remote image calls.",
+        "inputSchema": {
+            "type":"object", "required":["targets"], "additionalProperties":false,
+            "properties":{
+                "targets":{"type":"array","minItems":1,"maxItems":32,
+                    "items":{"type":"string","minLength":1,"maxLength":512}},
+                "pid":{"type":"integer"}, "windowId":{"type":"integer"},
+                "app":{"type":"string"}, "windowTitle":{"type":"string"},
+                "useLocalModel":{"type":"boolean","default":false,
+                    "description":"For up to 6 targets use the saved local MAI-UI or GTA1 adapter instead of OCR after AX and symbol matching. Requires the Wise loopback adapter."},
+                "includeScreenshot":{"type":"boolean","default":false}
             }
         }
     }));
@@ -898,11 +1014,13 @@ mod tests {
                 "desktop_windows",
                 "desktop_inspect",
                 "desktop_act_batch",
+                "desktop_run_workflow",
                 "desktop_run_script",
                 "desktop_zoom",
                 "desktop_browser",
                 "desktop_verify",
                 "desktop_locate_visual",
+                "desktop_locate_many",
                 "desktop_list_skills",
                 "desktop_record_skill",
             ]
@@ -918,6 +1036,8 @@ mod tests {
             .unwrap();
         assert!(action_enum.iter().any(|v| v == "paste"));
         assert!(action_enum.iter().any(|v| v == "set_value"));
+        assert!(action_enum.iter().any(|v| v == "set_checked"));
+        assert!(action_enum.iter().any(|v| v == "scroll_to"));
         assert!(action_enum.iter().any(|v| v == "invoke_menu"));
         assert!(action_enum.iter().any(|v| v == "visual_click"));
         assert!(batch_tool
@@ -927,6 +1047,9 @@ mod tests {
             .pointer("/inputSchema/properties/steps/items/properties/fallbackVisualTarget")
             .is_some());
 
+        let flow = arr.iter().find(|t| t["name"]=="desktop_run_workflow").unwrap();
+        assert_eq!(flow.pointer("/inputSchema/properties/stages/maxItems").unwrap(), 16);
+        assert!(flow.pointer("/inputSchema/properties/stages/items/properties/copyPrevious").is_some());
         let browser_tool = arr
             .iter()
             .find(|t| t["name"] == "desktop_browser")

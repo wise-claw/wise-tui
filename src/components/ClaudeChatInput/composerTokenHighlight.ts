@@ -1,6 +1,6 @@
 import { Plugin, PluginKey } from "@tiptap/pm/state";
-import type { EditorState } from "@tiptap/pm/state";
-import type { MarkType, Node, Schema } from "@tiptap/pm/model";
+import type { EditorState, Transaction } from "@tiptap/pm/state";
+import type { Mark, Node } from "@tiptap/pm/model";
 import { Decoration, DecorationSet, type DecorationAttrs } from "@tiptap/pm/view";
 import type { ComposerProseMirrorEditor } from "./composer-trigger-anchor";
 import { normalizeComposerEditorPlain } from "./composer-plain-utils";
@@ -72,6 +72,7 @@ function findAtHighlightRange(text: string, atIndex: number): ComposerHighlightR
 /** 扫描纯文本中的 @ 指派与 / 指令 token（与 composer 发送语义对齐，仅做视觉高亮）。 */
 export function findComposerHighlightRanges(plain: string): ComposerHighlightRange[] {
   const text = normalizeComposerPlain(plain);
+  if (!text.includes("@") && !text.includes("＠") && !text.includes("/")) return [];
   const ranges: ComposerHighlightRange[] = [];
   const occupied = new Array<boolean>(text.length).fill(false);
 
@@ -185,139 +186,66 @@ export function docToHighlightPlain(doc: PlainTextDoc): string {
   return normalizeComposerPlain(doc.textBetween(0, doc.content.size, "\n"));
 }
 
-function readHighlightMarkTypes(schema: Schema): {
-  at: MarkType | null;
-  slash: MarkType | null;
-} {
-  return {
-    at: schema.marks.wiseComposerAtHighlight ?? null,
-    slash: schema.marks.wiseComposerSlashHighlight ?? null,
-  };
-}
+// ProseMirror 节点不可变，且 @ / 高亮不会跨段。编辑其他段落时复用已校验的结果。
+const syncedBlocks = new WeakSet<Node>();
 
-function docHasAnyHighlightMark(
-  doc: Node,
-  atType: MarkType,
-  slashType: MarkType,
-): boolean {
-  let found = false;
-  doc.descendants((node) => {
+function syncBlockHighlights(
+  block: Node,
+  start: number,
+  tr: Transaction,
+  at: Mark,
+  slash: Mark,
+): void {
+  const plain = normalizeComposerPlain(block.textBetween(0, block.content.size, "", ""));
+  const ranges = findComposerHighlightRanges(plain);
+  // 纯文本段落的字符偏移就是段内位置。只有夹有 pill / 零宽字符时才需要映射。
+  if (ranges.length && plain.length !== block.content.size) {
+    const plan = buildHighlightDocPlan(block);
+    for (const range of ranges) {
+      range.start = resolvePlainOffsetToDocPos(plan, range.start);
+      range.end = resolvePlainOffsetToDocPos(plan, range.end);
+    }
+  }
+
+  // 同时遍历已有文本节点和目标区间，仅修正不匹配的部分，避免每次续写都重建所有 mark。
+  let index = 0;
+  block.descendants((node, pos) => {
     if (!node.isText) return;
-    if (node.marks.some((mark) => mark.type === atType || mark.type === slashType)) {
-      found = true;
-      return false;
+    const hasAt = at.isInSet(node.marks);
+    const hasSlash = slash.isInSet(node.marks);
+    const end = pos + node.nodeSize;
+    while (pos < end) {
+      while (index < ranges.length && ranges[index]!.end <= pos) index++;
+      const range = ranges[index];
+      const inside = range && range.start <= pos;
+      const kind = inside ? range.kind : null;
+      const next = range ? Math.min(end, inside ? range.end : range.start) : end;
+      if (hasAt && kind !== "at") tr.removeMark(start + pos, start + next, at);
+      if (hasSlash && kind !== "slash") tr.removeMark(start + pos, start + next, slash);
+      if (!hasAt && kind === "at") tr.addMark(start + pos, start + next, at);
+      if (!hasSlash && kind === "slash") tr.addMark(start + pos, start + next, slash);
+      pos = next;
     }
-    return undefined;
   });
-  return found;
 }
 
-function rangeHasExpectedMark(
-  doc: Node,
-  from: number,
-  to: number,
-  expected: MarkType,
-): boolean {
-  if (to <= from) return false;
-
-  let ok = true;
-  doc.nodesBetween(from, to, (node) => {
-    if (!node.isText) return;
-    if (!node.marks.some((mark) => mark.type === expected)) {
-      ok = false;
-      return false;
-    }
-    return undefined;
-  });
-  return ok;
-}
-
-interface HighlightMarkAnalysis {
-  inSync: boolean;
-  desired: ComposerHighlightRange[];
-  markOps: Array<{ from: number; to: number; mark: ReturnType<MarkType["create"]> }>;
-  hasAnyMark: boolean | null;
-}
-
-function analyzeHighlightMarks(
-  doc: Node,
-  atType: MarkType,
-  slashType: MarkType,
-): HighlightMarkAnalysis {
-  const plan = buildHighlightDocPlan(doc as unknown as PlainTextDoc);
-  const { plain } = plan;
-  if (!plain.includes("@") && !plain.includes("＠") && !plain.includes("/")) {
-    const hasAnyMark = docHasAnyHighlightMark(doc, atType, slashType);
-    return { inSync: !hasAnyMark, desired: [], markOps: [], hasAnyMark };
-  }
-
-  const desired = findComposerHighlightRanges(plain);
-  if (desired.length === 0) {
-    const hasAnyMark = docHasAnyHighlightMark(doc, atType, slashType);
-    return { inSync: !hasAnyMark, desired, markOps: [], hasAnyMark };
-  }
-
-  const markOps: Array<{ from: number; to: number; mark: ReturnType<MarkType["create"]> }> = [];
-  let inSync = true;
-  for (const range of desired) {
-    const from = resolvePlainOffsetToDocPos(plan, range.start);
-    const to = resolvePlainOffsetToDocPos(plan, range.end);
-    const expected = range.kind === "at" ? atType : slashType;
-    if (to <= from) {
-      inSync = false;
-      continue;
-    }
-    if (inSync && !rangeHasExpectedMark(doc, from, to, expected)) {
-      inSync = false;
-    }
-    markOps.push({
-      from,
-      to,
-      mark: expected.create(),
-    });
-  }
-
-  return { inSync, desired, markOps, hasAnyMark: null };
-}
-
-function buildComposerHighlightMarkSyncTransaction(
-  state: EditorState,
-): import("@tiptap/pm/state").Transaction | null {
+function buildComposerHighlightMarkSyncTransaction(state: EditorState): Transaction | null {
   const { doc, schema } = state;
-  const { at: atType, slash: slashType } = readHighlightMarkTypes(schema);
-  if (!atType || !slashType) return null;
-
-  const analysis = analyzeHighlightMarks(doc, atType, slashType);
-  if (analysis.inSync) return null;
-
-  if (analysis.markOps.length === 0) {
-    const hasAny =
-      analysis.hasAnyMark ?? docHasAnyHighlightMark(doc, atType, slashType);
-    if (analysis.desired.length === 0 && hasAny) {
-      const tr = state.tr;
-      tr.removeMark(0, doc.content.size, atType);
-      tr.removeMark(0, doc.content.size, slashType);
-      if (!tr.steps.length) return null;
-      tr.setMeta(COMPOSER_HIGHLIGHT_SYNC_META, true);
-      tr.setMeta("addToHistory", false);
-      return tr;
-    }
-    return null;
-  }
+  const at = schema.marks.wiseComposerAtHighlight?.create();
+  const slash = schema.marks.wiseComposerSlashHighlight?.create();
+  if (!at || !slash) return null;
 
   const tr = state.tr;
-  tr.removeMark(0, doc.content.size, atType);
-  tr.removeMark(0, doc.content.size, slashType);
-
-  for (const op of analysis.markOps) {
-    tr.addMark(op.from, op.to, op.mark);
-  }
-
+  doc.descendants((block, pos) => {
+    if (!block.isTextblock) return;
+    if (syncedBlocks.has(block)) return false;
+    const before = tr.steps.length;
+    syncBlockHighlights(block, pos + 1, tr, at, slash);
+    if (before === tr.steps.length) syncedBlocks.add(block);
+    return false;
+  });
   if (!tr.steps.length) return null;
-
-  tr.setMeta(COMPOSER_HIGHLIGHT_SYNC_META, true);
-  tr.setMeta("addToHistory", false);
-  return tr;
+  return tr.setMeta(COMPOSER_HIGHLIGHT_SYNC_META, true).setMeta("addToHistory", false);
 }
 
 /** 主动把 @ / 指令 mark 写回编辑器（setContent 跳过后、Semi 零宽字符整理后仍需调用）。 */

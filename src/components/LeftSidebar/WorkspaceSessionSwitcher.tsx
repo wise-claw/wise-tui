@@ -3,7 +3,7 @@ import { Dropdown } from "antd";
 import type { ClaudeSession } from "../../types";
 import { getSessionPreview } from "../ClaudeSessions/claudeChatHelpers";
 import { normalizeSessionTimestampMs } from "../ClaudeSessions/sessionGrouping";
-import { clearCompletedSessionRecords, useExecutedSessionIds, useClaudeSessionsLiveSnapshot } from "../../stores/claudeSessionsLiveStore";
+import { clearCompletedSessionRecords, getClaudeSessionsSnapshot, useExecutedSessionIds, useClaudeSessionsLiveSnapshot } from "../../stores/claudeSessionsLiveStore";
 import "./WorkspaceSessionSwitcher.css";
 import { ExpandIcon } from "./SidebarIcons";
 import { buildWorkspaceSidebarTreeRows, formatWorkspaceSidebarRelativeTime } from "../../utils/repositoryWorkspaceTree";
@@ -65,16 +65,17 @@ export function useSessionSwitchShortcuts({ sessions, repositorySessions = sessi
   onSelectSession?: (id: string) => void;
 }) {
   const preferences = useSidebarSessionPreferences();
-  const currentRepositorySessions = repositoryShortcutSessions(repositorySessions, repositoryPath, preferences);
-  const live = useClaudeSessionsLiveSnapshot();
-  const executedIds = useExecutedSessionIds();
-  const { running } = groupOpenedSessions(live.length ? live : sessions, executedIds);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!onSelectSession) return;
       const shortcut = sessionSwitchShortcut(event);
       if (!shortcut) return;
-      const items = shortcut.group === "running" ? running : currentRepositorySessions;
+      // 常驻快捷键不要让整棵侧栏订阅逐 token 更新；真正按下时再取最新状态和排序。
+      const live = getClaudeSessionsSnapshot();
+      const items = shortcut.group === "running"
+        ? (live.length ? live : sessions).filter((item) =>
+            !item.isSide && (item.status === "running" || item.status === "connecting"))
+        : repositoryShortcutSessions(repositorySessions, repositoryPath, preferences);
       const target = nextRunningSession(items, activeSessionId, shortcut.direction);
       if (!target) return;
       event.preventDefault();
@@ -82,7 +83,7 @@ export function useSessionSwitchShortcuts({ sessions, repositorySessions = sessi
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [running, currentRepositorySessions, activeSessionId, onSelectSession]);
+  }, [sessions, repositorySessions, repositoryPath, preferences, activeSessionId, onSelectSession]);
 }
 
 /** 会话动态列表行：运行中/已完成分组共用，面板与标题旁 dropdown 复用同一渲染。 */

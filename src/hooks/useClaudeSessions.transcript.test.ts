@@ -685,6 +685,23 @@ describe("applyDiskTranscriptTail sidebar preview", () => {
     });
   }
 
+  test("a late preview does not replace an already restored full history", async () => {
+    const session = reviewSession();
+    const full = { ...session, transcriptMemoryUnlimited: true, diskPreview: "完整历史" };
+    let sessions: ClaudeSession[] = [full];
+    const tailSizes = new Map([[session.id, 500]]);
+    await applyDiskTranscriptTail({
+      session,
+      tailLines: 2,
+      setSessions: (update) => { sessions = update(sessions); },
+      diskTailLinesBySession: tailSizes,
+      resolveSessionExecutionEngine: () => "claude",
+      loadSessionTranscriptLines: async () => [diffFragmentLine, assistantLine],
+    });
+    expect(sessions[0]).toBe(full);
+    expect(tailSizes.get(session.id)).toBe(500);
+  });
+
   test("keeps stream assistant that arrived while tail load was in flight", async () => {
     const session = terminalWorker({
       status: "running",

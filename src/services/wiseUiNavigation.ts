@@ -19,7 +19,6 @@ const WORKBENCH_TARGETS = new Set<WiseUiWorkbenchTarget>([
   "workflows",
   "scheduled-tasks",
   "channels",
-  "writing",
 ]);
 
 export function isWiseUiWorkbenchTarget(value: string): value is WiseUiWorkbenchTarget {

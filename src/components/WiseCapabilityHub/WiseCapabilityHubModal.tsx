@@ -20,7 +20,6 @@ import {
   BugOutlined,
   ClockCircleOutlined,
   CompassOutlined,
-  EditOutlined,
   FileSearchOutlined,
   GatewayOutlined,
   InboxOutlined,
@@ -627,14 +626,14 @@ export const WiseCapabilityHubModal = memo(function WiseCapabilityHubModal({
               </div>
             </section>
 
-            {/* 6. 质量闭环与内容创作 */}
+            {/* 6. 验收与异常修复 */}
             <section className="wise-cap-hub__domain-card">
               <div className="wise-cap-hub__domain-head">
                 <span className="wise-cap-hub__domain-title">
                   <span className="wise-cap-hub__domain-icon">
                     <BugOutlined />
                   </span>
-                  <span>6. 质量闭环与内容交付</span>
+                  <span>6. 验收与异常修复</span>
                 </span>
                 <Tag
                   bordered={false}
@@ -645,7 +644,7 @@ export const WiseCapabilityHubModal = memo(function WiseCapabilityHubModal({
                 </Tag>
               </div>
               <p className="wise-cap-hub__domain-desc">
-                Worktree 多路并行验收、Chrome 异常感知修复闭环与 AI 写作工坊，将产出直接沉淀并分发。
+                并行验收多个 Worktree 的改动，跟踪并修复 Chrome 检测到的异常。
               </p>
               <div className="wise-cap-hub__domain-actions">
                 <Button size="small" type="primary" ghost icon={<InboxOutlined />} onClick={() => executeAction({ kind: "workbench", workbench: "workflows", tab: "worktree-inbox" })}>
@@ -653,9 +652,6 @@ export const WiseCapabilityHubModal = memo(function WiseCapabilityHubModal({
                 </Button>
                 <Button size="small" icon={<BugOutlined />} onClick={() => executeAction({ kind: "workbench", workbench: "workflows", tab: "incident-pipeline" })}>
                   感知修复
-                </Button>
-                <Button size="small" icon={<EditOutlined />} onClick={() => executeAction({ kind: "workbench", workbench: "writing" })}>
-                  写作工坊
                 </Button>
               </div>
             </section>

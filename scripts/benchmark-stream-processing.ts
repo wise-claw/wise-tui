@@ -6,6 +6,7 @@ import type { ClaudeMessage, ToolUsePart } from "../src/types";
 // Run with: bun scripts/benchmark-stream-processing.ts
 // Synthetic CPU workloads; these do not measure model or network latency.
 const fragments = Array.from({ length: 2_000 }, (_, i) => `片段 ${i} 内容。`);
+const tokenFragments = Array<string>(8_000).fill("好");
 const messages: ClaudeMessage[] = Array.from({ length: 1_500 }, (_, i) => ({
   id: i,
   role: "assistant",
@@ -41,6 +42,7 @@ function measure(name: string, iterations: number, run: () => unknown): void {
 }
 
 measure("Join 2,000 text fragments", 10, () => joinAssistantTextPartBodies(fragments));
+measure("Join 8,000 single-character deltas", 5, () => joinAssistantTextPartBodies(tokenFragments));
 measure("Find latest TodoWrite in 1,500 messages", 100, () => extractLatestTodoWriteFromMessages(messages));
 measure("Fold 1,500 tool results in 3,000 transcript messages", 5, () => foldToolResultUserMessagesIntoAssistant(transcript));
 measure("Apply a batch of 1,500 tool results", 10, () => applyToolResultPartsToMessages(messages, toolUpdates));
@@ -64,3 +66,12 @@ measure("30 streams / 300 tabs: previous per-event list map", 100, () => {
 });
 measure("30 streams / 300 tabs: indexed frame batch", 100, () =>
   applyStreamSessionBatch(concurrentSessions, concurrentUpdates));
+
+const { publishClaudeSessions } = await import("../src/stores/claudeSessionsLiveStore");
+let frame = concurrentSessions;
+measure("Publish a streaming frame / 300 tabs", 300, () => {
+  const next = frame.slice();
+  next[0] = { ...frame[0]!, createdAt: frame[0]!.createdAt + 1 };
+  publishClaudeSessions(next);
+  frame = next;
+});

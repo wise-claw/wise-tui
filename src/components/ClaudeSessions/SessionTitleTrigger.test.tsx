@@ -9,6 +9,8 @@ const DOM_KEYS = [
   "window",
   "document",
   "HTMLElement",
+  "SVGElement",
+  "ShadowRoot",
   "Element",
   "Node",
   "Event",
@@ -31,7 +33,7 @@ const SAMPLE_SESSION = {
   id: "session-1",
   repositoryPath: "/tmp/repo",
   repositoryName: "repo",
-  preview: "测试会话标题",
+  diskPreview: "测试会话标题",
   createdAt: 1,
   updatedAt: 1,
 } as unknown as ClaudeSession;
@@ -94,6 +96,9 @@ test("按住会话标题拖动达到阈值后触发窗口拖动且不弹出重�
   });
   const btn = container.querySelector<HTMLButtonElement>(".app-topbar-session-title")!;
   expect(btn).toBeTruthy();
+  expect(btn.textContent).toContain("测试会话标题");
+  // 挂载会加载标题偏好，下面只检查拖动手势发出的 IPC。
+  invoked = [];
 
   await act(async () => {
     btn.dispatchEvent(

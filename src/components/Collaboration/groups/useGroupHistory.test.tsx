@@ -48,3 +48,42 @@ test("a late request from the previous group cannot replace the newly opened cha
   await act(async () => { pendingA!({ messages: [row(1, "迟到的群 A 消息")], hasOlder: false, hasNewer: false, oldest: 1, newest: 1 }); await flush(); });
   expect(result!.messages.map((m) => m.content)).toEqual(["群 B 的消息"]);
 });
+
+test("重叠页只读一次，空闲刷新保留历史引用，状态变化与清空仍可见", async () => {
+  rows = Array.from({ length: 80 }, (_, i) => row(i + 1));
+  await act(async () => { view = create(createElement(Harness, { group: "a" })); await flush(); });
+  await act(async () => { await result!.loadOlder(); });
+  const loaded = result!.messages;
+  rows = structuredClone(rows);
+  api.mockClear();
+  await act(async () => { await result!.refresh(); });
+  expect(api).toHaveBeenCalledTimes(1);
+  expect(result!.messages).toBe(loaded);
+  rows[79] = { ...rows[79]!, runs: [{ state: "running" } as any] };
+  await act(async () => { await result!.refresh(); });
+  expect(result!.messages[79]!.runs?.[0]?.state).toBe("running");
+  rows[79] = { ...rows[79]!, runs: [{ state: "succeeded" } as any] };
+  rows.push(row(81));
+  await act(async () => { await result!.refresh(); });
+  expect(result!.messages[79]!.runs?.[0]?.state).toBe("succeeded");
+  expect(result!.messages).toHaveLength(81);
+  expect(api).toHaveBeenCalledTimes(3);
+  rows = [];
+  await act(async () => { await result!.refresh(); });
+  expect(result!.messages).toEqual([]);
+  expect(result!.hasOlder).toBe(false);
+});
+
+test("清空消息后在途的历史页不能恢复旧内容", async () => {
+  rows = [row(1)];
+  await act(async () => { view = create(createElement(Harness, { group: "a" })); await flush(); });
+  deferA = true;
+  await act(async () => {
+    const request = result!.refresh();
+    result!.clear();
+    pendingA!({ messages: [row(1)], hasOlder: false, hasNewer: false, oldest: 1, newest: 1 });
+    await request;
+  });
+  expect(result!.messages).toEqual([]);
+  expect(result!.loading).toBe(false);
+});

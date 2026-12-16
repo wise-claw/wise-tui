@@ -303,25 +303,28 @@ fn list_codex_disk_sessions_blocking(project_path: &str) -> Vec<NativeCliDiskSes
         .collect()
 }
 
-/// zstd 解压到内存；遇到半写入帧时保留已解出的内容。
-fn decode_zstd_bytes(path: &Path, max_bytes: usize) -> Vec<u8> {
-    let Ok(file) = fs::File::open(path) else {
-        return Vec::new();
-    };
-    let Ok(mut decoder) = zstd::stream::read::Decoder::new(file) else {
-        return Vec::new();
-    };
-    let mut out: Vec<u8> = Vec::new();
-    let mut chunk = [0u8; 64 * 1024];
-    while out.len() < max_bytes {
-        match decoder.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(n) => out.extend_from_slice(&chunk[..n]),
-            Err(_) => break,
+/// 逐行解压，不为预览或尾页保留整份日志。半写入帧仍处理已解出的最后一段。
+fn visit_dsh_lines(path: &Path, max_bytes: usize, mut visit: impl FnMut(&str) -> bool) {
+    let Ok(file) = fs::File::open(path) else { return };
+    let Ok(decoder) = zstd::stream::read::Decoder::new(file) else { return };
+    let mut reader = BufReader::with_capacity(64 * 1024, decoder.take(max_bytes as u64));
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let result = reader.read_until(b'\n', &mut line);
+        if line.is_empty() {
+            break;
+        }
+        if line.last() == Some(&b'\n') {
+            line.pop();
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
+        }
+        if !visit(&String::from_utf8_lossy(&line)) || result.is_err() {
+            break;
         }
     }
-    out.truncate(max_bytes);
-    out
 }
 
 fn dsh_session_jsonl_path(session_dir: &Path) -> Option<PathBuf> {
@@ -354,14 +357,11 @@ fn dsh_session_jsonl_path(session_dir: &Path) -> Option<PathBuf> {
 
 /// 只用解出的前若干行补齐预览/标题/模型。
 fn scan_dsh_head(path: &Path) -> (String, Option<String>, Option<String>) {
-    let bytes = decode_zstd_bytes(path, PREVIEW_MAX_BYTES);
-    let text = String::from_utf8_lossy(&bytes);
     let mut preview = String::new();
-    let mut title: Option<String> = None;
-    for (index, line) in text.lines().enumerate() {
-        if index >= PREVIEW_MAX_LINES {
-            break;
-        }
+    let mut title = None;
+    let mut scanned = 0;
+    visit_dsh_lines(path, PREVIEW_MAX_BYTES, |line| {
+        scanned += 1;
         if title.is_none() {
             title = parse_dsh_session_title(line);
         }
@@ -370,10 +370,8 @@ fn scan_dsh_head(path: &Path) -> (String, Option<String>, Option<String>) {
                 preview = text;
             }
         }
-        if !preview.is_empty() && title.is_some() {
-            break;
-        }
-    }
+        scanned < PREVIEW_MAX_LINES && (preview.is_empty() || title.is_none())
+    });
     (preview, title, None)
 }
 
@@ -543,12 +541,12 @@ fn list_cursor_editor_sessions_in_root(root: &Path) -> Vec<NativeCliDiskSessionI
     out
 }
 
-fn read_cursor_editor_transcript(path: &Path) -> Vec<String> {
+fn read_cursor_editor_transcript(path: &Path, tail: Option<usize>) -> Vec<String> {
     let Ok(file) = fs::File::open(path) else {
         return Vec::new();
     };
     let timestamp = file_mtime_ms(path);
-    BufReader::new(file.take(TRANSCRIPT_MAX_BYTES as u64))
+    let mapped = BufReader::new(file.take(TRANSCRIPT_MAX_BYTES as u64))
         .lines()
         .take(TRANSCRIPT_MAX_LINES)
         .map_while(Result::ok)
@@ -576,8 +574,12 @@ fn read_cursor_editor_transcript(path: &Path) -> Vec<String> {
                 }
             }
             Some(row.to_string())
-        })
-        .collect()
+        });
+    let mut rows = VecDeque::new();
+    for row in mapped {
+        push_transcript_line(&mut rows, row, tail);
+    }
+    rows.into()
 }
 
 /// Cursor ACP：扫 `~/.cursor/acp-sessions/*/meta.json`，按 cwd 匹配仓库。
@@ -780,17 +782,14 @@ fn read_codex_transcript_files_forward(paths: &[PathBuf], limit: Option<usize>) 
             let Ok(line) = line else { break };
             // 完整历史不能在前 20,000 行提前停止，否则长线程尾部与历史分页都会缺失。
             for mapped in map_codex_rollout_line(&line) {
-                out.push_back(mapped);
-                if limit.is_some_and(|count| out.len() > count) {
-                    out.pop_front();
-                }
+                push_transcript_line(&mut out, mapped, limit);
             }
         }
     }
     out.into_iter().collect()
 }
 
-fn read_dsh_transcript(project_path: &str, session_id: &str) -> Vec<String> {
+fn read_dsh_transcript(project_path: &str, session_id: &str, tail: Option<usize>) -> Vec<String> {
     if !is_safe_native_session_id(session_id) {
         return Vec::new();
     }
@@ -818,27 +817,27 @@ fn read_dsh_transcript(project_path: &str, session_id: &str) -> Vec<String> {
         let Some(jsonl) = fallback else {
             return Vec::new();
         };
-        return map_dsh_lines(decode_zstd_bytes(&jsonl, TRANSCRIPT_MAX_BYTES));
+        return map_dsh_lines(&jsonl, tail);
     };
-    map_dsh_lines(decode_zstd_bytes(&jsonl, TRANSCRIPT_MAX_BYTES))
+    map_dsh_lines(&jsonl, tail)
 }
 
 /// Cursor 转录：先读编辑器导出，再回读 Wise `cursor-runs` 中绑定该 agent id 的 jsonl；
 /// 否则只返回 `cursor_agent` 绑定行，保证续接可用（ACP store.db 不直接可读）。
-fn read_cursor_acp_transcript(project_path: &str, agent_id: &str) -> Vec<String> {
+fn read_cursor_acp_transcript(project_path: &str, agent_id: &str, tail: Option<usize>) -> Vec<String> {
     if !is_safe_native_session_id(agent_id) {
         return Vec::new();
     }
     if let Some(path) = cursor_project_transcripts_root(project_path)
         .and_then(|root| cursor_project_transcript_path(&root, agent_id))
     {
-        let lines = read_cursor_editor_transcript(&path);
+        let lines = read_cursor_editor_transcript(&path, tail);
         if !lines.is_empty() {
             return lines;
         }
     }
     if let Some(tab_id) = find_cursor_tab_id_for_agent(project_path, agent_id) {
-        if let Ok(lines) = load_cursor_session_jsonl(project_path, &tab_id, None) {
+        if let Ok(lines) = load_cursor_session_jsonl(project_path, &tab_id, tail) {
             if !lines.is_empty() {
                 return lines;
             }
@@ -851,25 +850,25 @@ fn read_cursor_acp_transcript(project_path: &str, agent_id: &str) -> Vec<String>
     .to_string()]
 }
 
-fn map_dsh_lines(bytes: Vec<u8>) -> Vec<String> {
-    let text = String::from_utf8_lossy(&bytes);
-    let mut out: Vec<String> = Vec::new();
-    for line in text.lines() {
-        if out.len() >= TRANSCRIPT_MAX_LINES {
-            break;
+fn map_dsh_lines(path: &Path, tail: Option<usize>) -> Vec<String> {
+    let mut rows = VecDeque::new();
+    // 上限按已映射的总行数计算，不能使用尾页队列长度。
+    let mut mapped = 0;
+    visit_dsh_lines(path, TRANSCRIPT_MAX_BYTES, |line| {
+        for row in map_dsh_session_line(line) {
+            mapped += 1;
+            push_transcript_line(&mut rows, row, tail);
         }
-        for mapped in map_dsh_session_line(line) {
-            out.push(mapped);
-        }
-    }
-    out
+        mapped < TRANSCRIPT_MAX_LINES
+    });
+    rows.into()
 }
 
-fn tail_lines(mut lines: Vec<String>, tail: Option<usize>) -> Vec<String> {
-    match tail {
-        Some(tail) if tail > 0 && lines.len() > tail => lines.split_off(lines.len() - tail),
-        _ => lines,
+fn push_transcript_line(rows: &mut VecDeque<String>, row: String, tail: Option<usize>) {
+    if tail.is_some_and(|limit| limit > 0 && rows.len() == limit) {
+        rows.pop_front();
     }
+    rows.push_back(row);
 }
 
 /// Ordered fallback candidates; a revision is only a hint, never transcript data.
@@ -1086,20 +1085,21 @@ pub(crate) async fn load_native_cli_session_transcript(
     tokio::task::spawn_blocking(move || {
         let lines = match engine {
             NativeEngine::Codex if raw_for_analysis.unwrap_or(false) => {
-                let mut rows = Vec::new();
+                let mut rows = VecDeque::new();
                 for path in codex_rollout_files_for_session(&session_id) {
                     let file = fs::File::open(path).map_err(|e| format!("读取原始 Codex 日志失败: {e}"))?;
                     for line in BufReader::new(file).lines() {
-                        rows.push(line.map_err(|e| format!("读取原始 Codex 日志失败: {e}"))?);
+                        let row = line.map_err(|e| format!("读取原始 Codex 日志失败: {e}"))?;
+                        push_transcript_line(&mut rows, row, tail_lines);
                     }
                 }
-                return Ok(self::tail_lines(rows, tail_lines));
+                rows.into()
             }
             NativeEngine::Codex => read_codex_transcript(&session_id, tail_lines),
-            NativeEngine::DeepSeek => read_dsh_transcript(&project, &session_id),
-            NativeEngine::Cursor => read_cursor_acp_transcript(&project, &session_id),
+            NativeEngine::DeepSeek => read_dsh_transcript(&project, &session_id, tail_lines),
+            NativeEngine::Cursor => read_cursor_acp_transcript(&project, &session_id, tail_lines),
         };
-        Ok(self::tail_lines(lines, tail_lines))
+        Ok(lines)
     })
     .await
     .map_err(|e| format!("load_native_cli_session_transcript 任务异常: {e}"))?
@@ -1594,7 +1594,9 @@ mod tests {
         let listed = list_cursor_editor_sessions_in_root(&root);
         assert_eq!(listed.len(), 2);
         assert!(listed.iter().all(|s| s.preview == "今天的 Cursor 请求"));
-        let lines = read_cursor_editor_transcript(&path);
+        let lines = read_cursor_editor_transcript(&path, None);
+        assert_eq!(read_cursor_editor_transcript(&path, Some(1)), lines[1..]);
+        assert_eq!(read_cursor_editor_transcript(&path, Some(0)), lines);
         assert_eq!(lines.len(), 2);
         let user_row: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
         assert_eq!(user_row["type"], "user");
@@ -1666,17 +1668,36 @@ mod tests {
             encoder.write_all(payload.as_bytes()).expect("write");
             encoder.finish().expect("finish");
         }
-        let decoded = String::from_utf8(decode_zstd_bytes(&path, 64 * 1024)).expect("utf8");
-        assert!(decoded.contains("\"type\":\"session\""));
-        assert_eq!(decoded.lines().count(), 2);
+        let mut lines = Vec::new();
+        visit_dsh_lines(&path, 64 * 1024, |line| {
+            lines.push(line.to_owned());
+            true
+        });
+        assert_eq!(lines, payload.lines().collect::<Vec<_>>());
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn tail_lines_keeps_only_tail() {
-        let lines = vec!["a".to_string(), "b".to_string(), "c".to_string()];
-        assert_eq!(tail_lines(lines.clone(), Some(2)), vec!["b", "c"]);
-        assert_eq!(tail_lines(lines.clone(), None), lines);
+    fn dsh_stream_preserves_preview_limits_and_mapped_tail() {
+        let path = std::env::temp_dir().join(format!("wise-dsh-{}.zstd", uuid::Uuid::new_v4()));
+        let user = r#"{"type":"user/message","data":{"source":{"kind":"user"},"content":"你好"}}"#;
+        let title = r#"{"type":"session/title","data":{"title":"主题"}}"#;
+        let payload = format!("{title}\r\n{user}\n{}\n{user}\ninvalid\n{{\"type\":\"session\",\"id\":\"end\"}}", "x".repeat(70_000));
+        fs::write(&path, zstd::encode_all(payload.as_bytes(), 1).unwrap()).unwrap();
+        let expected: Vec<_> = payload.lines().flat_map(map_dsh_session_line).collect();
+        assert_eq!(expected.len(), 3);
+        assert_eq!(scan_dsh_head(&path), ("你好".into(), Some("主题".into()), None));
+        for limit in [None, Some(0), Some(1), Some(2), Some(100)] {
+            let start = limit.filter(|n| *n > 0).map_or(0, |n| expected.len().saturating_sub(n));
+            assert_eq!(map_dsh_lines(&path, limit), expected[start..]);
+        }
+        let mut truncated = Vec::new();
+        visit_dsh_lines(&path, title.len() + 5, |line| {
+            truncated.push(line.to_owned());
+            true
+        });
+        assert_eq!(truncated, [title, &user[..3]]);
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

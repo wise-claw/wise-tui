@@ -52,6 +52,8 @@ test("all HTML entries and script dependencies invalidate the cached build", () 
     expect(hashPaths(root, inputs)).not.toBe(changedEntry);
     writeFileSync(join(root, ".env.local"), "VITE_FEATURE=1");
     expect(frontendBuildInputs(root)).toContain(".env.local");
+    expect(inputs).toContain("vite.config.js");
+    expect(inputs).toContain("vite.config.ts");
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -100,4 +102,21 @@ test("failed type checking waits for bundling and never validates successful art
   finishBundle();
   await expect(stages).rejects.toThrow("invalid types");
   expect(calls).toEqual(["类型检查", "前端打包"]);
+});
+
+test("source hashing follows linked directories and detects missing link targets", () => {
+  const root = mkdtempSync(join(tmpdir(), "wise-build-source-links-"));
+  try {
+    mkdirSync(join(root, "src"));
+    mkdirSync(join(root, "shared"));
+    const file = join(root, "shared/value.ts");
+    symlinkSync(join(root, "shared"), join(root, "src/linked"), "junction");
+    writeFileSync(file, "one");
+    const first = hashPaths(root, ["src"]);
+    writeFileSync(file, "two");
+    const second = hashPaths(root, ["src"]);
+    expect(second).not.toBe(first);
+    rmSync(join(root, "shared"), { recursive: true });
+    expect(hashPaths(root, ["src"])).not.toBe(second);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

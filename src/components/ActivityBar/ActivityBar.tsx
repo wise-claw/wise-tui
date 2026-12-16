@@ -5,7 +5,6 @@ import {
   BranchesOutlined,
   ClockCircleOutlined,
   CompassOutlined,
-  EditOutlined,
   GatewayOutlined,
   MessageOutlined,
   SettingOutlined,
@@ -28,7 +27,6 @@ export interface ActivityBarProps {
   onSelectWorkflows: () => void;
   onSelectScheduledTasks: () => void;
   onSelectChannels: () => void;
-  onSelectWriting: () => void;
   onSelectSettings: () => void;
   onOpenCapabilityHub?: () => void;
 }
@@ -53,7 +51,6 @@ export const ActivityBar = memo(function ActivityBar({
   onSelectWorkflows,
   onSelectScheduledTasks,
   onSelectChannels,
-  onSelectWriting,
   onSelectSettings,
   onOpenCapabilityHub,
 }: ActivityBarProps) {
@@ -68,7 +65,6 @@ export const ActivityBar = memo(function ActivityBar({
     viewMode.kind === "scheduled-tasks" ||
     (viewMode.kind === "cockpit" && viewMode.hubPane === "automation");
   const isChannels = viewMode.kind === "channels";
-  const isWriting = viewMode.kind === "writing";
   const isAuthor = viewMode.kind === "author";
 
   const botRunningCount = botBadge.runningBgTasks + botBadge.runningTasks;
@@ -143,13 +139,6 @@ export const ActivityBar = memo(function ActivityBar({
       active: isChannels,
       activeDot: pulse.connectedGatewayCount > 0,
       onClick: onSelectChannels,
-    },
-    {
-      key: "writing",
-      label: "写作工坊（AI 写文章）",
-      icon: <EditOutlined />,
-      active: isWriting,
-      onClick: onSelectWriting,
     },
   ];
 

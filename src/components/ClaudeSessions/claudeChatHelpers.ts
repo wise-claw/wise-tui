@@ -598,24 +598,28 @@ export function getLatestDispatchedTeamName(session: ClaudeSession): string | nu
 /** 会话列表标题：单行折叠空白；超长由 CSS ellipsis 裁切，保留完整原文供 title 悬停。 */
 export const SESSION_LIST_TITLE_MAX = 42;
 
-/** 预览只依赖 messages 与三个标量；按数组身份+标量缓存，顶栏比较器/标签/列表同 tick 共享一次推导。 */
-const sessionPreviewCache = new WeakMap<ClaudeSession["messages"], Map<string, string>>();
+/** 每个不可变消息列表仅缓存当前标题，避免反复拼长键、长期保留旧标题。 */
+const sessionPreviewCache = new WeakMap<ClaudeSession["messages"], {
+  repositoryName: string;
+  diskPreview: ClaudeSession["diskPreview"];
+  threadName: ClaudeSession["threadName"];
+  preview: string;
+}>();
 
 export function getSessionPreview(session: ClaudeSession): string {
-  const scalarKey = `${session.repositoryName ?? ""}\u0000${session.diskPreview ?? ""}\u0000${session.threadName ?? ""}`;
-  let byScalars = sessionPreviewCache.get(session.messages);
-  if (!byScalars) {
-    byScalars = new Map();
-    sessionPreviewCache.set(session.messages, byScalars);
+  const { messages, diskPreview, threadName } = session;
+  const repositoryName = session.repositoryName ?? "";
+  const cached = messages && sessionPreviewCache.get(messages);
+  if (cached && cached.repositoryName === repositoryName &&
+      cached.diskPreview === diskPreview && cached.threadName === threadName) {
+    return cached.preview;
   }
-  const cached = byScalars.get(scalarKey);
-  if (cached !== undefined) return cached;
-  const repo = session.repositoryName ?? "";
-  const source = resolveSessionListPreviewSource(session);
+  // 只有磁盘摘要、尚未装载 messages 的标签不写入 WeakMap。
+  const source = resolveSessionListPreviewSource({ messages: messages ?? [], diskPreview, threadName });
   const preview = !source
     ? "新会话"
-    : stripRedundantRepoBracketPrefix(source, repo).replace(/\s+/g, " ").trim() || "新会话";
-  byScalars.set(scalarKey, preview);
+    : stripRedundantRepoBracketPrefix(source, repositoryName).replace(/\s+/g, " ").trim() || "新会话";
+  if (messages) sessionPreviewCache.set(messages, { repositoryName, diskPreview, threadName, preview });
   return preview;
 }
 

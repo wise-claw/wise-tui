@@ -3,11 +3,64 @@ import { spawnSync } from "node:child_process";
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { createRefRegistry } from "../../stagehand-cli/refs.mjs";
 import { createDiagnosticsStore, summarizeDiagnostics } from "../../stagehand-cli/diagnostics.mjs";
 import { parseWiseBrowseArgv, formatCliOutput } from "../../stagehand-cli/argv.mjs";
 import { handleMcpMessage } from "../../stagehand-cli/mcp.mjs";
 
 describe("P1: real-time console / page-error / network diagnostics", () => {
+  test("external page churn releases SDK subscriptions, errors and snapshot trees", async () => {
+    const store = createDiagnosticsStore();
+    const refs = createRefRegistry();
+    let active = 0;
+    const page = {
+      async on() {
+        active++;
+        return { unsubscribe: async () => { active--; } };
+      },
+    };
+    await store.ensurePage(page, "live");
+    for (let i = 0; i < 500; i++) {
+      const key = `closed-${i}`;
+      await store.ensurePage(page, key);
+      await store.ensurePage(page, key);
+      store.record(key, { kind: "page-error", message: "error" });
+      refs.set(key, "https://test", {}, "tree");
+      const live = new Set(["live"]);
+      store.retainPages(live);
+      refs.retainPages(live);
+      expect(store.getSummary(key).total).toBe(0);
+      expect(refs.getSnapshotMeta(key)).toBeNull();
+    }
+    expect(active).toBe(1);
+    store.clear();
+    expect(active).toBe(0);
+  });
+
+  test("invalidation handles late subscriptions, events and Playwright off()", async () => {
+    const store = createDiagnosticsStore();
+    let removed = 0;
+    let late!: (event: unknown) => void;
+    const pending = store.ensurePage({
+      async on(_event: string, fn: typeof late) {
+        late = fn;
+        return { unsubscribe: () => { removed++; } };
+      },
+    }, "same");
+    store.invalidate("same");
+    let current!: typeof late;
+    await store.ensurePage({
+      on(_event: string, fn: typeof late) { current = fn; },
+      off(_event: string, fn: typeof late) { if (fn === current) removed++; },
+    }, "same");
+    await pending;
+    late({ type: () => "error", text: () => "old" });
+    current({ type: () => "error", text: () => "new" });
+    expect(store.getSummary("same").consoleErrors).toEqual(["new"]);
+    store.clear();
+    expect(removed).toBe(2);
+  });
+
   test("summarizes and tracks delta errors per page", () => {
     const store = createDiagnosticsStore({ maxEventsPerPage: 20 });
     const c0 = store.cursor();
@@ -46,7 +99,7 @@ describe("P1: real-time console / page-error / network diagnostics", () => {
   test("attaches incremental page errors and failed requests to action pageMeta in sidecar", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "wise-p1-diag-"));
     try {
-      for (const name of ["cli", "argv", "assert", "auth", "ipc", "runtime", "updater", "refs", "diagnostics", "content"]) {
+      for (const name of ["cli", "argv", "assert", "auth", "ipc", "runtime", "updater", "refs", "diagnostics", "content", "security"]) {
         await copyFile(path.join(import.meta.dir, `../../stagehand-cli/${name}.mjs`), path.join(dir, `${name}.mjs`));
       }
       const sdk = path.join(dir, "node_modules/@browserbasehq/stagehand");
@@ -64,6 +117,9 @@ describe("P1: real-time console / page-error / network diagnostics", () => {
             title: async () => 'Checkout',
             on: (ev, cb) => { if (ev === 'console') listeners.push(cb); },
             evaluate: async (expr) => {
+              if (String(expr).includes("diag: typeof window.__wiseDiagDrain")) {
+                return { url: await page.url(), title: await page.title(), diag: drained.splice(0, drained.length) };
+              }
               if (String(expr).startsWith("typeof window.__wiseDiagDrain")) return drained.splice(0, drained.length);
               return null;
             },

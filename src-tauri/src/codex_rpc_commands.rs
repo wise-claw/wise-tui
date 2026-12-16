@@ -47,27 +47,66 @@ const CODEX_GOAL_CONTINUATION_TIMEOUT: Duration = Duration::from_secs(30);
 /// 只有目标进入终态（完成/暂停/受阻/额度或预算受限）或清除后才结束订阅。
 #[derive(Default)]
 struct CodexGoalLoopState {
+    /// thread/resume 会先回放旧目标（包括 cleared），再通知本次 set 的结果。
+    /// 两种通知共用同一队列，不能靠清空队列或等待固定时间区分。
+    pending_objective: Option<String>,
+    goal_mode: bool,
     terminal: bool,
     completed_turns: u32,
 }
 
 impl CodexGoalLoopState {
-    fn observe(&mut self, notification: &ServerNotification) {
+    fn from_ack(goal: Option<crate::codex_rpc_types::ThreadGoal>) -> Self {
+        let Some(goal) = goal else { return Self::default() };
+        let active = goal.status.eq_ignore_ascii_case("active");
+        Self {
+            pending_objective: active.then_some(goal.objective),
+            goal_mode: true,
+            terminal: !active,
+            completed_turns: 0,
+        }
+    }
+
+    /// 旧快照既不能结束订阅，也不能覆盖目标栏。服务端可能先发 turn/started。
+    fn accepts(&mut self, thread: &str, notification: &ServerNotification) -> bool {
         match notification {
-            ServerNotification::ThreadGoalUpdated { goal, .. } => {
-                if goal.status.eq_ignore_ascii_case("active") {
-                    // 首个回合尚未完成前收到 active 快照（如复用连接上残留旧终态后重启目标），允许解除终态。
+            ServerNotification::ThreadGoalUpdated { thread_id, goal, .. } => {
+                if (!thread_id.is_empty() && thread_id != thread)
+                    || (!goal.thread_id.is_empty() && goal.thread_id != thread)
+                {
+                    return false;
+                }
+                let active = goal.status.eq_ignore_ascii_case("active");
+                if let Some(expected) = &self.pending_objective {
+                    if !active || goal.objective != *expected {
+                        return false;
+                    }
+                    self.pending_objective = None;
+                }
+                if active {
+                    self.goal_mode = true;
                     if self.completed_turns == 0 {
                         self.terminal = false;
                     }
                 } else {
-                    // 终态一旦出现就不再被后续 active 快照覆盖；暂停/完成/受阻/受限都应尽快收尾。
                     self.terminal = true;
                 }
             }
-            ServerNotification::ThreadGoalCleared { .. } => self.terminal = true,
+            ServerNotification::ThreadGoalCleared { thread_id } => {
+                if (!thread_id.is_empty() && thread_id != thread) || self.pending_objective.is_some() {
+                    return false;
+                }
+                self.terminal = true;
+            }
+            ServerNotification::TurnStarted { thread_id, .. } => {
+                if !thread_id.is_empty() && thread_id != thread {
+                    return false;
+                }
+                self.pending_objective = None;
+            }
             _ => {}
         }
+        true
     }
 
     fn note_turn_completed(&mut self) {
@@ -836,31 +875,38 @@ pub(crate) async fn execute_codex_rpc(
         session
             .start_goal_turn(objective, params.goal_token_budget)
             .await
+            .map(Some)
     } else if params.system_context.is_some()
         && crate::codex_rpc_types::extract_composer_image_paths(trimmed_prompt).is_empty() {
-        session.start_turn_with_items(vec![crate::codex_rpc_types::TurnInputItem::text(dispatch_prompt)], effort).await
+        session
+            .start_turn_with_items(vec![crate::codex_rpc_types::TurnInputItem::text(dispatch_prompt)], effort)
+            .await
+            .map(|_| None)
     } else {
-        session.start_turn(&dispatch_prompt, effort).await
+        session.start_turn(&dispatch_prompt, effort).await.map(|_| None)
     };
-    if let Err(e) = turn_result {
-        let msg = format!("Codex turn 启动失败: {e}");
-        eprintln!("[codex_rpc] {msg}");
-        emit_and_persist_rpc_output_line(
-            &app,
-            &params.project_path,
-            &session_id,
-            &json!({
-                "type": "assistant",
-                "message": { "role": "assistant", "content": [{ "type": "text", "text": &msg }] }
-            }).to_string(),
-            invocation_key.as_deref(),
-        );
-        let _ = session.shutdown().await;
-        let registry = app.state::<ClaudeSessionRegistry>();
-        registry.mark_completed(&session_id, false);
-        emit_rpc_complete(&app, invocation_key.as_deref(), &session_id, false);
-        return Err(msg);
-    }
+    let accepted_goal = match turn_result {
+        Ok(goal) => goal,
+        Err(e) => {
+            let msg = format!("Codex turn 启动失败: {e}");
+            eprintln!("[codex_rpc] {msg}");
+            emit_and_persist_rpc_output_line(
+                &app,
+                &params.project_path,
+                &session_id,
+                &json!({
+                    "type": "assistant",
+                    "message": { "role": "assistant", "content": [{ "type": "text", "text": &msg }] }
+                }).to_string(),
+                invocation_key.as_deref(),
+            );
+            let _ = session.shutdown().await;
+            let registry = app.state::<ClaudeSessionRegistry>();
+            registry.mark_completed(&session_id, false);
+            emit_rpc_complete(&app, invocation_key.as_deref(), &session_id, false);
+            return Err(msg);
+        }
+    };
 
     eprintln!("[codex_rpc] runtime={} turn_dispatched_in_ms={}",
         if reused_runtime { "reused" } else { "cold" }, dispatch_started.elapsed().as_millis());
@@ -869,9 +915,6 @@ pub(crate) async fn execute_codex_rpc(
     let mut events = session.take_events();
     let active_thread_id = session.current_thread_id().unwrap_or_default().to_string();
     let mut active_turn_id = session.current_turn_id().unwrap_or_default().to_string();
-    // 目标模式的 turn 由 app-server 自动开启，id 只能从 turn/started 通知取得；
-    // 普通回合若触发模型 create_goal 或续接活跃目标，也会动态进入目标模式以承接后续自动回合。
-    let mut goal_mode = goal_objective.is_some();
     // Store the session for potential interrupt/shutdown.
     let session_arc = Arc::new(TokioMutex::new(session));
     {
@@ -919,16 +962,20 @@ pub(crate) async fn execute_codex_rpc(
         let mut completed_cleanly = false;
         let mut stream_adapt_state = CodexRpcStreamAdaptState::default();
         let mut transcript_writer = None;
-        let mut goal_state = CodexGoalLoopState::default();
+        if let Some(goal) = &accepted_goal {
+            let line = json!({ "type": "system", "subtype": "thread_goal_updated", "goal": goal });
+            emit_rpc_output_line(&app_loop, &session_id_loop, &line.to_string(), invocation_key_loop.as_deref());
+        }
+        let mut goal_state = CodexGoalLoopState::from_ack(accepted_goal);
 
         loop {
             use crate::codex_rpc_session::CodexRpcSessionEvent;
             // 目标已进入终态且当前没有回合在跑：本次流式订阅可以收尾。
-            if goal_mode && active_turn_id.is_empty() && goal_state.terminal {
+            if goal_state.goal_mode && active_turn_id.is_empty() && goal_state.terminal {
                 break;
             }
             // 目标模式下服务端可能迟迟不开 turn；有界等待，避免会话永久卡在「执行中」。
-            let result = if goal_mode && active_turn_id.is_empty() {
+            let result = if goal_state.goal_mode && active_turn_id.is_empty() {
                 match tokio::time::timeout(goal_state.turn_wait_timeout(), events.next()).await {
                     Ok(result) => result,
                     Err(_) => {
@@ -1016,7 +1063,7 @@ pub(crate) async fn execute_codex_rpc(
                             );
                         }
                     }
-                    if goal_mode {
+                    if goal_state.goal_mode {
                         goal_state.note_turn_completed();
                         // 回合已结束，先清空 turn id；下一回合由 turn/started 回填。
                         active_turn_id.clear();
@@ -1031,22 +1078,14 @@ pub(crate) async fn execute_codex_rpc(
                     break;
                 }
                 CodexRpcSessionEvent::Notification(notification) => {
-                    if !goal_mode {
-                        if let ServerNotification::ThreadGoalUpdated { goal, .. } = &notification {
-                            if goal.status.eq_ignore_ascii_case("active") {
-                                goal_mode = true;
-                            }
-                        }
+                    if !goal_state.accepts(&active_thread_id, &notification) {
+                        continue;
                     }
-                    if goal_mode {
-                        goal_state.observe(&notification);
-                    }
-                    if goal_mode && active_turn_id.is_empty() {
-                        if let ServerNotification::TurnStarted { turn_id, thread_id } = &notification {
-                            if thread_id.is_empty() || *thread_id == active_thread_id {
-                                active_turn_id = turn_id.clone();
-                                session_arc.lock().await.note_server_turn(turn_id.clone());
-                            }
+                    // 自动回合的 id 只由本线程的 turn/started 回填，供中断和后续回合使用。
+                    if goal_state.goal_mode && active_turn_id.is_empty() {
+                        if let ServerNotification::TurnStarted { turn_id, .. } = &notification {
+                            active_turn_id = turn_id.clone();
+                            session_arc.lock().await.note_server_turn(turn_id.clone());
                         }
                     }
                     if matches!(&notification, ServerNotification::Error { .. }) {
@@ -2154,7 +2193,7 @@ fn codex_goal_requested_thread(params: &CodexRpcThreadGoalParams) -> Option<Stri
         .map(str::to_string)
 }
 
-/// 取得一个已加载目标线程的运行时。活动回合优先，其次空闲池，最后冷启动并续接线程。
+/// 目标控制优先复用活动回合或空闲连接，冷启动时可直接操作已持久化的线程。
 async fn acquire_codex_goal_runtime(
     app: &AppHandle,
     db: &tauri::State<'_, WiseDb>,
@@ -2206,26 +2245,18 @@ async fn acquire_codex_goal_runtime(
         .await
         .map_err(|e| format!("Codex app-server 启动失败: {e}"))?;
 
-    let resumes_existing_thread = requested.is_some();
-    let thread_id = match requested {
-        Some(thread_id) => session
-            .resume_thread(&thread_id, Some(project_path.as_str()), None, None)
-            .await
-            .map(|_| thread_id)
-            .map_err(|e| format!("Codex 线程续接失败: {e}")),
-        None => session
-            .start_thread(Some(project_path.as_str()), None, None)
-            .await
-            .map_err(|e| format!("Codex thread 创建失败: {e}")),
-    };
-    let thread_id = match thread_id {
-        Ok(thread_id) => thread_id,
-        Err(error) => {
-            let _ = session.shutdown().await;
-            return Err(error);
-        }
-    };
-    if !resumes_existing_thread {
+    let thread_id = if let Some(thread_id) = requested {
+        // thread/resume 可能立刻续跑 active 目标。查询、暂停、清除不能在临时进程中
+        // 启动无人消费的回合，只有 execute_codex_rpc 才负责续接并接管输出。
+        thread_id
+    } else {
+        let thread_id = match session.start_thread(Some(project_path.as_str()), None, None).await {
+            Ok(thread_id) => thread_id,
+            Err(error) => {
+                let _ = session.shutdown().await;
+                return Err(format!("Codex thread 创建失败: {error}"));
+            }
+        };
         // 新建线程时下发绑定行，让该标签后续回合续接同一 thread（目标随之保留）。
         emit_and_persist_rpc_output_line(
             app,
@@ -2234,7 +2265,8 @@ async fn acquire_codex_goal_runtime(
             &json!({ "type": "codex_session", "sessionId": &thread_id }).to_string(),
             None,
         );
-    }
+        thread_id
+    };
     Ok(CodexGoalRuntime::Owned {
         session,
         thread_id,
@@ -2562,20 +2594,65 @@ mod tests {
         assert_eq!(plain.goal_token_budget, None);
     }
 
+    fn goal(status: &str) -> crate::codex_rpc_types::ThreadGoal {
+        crate::codex_rpc_types::ThreadGoal {
+            thread_id: "thr-1".into(),
+            objective: "完成登录页".into(),
+            status: status.into(),
+            token_budget: None,
+            tokens_used: 0,
+            time_used_seconds: 0,
+            created_at: 1,
+            updated_at: 2,
+        }
+    }
+
+    #[test]
+    fn goal_resume_ignores_replayed_snapshots_until_activation() {
+        use crate::codex_rpc_types::ServerNotification::{ThreadGoalCleared, ThreadGoalUpdated, TurnStarted};
+        let update = |goal| ThreadGoalUpdated { thread_id: "thr-1".into(), turn_id: None, goal };
+        let cleared = ThreadGoalCleared { thread_id: "thr-1".into() };
+        let mut old_goal = goal("active");
+        old_goal.objective = "旧目标".into();
+        for stale in [
+            cleared.clone(), update(goal("paused")), update(goal("complete")),
+            update(goal("budgetLimited")), update(old_goal),
+        ] {
+            let mut state = super::CodexGoalLoopState::from_ack(Some(goal("active")));
+            assert!(!state.accepts("thr-1", &stale), "旧快照不能投影到目标栏");
+            assert!(state.goal_mode && !state.terminal, "不能在首轮前关闭进程");
+            assert!(state.accepts("thr-1", &update(goal("active"))));
+            assert!(state.accepts("thr-1", &TurnStarted {
+                thread_id: "thr-1".into(), turn_id: "first".into(),
+            }));
+            state.note_turn_completed();
+            assert!(!state.terminal);
+            assert!(state.accepts("thr-1", &TurnStarted {
+                thread_id: "thr-1".into(), turn_id: "second".into(),
+            }));
+            assert!(state.accepts("thr-1", &update(goal("budgetLimited"))));
+            assert!(state.terminal);
+        }
+    }
+
+    #[test]
+    fn goal_activation_is_scoped_to_the_running_thread() {
+        use crate::codex_rpc_types::ServerNotification::{ThreadGoalCleared, TurnStarted};
+        let mut state = super::CodexGoalLoopState::from_ack(Some(goal("active")));
+        let start = |id: &str| TurnStarted { thread_id: id.into(), turn_id: "turn".into() };
+        let clear = |id: &str| ThreadGoalCleared { thread_id: id.into() };
+        assert!(!state.accepts("thr-1", &start("other")));
+        assert!(!state.accepts("thr-1", &clear("thr-1")));
+        assert!(state.accepts("thr-1", &start("thr-1")));
+        assert!(!state.accepts("thr-1", &clear("other")));
+        assert!(!state.terminal);
+        assert!(state.accepts("thr-1", &clear("thr-1")));
+        assert!(state.terminal);
+        assert!(super::CodexGoalLoopState::from_ack(Some(goal("budgetLimited"))).terminal);
+    }
+
     #[test]
     fn goal_loop_keeps_running_until_terminal_status() {
-        fn goal(status: &str) -> crate::codex_rpc_types::ThreadGoal {
-            crate::codex_rpc_types::ThreadGoal {
-                thread_id: "thr-1".into(),
-                objective: "完成登录页".into(),
-                status: status.into(),
-                token_budget: None,
-                tokens_used: 0,
-                time_used_seconds: 0,
-                created_at: 1,
-                updated_at: 2,
-            }
-        }
         let active = crate::codex_rpc_types::ServerNotification::ThreadGoalUpdated {
             thread_id: "thr-1".into(),
             turn_id: None,
@@ -2588,22 +2665,22 @@ mod tests {
         };
 
         let mut state = super::CodexGoalLoopState::default();
-        state.observe(&active);
-        assert!(!state.terminal, "active 目标必须继续等待自动回合");
+        state.accepts("thr-1", &active);
+        assert!(state.goal_mode && !state.terminal, "普通回合收到 active 目标后也应承接自动回合");
         assert_eq!(state.turn_wait_timeout(), super::CODEX_GOAL_INITIAL_TURN_TIMEOUT);
         state.note_turn_completed();
         assert_eq!(state.turn_wait_timeout(), super::CODEX_GOAL_CONTINUATION_TIMEOUT);
-        state.observe(&complete);
+        state.accepts("thr-1", &complete);
         assert!(state.terminal);
         // 终态后即使回放旧的 active 快照，也不能让循环重新进入等待。
-        state.observe(&active);
+        state.accepts("thr-1", &active);
         assert!(state.terminal);
 
         let cleared = crate::codex_rpc_types::ServerNotification::ThreadGoalCleared {
             thread_id: "thr-1".into(),
         };
         let mut cleared_state = super::CodexGoalLoopState::default();
-        cleared_state.observe(&cleared);
+        cleared_state.accepts("thr-1", &cleared);
         assert!(cleared_state.terminal);
     }
 

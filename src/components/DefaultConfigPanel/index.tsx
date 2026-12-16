@@ -65,8 +65,7 @@ import { useSessionFeedbackLoopSetting } from "./useSessionFeedbackLoopSetting";
 import { useSessionDisplayLanguageSetting } from "./useSessionDisplayLanguageSetting";
 import { CustomReplyLanguageModal } from "./CustomReplyLanguageModal";
 import { customReplyLanguageValue } from "../../constants/customReplyLanguages";
-import { useOpenInTerminalShortcutSetting } from "./useOpenInTerminalShortcutSetting";
-import { useOpenInEditorShortcutSetting } from "./useOpenInEditorShortcutSetting";
+import { useRepositoryShortcutSettings } from "./useRepositoryShortcutSettings";
 import {
   removeFeedbackGlobalRule,
   setFeedbackGlobalRuleEnabled,
@@ -119,8 +118,7 @@ export function DefaultConfigPanel() {
   const feedbackLoop = useSessionFeedbackLoopSetting();
   const sessionDisplayLanguage = useSessionDisplayLanguageSetting();
   const [customLanguageOpen, setCustomLanguageOpen] = useState(false);
-  const openInTerminalShortcut = useOpenInTerminalShortcutSetting();
-  const openInEditorShortcut = useOpenInEditorShortcutSetting();
+  const repositoryShortcuts = useRepositoryShortcutSettings();
   const [terminalEmployees, setTerminalEmployees] = useState<EmployeeItem[]>([]);
   const [repositories, setRepositories] = useState<Repository[]>([]);
   /** null = 随内容：含开关以外字段时展开 JSON。 */
@@ -1414,42 +1412,18 @@ export function DefaultConfigPanel() {
         </>
       ),
     },
-    // 仓库操作快捷键：系统级全局，未聚焦时也可打开当前选中仓库的终端 / 编辑器。
     {
       key: "repoShortcuts",
       title: "仓库操作快捷键",
-      content: (
-        <>
-          <DefaultConfigRow
-            title="打开终端"
-            hint="全局"
-            detail="即使应用未聚焦，也会打开当前选中仓库的终端"
-            control={
-              <KeyShortcutCapture
-                value={openInTerminalShortcut.shortcut}
-                disabled={openInTerminalShortcut.loading || openInTerminalShortcut.saving}
-                onChange={(chord) => {
-                  void openInTerminalShortcut.save(chord);
-                }}
-              />
-            }
-          />
-          <DefaultConfigRow
-            title="打开编辑器"
-            hint="全局"
-            detail="即使应用未聚焦，也会用编辑器打开当前选中仓库"
-            control={
-              <KeyShortcutCapture
-                value={openInEditorShortcut.shortcut}
-                disabled={openInEditorShortcut.loading || openInEditorShortcut.saving}
-                onChange={(chord) => {
-                  void openInEditorShortcut.save(chord);
-                }}
-              />
-            }
-          />
-        </>
-      ),
+      content: repositoryShortcuts.map(({ kind, title, detail, value, disabled, onChange }) => (
+        <DefaultConfigRow
+          key={kind}
+          title={title}
+          hint="全局"
+          detail={detail}
+          control={<KeyShortcutCapture value={value} disabled={disabled} onChange={onChange} />}
+        />
+      )),
     },
     // 开发实验：反馈神经网（含全局规则）。
     {

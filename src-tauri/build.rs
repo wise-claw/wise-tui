@@ -10,7 +10,9 @@ fn main() {
     {
         validate_macos_privacy_plist();
         emit_info_plist_link_stamp();
-        build_screenshot_analysis();
+        build_native_module("screenshot_analysis", &["Foundation", "Vision", "ImageIO", "CoreGraphics"]);
+        build_native_module("computer_use_symbols", &["AppKit", "ImageIO", "CoreGraphics"]);
+        build_native_module("computer_use_ax", &["Foundation", "ApplicationServices", "CoreGraphics"]);
     }
 
     // 使用 build-time codegen + `tauri_build_context!`，避免 `generate_context!` 在 proc-macro
@@ -25,18 +27,18 @@ fn main() {
 }
 
 #[cfg(target_os = "macos")]
-fn build_screenshot_analysis() {
+fn build_native_module(name: &str, frameworks: &[&str]) {
     use std::{env, path::PathBuf, process::Command};
-    const SOURCE: &str = "native/screenshot_analysis.m";
-    println!("cargo:rerun-if-changed={SOURCE}");
+    let source = format!("native/{name}.m");
+    println!("cargo:rerun-if-changed={source}");
     println!("cargo:rerun-if-env-changed=SDKROOT");
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
-    let object = out.join("screenshot_analysis.o");
-    let archive = out.join("libwise_screenshot_analysis.a");
+    let object = out.join(format!("{name}.o"));
+    let archive = out.join(format!("libwise_{name}.a"));
     let arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
         Ok("aarch64") => "arm64",
         Ok("x86_64") => "x86_64",
-        _ => panic!("unsupported macOS screenshot analysis architecture"),
+        _ => panic!("unsupported macOS native module architecture"),
     };
     let sdk = env::var("SDKROOT")
         .ok()
@@ -58,7 +60,7 @@ fn build_screenshot_analysis() {
             "macosx",
             "clang",
             "-c",
-            SOURCE,
+            &source,
             "-fobjc-arc",
             "-O2",
             "-mmacosx-version-min=12.0",
@@ -70,18 +72,18 @@ fn build_screenshot_analysis() {
         ])
         .arg(&object)
         .status()
-        .expect("compile screenshot analysis");
-    assert!(status.success(), "compile screenshot analysis failed");
+        .expect("compile native module");
+    assert!(status.success(), "compile native module failed");
     let status = Command::new("xcrun")
         .args(["libtool", "-static", "-o"])
         .arg(&archive)
         .arg(&object)
         .status()
-        .expect("archive screenshot analysis");
-    assert!(status.success(), "archive screenshot analysis failed");
+        .expect("archive native module");
+    assert!(status.success(), "archive native module failed");
     println!("cargo:rustc-link-search=native={}", out.display());
-    println!("cargo:rustc-link-lib=static=wise_screenshot_analysis");
-    for framework in ["Foundation", "Vision", "ImageIO", "CoreGraphics"] {
+    println!("cargo:rustc-link-lib=static=wise_{name}");
+    for framework in frameworks {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
 }

@@ -1,4 +1,5 @@
 import { OPEN_SELECTION_IN_SPLIT } from "./services/messageSelectionActions";
+import { startSessionAutoTitleSidecar } from "./services/sessionAutoTitleSidecar";
 import {
   migrateFloatingSessionId,
   toggleFloatingSession,
@@ -38,7 +39,7 @@ import {
   repositorySessionTabDisplayName,
   repositoryTypeChineseLabel,
 } from "./utils/repositoryType";
-import { runWhenIdle } from "./utils/deferIdle";
+import { runAfterWorkspaceSwitch, runWhenIdle } from "./utils/deferIdle";
 import {
   DISK_SESSION_INDEX_BACKGROUND_DEFER_MS,
   DISK_SESSION_INDEX_BACKGROUND_STAGGER_MS,
@@ -81,7 +82,6 @@ import {
   inspectView,
   scheduledTasksView,
   workflowsView,
-  writingView,
   useViewMode,
 } from "./hooks/useViewMode";
 import type { AuthorPane } from "./types/viewMode";
@@ -196,7 +196,7 @@ import {
   endWorkflowTask,
   listTaskEvents,
   listTaskPendingEmployees,
-  listWorkflowTasks,
+  loadSessionWorkflowSnapshot,
   migrateWorkflowSessionTabReferences,
 } from "./services/workflowTasks";
 import { cancelClaudeInvocation, listClaudeSubagents } from "./services/claude";
@@ -383,6 +383,9 @@ function normalizePersistedExtraPanes(raw: unknown, paneCount: PaneCount): PaneS
 }
 
 // ── App ──
+
+// 在首个会话挂载前同步订阅，避免启动壳为自动标题提前解析整套会话与消息模块。
+startSessionAutoTitleSidecar();
 
 export default function App() {
   /**
@@ -839,15 +842,22 @@ export default function App() {
     return () => window.removeEventListener(WISE_WORKSPACE_REPOSITORY_SYNC_REQUESTED, onWorkspaceRepositorySyncRequested);
   }, [projects, reconcileWorkspaceRepositories]);
 
+  const pendingWorkspaceSync = useRef<(() => void) | undefined>(undefined);
+  const scheduleWorkspaceSync = useCallback((projectId?: string) => {
+    pendingWorkspaceSync.current?.();
+    pendingWorkspaceSync.current = projectId ? runAfterWorkspaceSwitch(() => {
+      void reconcileWorkspaceRepositories(projectId).catch((error: unknown) => {
+        console.warn("reconcile workspace repositories", error);
+      });
+    }) : undefined;
+  }, [reconcileWorkspaceRepositories]);
+
+  useEffect(() => () => pendingWorkspaceSync.current?.(), []);
   useEffect(() => {
     if (repositoryListLoading || !activeProjectId) return;
     const project = projects.find((item) => item.id === activeProjectId);
-    const rootPath = project?.rootPath?.trim();
-    if (!rootPath) return;
-    void reconcileWorkspaceRepositories(activeProjectId).catch((error: unknown) => {
-      console.warn("reconcile workspace repositories", error);
-    });
-  }, [activeProjectId, projects, reconcileWorkspaceRepositories, repositoryListLoading]);
+    if (project?.rootPath?.trim()) scheduleWorkspaceSync(activeProjectId);
+  }, [activeProjectId, projects, scheduleWorkspaceSync, repositoryListLoading]);
 
   const [capabilityHubOpen, setCapabilityHubOpen] = useState(false);
   const [capabilityHubInitialQuery, setCapabilityHubInitialQuery] = useState("");
@@ -894,7 +904,6 @@ export default function App() {
         else if (detail.workbench === "workflows") viewMode.enter(workflowsView());
         else if (detail.workbench === "scheduled-tasks") viewMode.enter(scheduledTasksView());
         else if (detail.workbench === "channels") viewMode.enter(channelsView());
-        else if (detail.workbench === "writing") viewMode.enter(writingView());
       }
     };
     window.addEventListener(WISE_UI_EVENT_NAVIGATE, onNavigate);
@@ -1315,13 +1324,7 @@ export default function App() {
         invalidateWorkflowRunCacheForRepository(repoPath);
       }
       try {
-        const tasks = await listWorkflowTasks(toClaudeSessionId);
-        const eventEntries = await Promise.all(
-          tasks.slice(0, 8).map(async (task) => [task.id, await listTaskEvents(task.id)] as const),
-        );
-        const pendingEntries = await Promise.all(
-          tasks.slice(0, 8).map(async (task) => [task.id, await listTaskPendingEmployees(task.id)] as const),
-        );
+        const { tasks, eventEntries, pendingEntries } = await loadSessionWorkflowSnapshot(toClaudeSessionId);
         applyWorkflowTasksForSession(toClaudeSessionId, tasks, eventEntries, pendingEntries, {
           dropCreatorIds: new Set([fromTabId]),
         });
@@ -2332,20 +2335,20 @@ export default function App() {
 
   useEffect(() => {
     if (!activeSessionId) return;
-    void (async () => {
+    let cancelled = false;
+    const load = async () => {
       try {
-        const tasks = await listWorkflowTasks(activeSessionId);
-        const eventEntries = await Promise.all(
-          tasks.slice(0, 8).map(async (task) => [task.id, await listTaskEvents(task.id)] as const),
-        );
-        const pendingEntries = await Promise.all(
-          tasks.slice(0, 8).map(async (task) => [task.id, await listTaskPendingEmployees(task.id)] as const),
-        );
-        applyWorkflowTasksForSession(activeSessionId, tasks, eventEntries, pendingEntries);
+        const { tasks, eventEntries, pendingEntries } = await loadSessionWorkflowSnapshot(activeSessionId);
+        if (!cancelled) applyWorkflowTasksForSession(activeSessionId, tasks, eventEntries, pendingEntries);
       } catch (error) {
-        console.error("Failed to load workflow tasks:", error);
+        if (!cancelled) console.error("Failed to load workflow tasks:", error);
       }
-    })();
+    };
+    const cancelLoad = runAfterWorkspaceSwitch(() => { void load(); });
+    return () => {
+      cancelled = true;
+      cancelLoad();
+    };
   }, [activeSessionId, applyWorkflowTasksForSession]);
 
   const activeRepository = useMemo(
@@ -2768,30 +2771,25 @@ export default function App() {
   });
   const handleProjectSelectAndSyncWorkspace = useCallback((projectId: string) => {
     handleProjectSelectLeavingMcpHub(projectId);
-    if (projects.some((project) => project.id === projectId && project.rootPath?.trim())) {
-      void reconcileWorkspaceRepositories(projectId).catch((error: unknown) => {
-        console.warn("reconcile workspace repositories", error);
-      });
-    }
-  }, [handleProjectSelectLeavingMcpHub, projects, reconcileWorkspaceRepositories]);
+    scheduleWorkspaceSync(projects.find((project) => project.id === projectId && project.rootPath?.trim())?.id);
+  }, [handleProjectSelectLeavingMcpHub, projects, scheduleWorkspaceSync]);
 
   const handleRepositorySelectAndSyncWorkspace = useCallback((repositoryId: number | null) => {
     const repository = repositoryId == null
       ? null
       : repositories.find((item) => item.id === repositoryId) ?? null;
     handleSidebarRepositorySelectLeavingMcpHub(repositoryId);
-    if (!repository) return;
+    if (!repository) {
+      scheduleWorkspaceSync();
+      return;
+    }
     const repositoryPath = normalizeSessionRepositoryPath(repository.path);
     const project = projects.find((item) => item.rootPath?.trim() && (
       item.repositoryIds.includes(repository.id) ||
       normalizeSessionRepositoryPath(item.rootPath) === repositoryPath
     ));
-    if (project) {
-      void reconcileWorkspaceRepositories(project.id).catch((error: unknown) => {
-        console.warn("reconcile workspace repositories", error);
-      });
-    }
-  }, [handleSidebarRepositorySelectLeavingMcpHub, projects, repositories, reconcileWorkspaceRepositories]);
+    scheduleWorkspaceSync(project?.id);
+  }, [handleSidebarRepositorySelectLeavingMcpHub, projects, repositories, scheduleWorkspaceSync]);
   ensureRepositoryMainSessionRef.current = ensureRepositoryMainSession;
   hudSelectRepositoryRef.current = handleSidebarRepositorySelectLeavingMcpHub;
   hudCreateNewSessionRef.current = handleManualNewRepositorySession;
@@ -3666,59 +3664,6 @@ export default function App() {
     [],
   );
 
-  const handleActivityBarSelectWriting = useCallback(() => {
-    setSearchOpen(false);
-    viewMode.enter(writingView());
-  }, [viewMode]);
-
-
-  const writingAvailableEngines = useMemo<SessionExecutionEngine[]>(() => {
-    const engines: SessionExecutionEngine[] = ["claude"];
-    if (codexAvailable) engines.push("codex-rpc");
-    if (cursorAvailable) engines.push("cursor");
-    if (deepseekAvailable) engines.push("deepseek");
-    if (codebuddyAvailable) engines.push("codebuddy");
-    if (opencodeAvailable) engines.push("opencode");
-    if (qoderAvailable) engines.push("qoder");
-    if (antigravityAvailable) engines.push("antigravity");
-    return engines;
-  }, [
-    antigravityAvailable,
-    codebuddyAvailable,
-    codexAvailable,
-    cursorAvailable,
-    deepseekAvailable,
-    opencodeAvailable,
-    qoderAvailable,
-  ]);
-
-  const handleRunWritingTask = useCallback(
-    async (input: {
-      prompt: string;
-      title: string;
-      stepTitle: string;
-      engine?: SessionExecutionEngine;
-    }): Promise<string | null> => {
-      const repo = activeRepository ?? repositories[0] ?? null;
-      if (!repo) {
-        message.warning("请先在工作台关联一个仓库，或使用「复制提示词」");
-        return null;
-      }
-      const displayName = `${repositorySessionTabDisplayName(repo)} · 写作:${input.stepTitle}`;
-      const sessionId = await createSession(repo.path, displayName, {
-        skipActivate: true,
-        initialExecutionEngine: input.engine,
-      });
-      const started = executeSession(sessionId, input.prompt);
-      if (started === false) {
-        closeSession(sessionId);
-        return null;
-      }
-      return sessionId;
-    },
-    [activeRepository, closeSession, createSession, executeSession, repositories],
-  );
-
   const handleCreateFloatingSession = useCallback(
     async (repository: Repository): Promise<string | null> => {
       return createSession(
@@ -3759,7 +3704,6 @@ export default function App() {
       onSelectWorkflows: handleActivityBarSelectWorkflows,
       onSelectScheduledTasks: handleActivityBarSelectScheduledTasks,
       onSelectChannels: handleActivityBarSelectChannels,
-      onSelectWriting: handleActivityBarSelectWriting,
       onSelectSettings: handleActivityBarSelectSettings,
       onOpenCapabilityHub: handleOpenCapabilityHub,
     }),
@@ -3770,7 +3714,6 @@ export default function App() {
       handleActivityBarSelectWorkflows,
       handleActivityBarSelectScheduledTasks,
       handleActivityBarSelectChannels,
-      handleActivityBarSelectWriting,
       handleActivityBarSelectSettings,
       handleOpenCapabilityHub,
     ],
@@ -3913,28 +3856,6 @@ export default function App() {
       workflowTasks,
     ],
   );
-
-  const writingStudioProps = useMemo(() => {
-    const repo = activeRepository ?? repositories[0];
-    return {
-      canDispatchToAi: Boolean(repo),
-      activeRepositoryPath: repo?.path ?? null,
-      activeRepositoryName: repo?.name ?? null,
-      availableEngines: writingAvailableEngines,
-      defaultEngine: defaultToolsEngine,
-      onRunWritingTask: handleRunWritingTask,
-      onCancelWritingTask: cancelSession,
-      onOpenSessionInChat: jumpToSessionLeavingMcpHub,
-    };
-  }, [
-    activeRepository,
-    cancelSession,
-    defaultToolsEngine,
-    handleRunWritingTask,
-    jumpToSessionLeavingMcpHub,
-    repositories,
-    writingAvailableEngines,
-  ]);
 
   const capabilityHubProps = useMemo(
     () => ({
@@ -4122,7 +4043,6 @@ export default function App() {
       onOpenBotInStudio={handleOpenBotInStudio}
       scheduledTasksWorkbenchProps={scheduledTasksWorkbenchProps}
       workflowsWorkbenchRuntimeProps={workflowsWorkbenchRuntimeProps}
-      writingStudioProps={writingStudioProps}
       capabilityHubProps={capabilityHubProps}
       effectiveRightCollapsed={effectiveRightCollapsed}
       mainLayoutContentRef={mainLayoutContentRef}

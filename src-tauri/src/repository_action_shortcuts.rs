@@ -1,4 +1,4 @@
-//! 仓库操作快捷键：将用户配置的「打开终端 / 打开编辑器」chord 注册为系统级全局快捷键。
+//! 仓库操作快捷键：将用户配置的「打开终端 / 打开编辑器 / 打开目录」chord 注册为系统级全局快捷键。
 //! 应用未聚焦时也可触发，由主窗根据当前选中仓库执行打开动作。
 
 use std::sync::Mutex;
@@ -16,12 +16,15 @@ pub struct RepositoryActionShortcutBindings {
     pub terminal_shortcut: String,
     #[serde(default)]
     pub editor_shortcut: String,
+    #[serde(default)]
+    pub directory_shortcut: String,
 }
 
 #[derive(Debug, Clone, Copy)]
 enum RepositoryActionKind {
     Terminal,
     Editor,
+    Directory,
 }
 
 impl RepositoryActionKind {
@@ -29,6 +32,7 @@ impl RepositoryActionKind {
         match self {
             Self::Terminal => "terminal",
             Self::Editor => "editor",
+            Self::Directory => "directory",
         }
     }
 }
@@ -126,6 +130,15 @@ pub fn register_repository_action_shortcuts(
                 app,
                 &bindings.editor_shortcut,
                 RepositoryActionKind::Editor,
+                &mut state.registered,
+            );
+        }
+        let directory = bindings.directory_shortcut.trim();
+        if !directory.is_empty() && directory != terminal && directory != editor {
+            register_one(
+                app,
+                directory,
+                RepositoryActionKind::Directory,
                 &mut state.registered,
             );
         }

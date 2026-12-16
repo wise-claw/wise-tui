@@ -97,7 +97,6 @@ export interface UseViewModeApi {
   isWorkflows: boolean;
   isScheduledTasks: boolean;
   isChannels: boolean;
-  isWriting: boolean;
   isCockpit: boolean;
   isAuthor: boolean;
   isInspect: boolean;
@@ -130,7 +129,6 @@ export function useViewMode(initial: ViewMode = DEFAULT_VIEW_MODE): UseViewModeA
   const isWorkflows = view.kind === "workflows";
   const isScheduledTasks = view.kind === "scheduled-tasks";
   const isChannels = view.kind === "channels";
-  const isWriting = view.kind === "writing";
   const isCockpit = view.kind === "cockpit";
   const isAuthor = view.kind === "author";
   const isInspect = view.kind === "inspect";
@@ -159,7 +157,6 @@ export function useViewMode(initial: ViewMode = DEFAULT_VIEW_MODE): UseViewModeA
     isWorkflows,
     isScheduledTasks,
     isChannels,
-    isWriting,
     isCockpit,
     isAuthor,
     isInspect,
@@ -185,10 +182,6 @@ export function scheduledTasksView(): ViewMode {
 
 export function channelsView(): ViewMode {
   return { kind: "channels" };
-}
-
-export function writingView(): ViewMode {
-  return { kind: "writing" };
 }
 
 export function authorView(pane: AuthorPane): ViewMode {
