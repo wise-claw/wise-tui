@@ -13,8 +13,6 @@ use uuid::Uuid;
 #[cfg(target_os = "macos")]
 static SCREENSHOT_CAPTURE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 #[cfg(target_os = "macos")]
-static SCREENSHOT_OCR_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
-#[cfg(target_os = "macos")]
 const SCREENSHOT_CANCELLED: &str = "截屏已取消";
 
 #[cfg(target_os = "macos")]
@@ -191,125 +189,6 @@ pub(crate) async fn analyze_screenshot(base64_data: String) -> Result<serde_json
         tokio::task::spawn_blocking(move || analyze_screenshot_blocking(&base64_data, true))
             .await
             .map_err(|e| format!("截图分析任务异常：{e}"))?
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn recognize_selected_screenshot() -> Result<Option<String>, String> {
-    let screenshot = match capture_screenshot_blocking() {
-        Ok(screenshot) => screenshot,
-        Err(error) if error == SCREENSHOT_CANCELLED => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    let analysis = analyze_screenshot_blocking(&screenshot.base64_data, false)?;
-    let lines = analysis
-        .get("lines")
-        .and_then(|value| value.as_array())
-        .ok_or("系统文字识别结果无效")?;
-    let lines = lines
-        .iter()
-        .filter_map(|line| {
-            Some(crate::screenshot_ocr_text::OcrLine {
-                text: line.get("text")?.as_str()?.to_string(),
-                x: line.get("x")?.as_f64()?,
-                y: line.get("y")?.as_f64()?,
-                height: line.get("height")?.as_f64()?,
-            })
-        })
-        .collect();
-    Ok(Some(crate::screenshot_ocr_text::format_ocr_text(lines)))
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn start_screenshot_ocr(app: tauri::AppHandle) {
-    if SCREENSHOT_OCR_IN_PROGRESS
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .is_err()
-    {
-        return;
-    }
-    tauri::async_runtime::spawn(async move {
-        struct OcrGuard;
-        impl Drop for OcrGuard {
-            fn drop(&mut self) {
-                SCREENSHOT_OCR_IN_PROGRESS.store(false, Ordering::Release);
-            }
-        }
-        let _guard = OcrGuard;
-        let result = tokio::task::spawn_blocking(recognize_selected_screenshot)
-            .await
-            .map_err(|error| format!("文字识别任务异常：{error}"))
-            .and_then(|result| result);
-        let status = match result {
-            Ok(None) => return,
-            Ok(Some(text)) => {
-                let (send, receive) = tokio::sync::oneshot::channel();
-                let dispatched = app.run_on_main_thread(move || {
-                    let result = crate::screenshot_ocr_text::copy_if_recognized(&text, |text| {
-                        copy_screenshot_text(text.to_string())
-                    });
-                    let _ = send.send(result);
-                });
-                match dispatched {
-                    Err(error) => Err(format!("无法写入剪贴板：{error}")),
-                    Ok(()) => receive
-                        .await
-                        .unwrap_or_else(|_| Err("无法写入剪贴板".into())),
-                }
-            }
-            Err(error) => Err(error),
-        };
-        let payload = match status {
-            Ok(true) => {
-                serde_json::json!({ "kind": "success", "message": "识别文字已复制到剪贴板" })
-            }
-            Ok(false) => {
-                serde_json::json!({ "kind": "warning", "message": "选区内未识别到文字，剪贴板未改变" })
-            }
-            Err(error) => serde_json::json!({ "kind": "error", "message": error }),
-        };
-        crate::wise_hud::emit_to_active_composer_surface(&app, "global-ocr-status", payload);
-    });
-}
-
-#[tauri::command]
-pub(crate) fn copy_screenshot_text(text: String) -> Result<(), String> {
-    if text.len() > 2_000_000 {
-        return Err("识别文字过长，无法复制".into());
-    }
-    #[cfg(target_os = "macos")]
-    {
-        use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
-        use objc2_foundation::NSString;
-        let pb = NSPasteboard::generalPasteboard();
-        pb.clearContents();
-        if !unsafe { pb.setString_forType(&NSString::from_str(&text), NSPasteboardTypeString) } {
-            return Err("无法将识别文字写入系统剪贴板".into());
-        }
-        Ok(())
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = text;
-        Err("系统文字剪贴板目前仅支持 macOS".into())
-    }
-}
-
-#[tauri::command]
-pub(crate) fn screenshot_ocr_shortcut_available(app: tauri::AppHandle) -> Option<bool> {
-    #[cfg(target_os = "macos")]
-    {
-        use keyboard_types::Code;
-        use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
-        Some(
-            app.global_shortcut()
-                .is_registered(Shortcut::new(None, Code::F4)),
-        )
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = app;
-        None
     }
 }
 

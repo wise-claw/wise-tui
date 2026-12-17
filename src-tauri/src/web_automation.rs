@@ -25,7 +25,7 @@ const DEFAULT_OPEN_WAIT_TIMEOUT_MS: u64 = 12_000;
 const DEFAULT_AUTO_WAIT_MS: u64 = 800;
 const DEFAULT_BATCH_AUTO_WAIT_MS: u64 = 1_500;
 const WAIT_POLL_INTERVAL_MS: u64 = 40;
-const RUNTIME_VERSION: u32 = 60;
+const RUNTIME_VERSION: u32 = 61;
 const DEFAULT_SCREENSHOT_MAX_PX: f64 = 1280.0;
 
 /// 页面加载前注入的超轻量诊断与网络空闲探针（仅驻留页面内存，不暴露任何 Tauri IPC）：
@@ -39,7 +39,7 @@ pub const EARLY_DIAGNOSTICS_INIT_JS: &str = r##"
   } catch (_) {
     return;
   }
-  if (window.__wiseProbe && window.__wiseProbe.v === 13) return;
+  if (window.__wiseProbe && window.__wiseProbe.v === 14) return;
   const windowScrollTo = window.scrollTo, elementScrollTo = Element.prototype.scrollTo;
   const MAX_LOGS = 200;
   const MAX_NET = 200;
@@ -59,12 +59,19 @@ pub const EARLY_DIAGNOSTICS_INIT_JS: &str = r##"
     }
     return n;
   }
-  // The split pane can change both WKWebView bounds and pageZoom while a
-  // new tab is opening. Keep only the time of the last native layout change.
+  // WKWebView bounds and pageZoom can arrive several frames apart. A
+  // provisional zoom may double the viewport height before the host fits it.
   let viewportChanged = performance.now(), viewportConfirmed = false;
+  let previousHeight = innerHeight, resizingUntil = 0;
   window.addEventListener('resize', event => {
     if (event.isTrusted) {
       viewportChanged = performance.now();
+      if (viewportChanged < 120 && innerHeight > previousHeight * 1.5) {
+        resizingUntil = viewportChanged + 56;
+      } else if (innerHeight * 1.5 < previousHeight) {
+        resizingUntil = 0;
+      }
+      previousHeight = innerHeight;
       viewportConfirmed = false;
     }
   });
@@ -92,7 +99,7 @@ pub const EARLY_DIAGNOSTICS_INIT_JS: &str = r##"
   }
   const documentKey = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
   const probe = {
-    v: 13,
+    v: 14,
     documentKey,
     openState() {
       let staticReady = false;
@@ -117,14 +124,14 @@ pub const EARLY_DIAGNOSTICS_INIT_JS: &str = r##"
       }
       const pending = !!departure && !departure.defaultPrevented && !departure.signal.aborted;
       return {documentKey, domReady, loadReady, staticReady, pending,
-        routeSeq:probe.routeSeq, routeStatus:routeWatch?.status() || ''};
+        routeSeq:probe.routeSeq, routeStatus:routeWatch?.status() || '', routeScope:routeWatch?.scope};
     },
     viewportChanging(stableFrame = false) {
       const now = performance.now();
       // Identical measurements across a frame can release the preflight
       // sooner, even if resizing the host just produced another event.
       if (stableFrame && now - viewportChanged >= 12) viewportConfirmed = true;
-      return now < 48 || (!viewportConfirmed && now - viewportChanged < 28);
+      return now < 48 || now < resizingUntil || (!viewportConfirmed && now - viewportChanged < 28);
     },
     // Compare with the original methods before page scripts can wrap them.
     // Window.scrollTo is an own property even on an unmodified WebView.
@@ -153,166 +160,130 @@ pub const EARLY_DIAGNOSTICS_INIT_JS: &str = r##"
   };
   // Only arm the extra observer for an action that can navigate. It starts
   // before dispatch so a renderer can patch the row just before pushState
-  // in the same task. No record content or selector crosses the bridge.
+  // in the same task. Record identities stay local to the page.
   let routeWatch = null;
-  function armRoute() {
+  const recordKeys = ['data-row-key','data-record-id','data-row-id','data-item-id'];
+  const recordSelector = recordKeys.map(key => '[' + key + ']').join(',');
+  // Treat a single changed URL component as an ID only if the old record
+  // confirms it. DOM keys are literal, case-sensitive strings.
+  function routeIds(previous, next) {
+    const before = new URL(previous), after = new URL(next);
+    const changes = [];
+    for (const field of ['pathname','hash']) {
+      if (before[field] === after[field]) continue;
+      if (field === 'hash' && !before.hash.startsWith('#/')) continue;
+      const left = before[field].split('/'), right = after[field].split('/');
+      if (left.length !== right.length) return;
+      for (let i = 0; i < left.length; i++) {
+        if (left[i] !== right[i]) changes.push([decodeURIComponent(left[i]),decodeURIComponent(right[i])]);
+      }
+    }
+    for (const [name, value] of before.searchParams) {
+      if (!/(?:^id$|Id$|ID$|[_-]id$)/.test(name)) continue;
+      const values = after.searchParams.getAll(name);
+      if (values.length === 1 && values[0] !== value && before.searchParams.getAll(name).length === 1) {
+        changes.push([value,values[0]]);
+      }
+    }
+    if (changes.length === 1 && changes[0].every(Boolean)) return changes[0];
+  }
+
+  function armRoute(follow) {
     routeWatch?.dispose();
     if (!document.documentElement || typeof MutationObserver !== 'function') return;
     const initial = probe.routeSeq;
     const previousUrl = location.href;
     const primary = 'main,[role="main"],dialog[open],[role="dialog"]';
-    const keyed = '[data-row-key],[data-record-id],[data-row-id],[data-item-id]';
+    const keyed = recordSelector + ',[role="row"][aria-rowindex]';
     const loading = '[aria-busy="true"],[role="progressbar"]:not([aria-valuenow]),progress:not([value])';
     const skip = '[id^="__wise-auto-"],script,style,template,head,nav,[role="navigation"],[role="status"],[role="timer"],[role="progressbar"]';
-    const decode = value => {
-      try { return decodeURIComponent(String(value)); } catch (_) { return String(value); }
-    };
-    const sameKey = (a,b) => a != null && b != null &&
-      decode(a).toLowerCase() === decode(b).toLowerCase();
-    const keyOf = row => {
-      for (const attr of ['data-row-key','data-record-id','data-row-id','data-item-id']) {
-        const value = row?.getAttribute(attr);
-        if (value != null && value !== '') return {attr,value};
-      }
-      return null;
-    };
-    const visible = el => !!el?.isConnected && !!el.getClientRects?.().length &&
-      !el.closest('[hidden],[aria-hidden="true"],[inert]');
-    const main = document.querySelector(primary) || document.body;
-    const allRows = [...(main?.querySelectorAll?.(keyed) || [])].filter(visible);
-    const rows = allRows.filter(row => !row.parentElement?.closest(keyed));
-    const urlHasKey = (url,key) => {
-      if (!key) return false;
-      try {
-        const parsed = new URL(url, document.baseURI);
-        if ([...parsed.pathname.split('/'),...parsed.hash.split('/')].some(part => sameKey(part,key))) return true;
-        for (const value of parsed.searchParams.values()) if (sameKey(value,key)) return true;
-      } catch (_) {}
-      return false;
-    };
-    const actionable = rows.filter(row => row.querySelector(
-      'input,textarea,select,button,[contenteditable="true"],form'));
-    const keyedByUrl = rows.filter(row => urlHasKey(previousUrl,keyOf(row)?.value));
-    const row = keyedByUrl.length === 1 ? keyedByUrl[0] :
-      actionable.length === 1 ? actionable[0] : (rows.length === 1 ? rows[0] : null);
-    const rowKey = keyOf(row);
-    const parent = row?.parentElement || null;
-    const index = row && parent ? [...parent.children].indexOf(row) : -1;
-    const binding = row && rowKey && parent ? {
-      row, parent, index, oldKey:rowKey.value, attr:rowKey.attr,
-      expected:null, recognized:false, ready:false, invalid:false,
-    } : null;
-    let active = false, lastChange = null, expiry, wake;
+    const hidden = '[hidden],[aria-hidden="true"],[inert]';
+    let active = false, lastChange = null, expiry, wake, binding;
 
-    const urlParts = raw => {
-      try {
-        const u = new URL(raw, document.baseURI);
-        const path = u.pathname.split('/').filter(Boolean);
-        const hash = u.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
-        return {u,path,hash,search:u.searchParams};
-      } catch (_) {
-        return {u:null,path:[],hash:[],search:new URLSearchParams()};
+    // Defer all record lookup until history actually changes. In a batch
+    // the next locator disambiguates multiple editors and opaque routes.
+    function bindRecord() {
+      let ids;
+      try { ids = routeIds(previousUrl,location.href); } catch (_) {}
+      const target = follow?.locate();
+      let row = target?.closest(recordSelector);
+      const targeted = !!row;
+      if (!row && ids) {
+        const selector = recordKeys.map(key => '[' + key + '="' + CSS.escape(ids[0]) + '"]').join(',');
+        const matches = (document.querySelector(primary) || document).querySelectorAll(selector);
+        if (matches.length !== 1) return;
+        row = matches[0];
+        if (row.closest(skip + ',' + hidden) || !row.getClientRects().length) return;
+        // A list can retain the source row when a detail panel opens.
+        if (row.matches('tr,li,[role="row"],[role="listitem"]')) return;
       }
-    };
-    const expectedFor = (from,to,key) => {
-      const a=urlParts(from), b=urlParts(to);
-      const find = (left,right) => {
-        for (let i=0;i<left.length;i++) {
-          if (sameKey(left[i],key) && right[i] != null && !sameKey(right[i],left[i])) {
-            return {recognized:true,key:decode(right[i])};
-          }
-          if (sameKey(left[i],key) && right[i] != null) return {recognized:true,key:decode(right[i])};
+      if (!row || row.getRootNode() !== document) return;
+      const attr = recordKeys.find(key => row.getAttribute(key));
+      if (!attr) return;
+      const old = row.getAttribute(attr);
+      const expected = ids && old === ids[0] ? ids[1] : null;
+      return {row, attr, expected, ids, targeted, parent:row.parentElement, id:row.id};
+    }
+    function currentRecord() {
+      if (binding.row.isConnected && !binding.row.closest(hidden)) return binding.row;
+      if (binding.targeted) return follow.locate()?.closest(recordSelector);
+      if (binding.id) return document.getElementById(binding.id);
+      const selector = '[' + binding.attr + '="' + CSS.escape(binding.expected) + '"]';
+      const matches = binding.parent?.querySelectorAll(selector);
+      if (matches?.length === 1) return matches[0];
+    }
+    // A renderer can commit before pushState in the same event handler.
+    // Recover the original ID from the queued mutation, including a keyed
+    // replacement whose old node has already left the document.
+    function recoverRouteId(records, row) {
+      const {ids, attr} = binding;
+      if (!ids || binding.expected) return;
+      for (const record of records) {
+        if (record.target === row && record.attributeName === attr && record.oldValue === ids[0]) {
+          binding.expected = ids[1];
+          return;
         }
-        return null;
-      };
-      const path=find(a.path,b.path) || find(a.hash,b.hash);
-      if (path) return path;
-      for (const [name,value] of a.search.entries()) {
-        if (!sameKey(value,key)) continue;
-        const next=b.search.get(name);
-        if (next != null) return {recognized:true,key:decode(next)};
-      }
-      return {recognized:false,key:null};
-    };
-    const anchorOnly = (from,to) => {
-      try {
-        const a=new URL(from,document.baseURI), b=new URL(to,document.baseURI);
-        const aHash=a.hash, bHash=b.hash;
-        const routerHash = hash => /^#\/?[^#]*\/.+/.test(hash);
-        return a.origin===b.origin && a.pathname===b.pathname && a.search===b.search &&
-          !routerHash(aHash) && !routerHash(bHash);
-      } catch (_) { return false; }
-    };
-    const currentSlot = () => {
-      if (!binding?.parent?.isConnected || binding.index < 0) return null;
-      const slot=binding.parent.children[binding.index];
-      return slot?.matches?.(keyed) ? slot : null;
-    };
-    const markBinding = (touched=false) => {
-      if (!binding) return false;
-      let current=binding.row?.isConnected ? binding.row : currentSlot();
-      if (current && current !== binding.row) binding.row=current;
-      const currentKey=keyOf(current)?.value;
-      if (!current) return touched;
-      if (currentKey != null && !sameKey(currentKey,binding.oldKey)) {
-        if (binding.expected && !sameKey(currentKey,binding.expected)) {
-          binding.invalid=true;
-          return true;
+        if (record.type === 'childList' && record.removedNodes.length === 1 &&
+            record.addedNodes.length === 1 && record.addedNodes[0] === row &&
+            record.removedNodes[0].getAttribute?.(attr) === ids[0]) {
+          binding.expected = ids[1];
+          return;
         }
-        binding.ready=true;
-        return true;
       }
-      if (touched && binding.expected && sameKey(binding.expected,binding.oldKey)) {
-        binding.ready=true;
-        return true;
-      }
-      if (touched && !binding.expected) {
-        binding.ready=true;
-        return true;
+    }
+    function recordUpdated(record, row) {
+      if (record.attributeName === 'aria-busy' || !row.contains(record.target)) return false;
+      const node = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+      if (node?.closest(skip + ',' + hidden)) return false;
+      if (record.type === 'attributes') return record.target === row && record.attributeName === binding.attr;
+      // A loading placeholder can be the only mutation on an old editor.
+      // Ignore it even when the router uses an opaque, non-ID address.
+      const added = record.type === 'characterData' ? [record.target] : record.addedNodes;
+      for (const child of added) {
+        if (child.nodeType === 1 && child.matches(skip + ',' + hidden)) continue;
+        const text = child.textContent?.trim();
+        if (text && /^(?:loading|please wait|加载中|正在加载|请稍候)[.…。\s]*$/i.test(text)) continue;
+        if (text || child.nodeType === 1) return true;
       }
       return false;
-    };
-    const nodeTouches = node => {
-      if (!binding || !node) return false;
-      const element=node.nodeType===1 ? node : node.parentElement;
-      return !!element && (element===binding.row || binding.row?.contains(element) ||
-        element===binding.parent && [...(element.children||[])].includes(binding.row));
-    };
-    const addedKeyed = records => {
-      for (const record of records) {
-        for (const child of record.addedNodes || []) {
-          if (child.nodeType!==1) continue;
-          if (child.matches?.(keyed)) return child;
-          const found=child.querySelector?.(keyed);
-          if (found) return found;
-        }
-      }
-      return null;
-    };
+    }
     const observer = new MutationObserver(records => {
       if (!active || initial + 1 !== probe.routeSeq) return;
-      let relevant=false;
       if (binding) {
-        for (const record of records) {
-          let target=record.target;
-          if (target.nodeType!==1) target=target.parentElement;
-          if (record.type==='attributes' && record.attributeName==='aria-busy') continue;
-          if (record.type==='childList') {
-            if (nodeTouches(target) || [...record.addedNodes,...record.removedNodes].some(nodeTouches)) relevant=true;
-            const replacement=addedKeyed([record]);
-            if (replacement && binding.parent===target && [...binding.parent.children].indexOf(replacement)===binding.index) {
-              binding.row=replacement;
-              relevant=true;
-            }
-          } else if (nodeTouches(target)) relevant=true;
-          if (relevant) break;
-        }
-        if (markBinding(relevant)) {
-          lastChange=performance.now();
-          wake?.();
-        }
+        const row = currentRecord();
+        if (!row || row.closest(hidden)) return;
+        const replaced = row !== binding.row;
+        binding.row = row;
+        recoverRouteId(records,row);
+        // An unrelated ticker must neither confirm a commit nor reset the
+        // quiet window after the correct row has already arrived.
+        const touched = replaced || records.some(record => recordUpdated(record,row) ||
+          (record.type === 'childList' && Array.from(record.addedNodes).some(child => child.contains(row))));
+        if (touched) lastChange = performance.now();
+        if (touched || records.some(record => record.attributeName === 'aria-busy')) wake?.();
         return;
       }
+      const main = document.querySelector(primary);
       for (const record of records) {
         let node=record.target;
         if (node.nodeType!==1) node=node.parentElement;
@@ -330,7 +301,7 @@ pub const EARLY_DIAGNOSTICS_INIT_JS: &str = r##"
         if (main ? !region && !node.contains(main) :
             node.closest('header,footer,aside,[role="banner"],[role="contentinfo"]')) continue;
         if (node.closest('[hidden],[aria-hidden="true"],[inert]')) continue;
-        if (!node.closest('[data-row-key],[data-record-id],[data-row-id],[data-item-id]') &&
+        if (!node.closest(keyed) &&
             (region || document.body)?.querySelector(keyed) &&
             !node.querySelector(keyed) &&
             node.closest('h1,h2,h3,h4,h5,h6,[role="heading"],header,button,a,[role="button"],[role="tab"]')) continue;
@@ -349,13 +320,24 @@ pub const EARLY_DIAGNOSTICS_INIT_JS: &str = r##"
     function status() {
       if (!active) return '';
       if (routeWatch!==job || initial+1!==probe.routeSeq || probe.lastNavUrl!==location.href) return 'changed';
-      if (binding?.invalid) return 'changed';
-      if (binding && !binding.ready) return 'waiting';
+      if (binding) {
+        const row = binding.row;
+        const key = row.getAttribute(binding.attr);
+        if (!row.isConnected || !key || row.closest(hidden) ||
+            (binding.expected && key !== binding.expected)) return 'waiting';
+      }
       if (lastChange===null || performance.now()-lastChange<12 || activeInflightCount(Date.now())) return 'waiting';
       for (const el of document.querySelectorAll(loading)) {
-        if (el.closest('[hidden],[aria-hidden="true"],[inert]') || !el.getClientRects().length) continue;
+        const owner = binding && el.closest(recordSelector);
+        if (owner && !owner.contains(binding.row) && !binding.row.contains(owner)) continue;
+        if (el.closest(hidden) || !el.getClientRects().length) continue;
         const style=getComputedStyle(el);
         if (style.visibility!=='hidden' && style.visibility!=='collapse' && style.opacity!=='0') return 'waiting';
+      }
+      if (binding?.targeted && !job.scope) {
+        const target = follow.locate();
+        if (!target || target.closest(recordSelector) !== binding.row) return 'waiting';
+        job.scope = follow.pin(target);
       }
       return 'ready';
     }
@@ -384,21 +366,12 @@ pub const EARLY_DIAGNOSTICS_INIT_JS: &str = r##"
       },
       changed() {
         active=true;
-        const next=location.href;
-        if (binding && !anchorOnly(previousUrl,next)) {
-          const route=expectedFor(previousUrl,next,binding.oldKey);
-          binding.expected=route.key;
-          binding.recognized=route.recognized;
-          // A replacement that happened in the same task as pushState is
-          // already visible before MutationObserver delivers its record.
-          markBinding(false);
+        if (location.hash && previousUrl.split('#')[0] === location.href.split('#')[0]) {
+          let id = location.hash.slice(1);
+          try { id = decodeURIComponent(id); } catch (_) {}
+          if (document.getElementById(id) || document.getElementsByName(id).length) lastChange = performance.now();
         }
-        if ((!binding || anchorOnly(previousUrl,next)) &&
-            location.hash && previousUrl.split('#')[0]===next.split('#')[0]) {
-          let id=location.hash.slice(1);
-          try { id=decodeURIComponent(id); } catch (_) {}
-          if (document.getElementById(id) || document.getElementsByName(id).length) lastChange=performance.now();
-        }
+        if (lastChange === null && initial + 1 === probe.routeSeq) binding = bindRecord();
         refresh(1500);
         wake?.();
       },
@@ -408,8 +381,8 @@ pub const EARLY_DIAGNOSTICS_INIT_JS: &str = r##"
         wake?.();
       },
     };
-    observer.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,
-      attributeFilter:['data-row-key','data-record-id','data-row-id','data-item-id','aria-busy','aria-hidden','hidden','inert',
+    observer.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeOldValue:true,
+      attributeFilter:['data-row-key','data-record-id','data-row-id','data-item-id','aria-rowindex','aria-busy','aria-hidden','hidden','inert',
         'aria-label','aria-selected','aria-checked','aria-expanded']});
     refresh(750);
   }
@@ -747,7 +720,7 @@ pub(crate) fn cleanup_label_state(label: &str) {
 /// 注入到子 webview 内的轻量级零依赖自动化运行时（幂等安装，Shadow DOM 隔离 FX 浮层）。
 const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
 (() => {
-  if (window.__wiseAuto && window.__wiseAuto.version === 60) return true;
+  if (window.__wiseAuto && window.__wiseAuto.version === 61) return true;
 
   const INTERACTIVE_TAGS = new Set([
     'A', 'BUTTON', 'INPUT', 'TEXTAREA', 'SELECT', 'SUMMARY', 'OPTION'
@@ -6828,9 +6801,8 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
   }
 
   const actions = {click, hover, fill, select, press, scroll, drag, highlight, upload, paste, fillForm, resumeInput};
-  // Pin only a failed attempt. A ready action does not perform a second
-  // lookup, allocate a reference number or send any extra IPC. Keep labels,
-  // form owners and record keys local to this document.
+  // Reuse the same identity checks for retries, waits and route handoffs.
+  // Keep labels, form owners and record keys local to this document.
   const attempts = new WeakMap(), retryTargets = new Map(), waitSelectors = new WeakMap();
   let nextRetry = 0;
   function changedTarget() {
@@ -6868,7 +6840,19 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
     }
     return {ok:true};
   }
-  function runAction({method, args = {}, scope}, batched = false) {
+  function routeFollower(locator) {
+    return {
+      locate() {
+        return actionTarget(locator).el;
+      },
+      pin(observed) {
+        const current = actionScope();
+        return pinRetryTargets(current,current,{observed});
+      },
+    };
+  }
+
+  function runAction({method, args = {}, scope, routeTarget}, batched = false) {
     if (method !== 'scroll') state.scrollCarry = null;
     const current = actionScope();
     // Consume before dispatch. Only internal auto-wait / batch fallback can
@@ -6896,7 +6880,7 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
       (method === 'press' && /^(enter|return)$/i.test(args.key)) ||
       (method === 'fill' && args.enter) || (method === 'fillForm' && args.submit) ||
       method === 'resumeInput') && window.__wiseProbe?.documentKey;
-    if (sourceDocument) window.__wiseProbe.armRoute?.();
+    if (sourceDocument) window.__wiseProbe.armRoute?.(routeTarget && routeFollower(routeTarget));
     const attempt = {pins:retryTargets.get(scope)};
     attempts.set(args,attempt);
     let result;
@@ -7075,7 +7059,7 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
   }
 
   window.__wiseAuto = {
-    version: 60,
+    version: 61,
     waitNativeDown,
     checkNativeHover,
     finishNativeClick,
@@ -8241,6 +8225,7 @@ struct OpenDocument {
     pending: bool,
     route_seq: u64,
     route_status: String,
+    route_scope: Option<String>,
 }
 
 impl OpenDocument {
@@ -8937,6 +8922,8 @@ struct RuntimeAction<'a> {
     method: &'a str,
     args: &'a Value,
     scope: Option<&'a str>,
+    #[serde(rename = "routeTarget", skip_serializing_if = "Option::is_none")]
+    route_target: Option<&'a Value>,
 }
 
 /// 零额外开销的智能自动等待：先直接尝试执行（元素已就绪时仅 1 次 IPC）；
@@ -8949,6 +8936,7 @@ async fn call_runtime_with_auto_wait(
     timeout_ms: u64,
     wait_ms: u64,
     retry_scope: &mut Option<String>,
+    route_target: Option<&Value>,
 ) -> CResult<Value> {
     let start_gen = current_cancel_generation(label);
     let deadline = Instant::now() + Duration::from_millis(wait_ms);
@@ -8973,7 +8961,7 @@ async fn call_runtime_with_auto_wait(
             None if Instant::now() < load_deadline => (method, loading_select.as_ref().unwrap_or(args)),
             None => (method, args),
         };
-        let request = RuntimeAction { method: operation, args: payload, scope: retry_scope.as_deref() };
+        let request = RuntimeAction { method: operation, args: payload, scope: retry_scope.as_deref(), route_target };
         let mut result = call_runtime(wv, "runAction", &request, eval_timeout)
             .await
             .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
@@ -9208,6 +9196,7 @@ async fn maybe_wait_same_tab_nav(
     prev_url: &str,
     start_gen: u64,
     nav_timeout: u64,
+    route_scope: &mut Option<String>,
     mut out: Value,
 ) -> CResult<Value> {
     if current_cancel_generation(label) != start_gen {
@@ -9280,6 +9269,7 @@ async fn maybe_wait_same_tab_nav(
         (next.url, next.title, next.ready_state)
     } else if !doc.route_status.is_empty() {
         let next = wait_for_action_route(wv, label, start_gen, nav_timeout, doc).await?;
+        *route_scope = next.route_scope;
         out["spaNavigated"] = json!(true);
         (next.url, next.title, next.ready_state)
     } else {
@@ -9512,6 +9502,7 @@ async fn run_single_action(
     default_auto_wait_ms: u64,
     retry_scope: &mut Option<String>,
     wait_binding: Option<&str>,
+    handoff: &mut RouteHandoff,
 ) -> CResult<Value> {
     let start_gen = current_cancel_generation(label);
     if let Some(scope) = page_guard(body, start_gen)? {
@@ -9569,12 +9560,12 @@ async fn run_single_action(
                 String::new()
             };
             let form_wait = resolve_auto_wait_ms(&payload, default_auto_wait_ms);
-            let res = call_runtime_with_auto_wait(wv, label, "fillForm", &payload, timeout_ms, form_wait, retry_scope).await?;
+            let res = call_runtime_with_auto_wait(wv, label, "fillForm", &payload, timeout_ms, form_wait, retry_scope, handoff.target.as_ref()).await?;
             let checked = check_runtime_ok(res, label)?;
             let settled = if has_submit && checked.get("submitted").and_then(Value::as_bool) == Some(true) {
                 let may_open = checked.get("mayOpenNewTab").and_then(Value::as_bool).unwrap_or(false);
                 let followed = maybe_follow_new_tab(app, label, prev_nw_seq, may_open, start_gen, nav_timeout, checked).await?;
-                maybe_wait_same_tab_nav(app, wv, label, Some(prev_nw_seq), prev_seq, prev_finished, &prev_url, start_gen, nav_timeout, followed).await?
+                maybe_wait_same_tab_nav(app, wv, label, Some(prev_nw_seq), prev_seq, prev_finished, &prev_url, start_gen, nav_timeout, &mut handoff.scope, followed).await?
             } else {
                 checked
             };
@@ -9606,7 +9597,7 @@ async fn run_single_action(
                     obj.insert("dryRun".to_string(), Value::Bool(true));
                     obj.insert("nativeProbe".into(), json!(cfg!(target_os = "macos")));
                 }
-                let res = call_runtime_with_auto_wait(wv, label, "click", &dry_body, timeout_ms, auto_wait_ms, retry_scope).await?;
+                let res = call_runtime_with_auto_wait(wv, label, "click", &dry_body, timeout_ms, auto_wait_ms, retry_scope, handoff.target.as_ref()).await?;
                 let mut located = check_runtime_ok(res, label)?;
                 let x = located.get("x").and_then(Value::as_f64).ok_or_else(|| {
                     CollabError::new(codes::INVALID_STATE, "未能计算目标坐标以执行原生点击")
@@ -9652,7 +9643,7 @@ async fn run_single_action(
                 }
                 located
             } else {
-                let mut res = call_runtime_with_auto_wait(wv, label, "click", body, timeout_ms, auto_wait_ms, retry_scope).await?;
+                let mut res = call_runtime_with_auto_wait(wv, label, "click", body, timeout_ms, auto_wait_ms, retry_scope, handoff.target.as_ref()).await?;
                 if let Some(id) = res.get("pendingFocus").and_then(Value::as_u64) {
                     let expr = format!("window.__wiseAuto.finishFocus({id})");
                     let mut reply = evaluate_expression(wv, label, &expr, timeout_ms.min(1000)).await
@@ -9685,7 +9676,7 @@ async fn run_single_action(
             }
             let may_open = checked.get("mayOpenNewTab").and_then(Value::as_bool).unwrap_or(false);
             let followed = maybe_follow_new_tab(app, label, prev_nw_seq, may_open, start_gen, nav_timeout, checked).await?;
-            let settled = maybe_wait_same_tab_nav(app, wv, label, Some(prev_nw_seq), prev_seq, prev_finished, &prev_url, start_gen, nav_timeout, followed).await?;
+            let settled = maybe_wait_same_tab_nav(app, wv, label, Some(prev_nw_seq), prev_seq, prev_finished, &prev_url, start_gen, nav_timeout, &mut handoff.scope, followed).await?;
             maybe_attach_post_snapshot(app, label, body, start_gen, true, settled).await
         }
         "fill" => {
@@ -9694,12 +9685,12 @@ async fn run_single_action(
             let prev_seq = if enter { web_preview::page_load_seq(label) } else { 0 };
             let prev_finished = if enter { web_preview::last_page_load_finished_ms(label) } else { 0 };
             let prev_url = if enter { wv.url().map(|u| u.as_str().to_string()).unwrap_or_default() } else { String::new() };
-            let res = call_runtime_with_auto_wait(wv, label, "fill", body, timeout_ms, auto_wait_ms, retry_scope).await?;
+            let res = call_runtime_with_auto_wait(wv, label, "fill", body, timeout_ms, auto_wait_ms, retry_scope, handoff.target.as_ref()).await?;
             let checked = check_runtime_ok(res, label)?;
             let settled = if enter {
                 let may_open = checked.get("mayOpenNewTab").and_then(Value::as_bool).unwrap_or(false);
                 let followed = maybe_follow_new_tab(app, label, prev_nw_seq, may_open, start_gen, nav_timeout, checked).await?;
-                maybe_wait_same_tab_nav(app, wv, label, Some(prev_nw_seq), prev_seq, prev_finished, &prev_url, start_gen, nav_timeout, followed).await?
+                maybe_wait_same_tab_nav(app, wv, label, Some(prev_nw_seq), prev_seq, prev_finished, &prev_url, start_gen, nav_timeout, &mut handoff.scope, followed).await?
             } else {
                 checked
             };
@@ -9715,12 +9706,12 @@ async fn run_single_action(
                 }
                 obj.entry("append".to_string()).or_insert(Value::Bool(true));
             }
-            let res = call_runtime_with_auto_wait(wv, label, "fill", &patched, timeout_ms, auto_wait_ms, retry_scope).await?;
+            let res = call_runtime_with_auto_wait(wv, label, "fill", &patched, timeout_ms, auto_wait_ms, retry_scope, handoff.target.as_ref()).await?;
             let checked = check_runtime_ok(res, label)?;
             maybe_attach_post_snapshot(app, label, body, start_gen, false, checked).await
         }
         "select" => {
-            let res = call_runtime_with_auto_wait(wv, label, "select", body, timeout_ms, auto_wait_ms, retry_scope).await?;
+            let res = call_runtime_with_auto_wait(wv, label, "select", body, timeout_ms, auto_wait_ms, retry_scope, None).await?;
             let checked = check_runtime_ok(res, label)?;
             maybe_attach_post_snapshot(app, label, body, start_gen, false, checked).await
         }
@@ -9743,8 +9734,8 @@ async fn run_single_action(
                 if let Some(obj) = dry_body.as_object_mut() {
                     obj.insert("dryRun".to_string(), Value::Bool(true));
                 }
-                let mut meta_out = if str_field(body, &["target"]).is_some() || body.get("ifPage").is_some() {
-                    let res = call_runtime_with_auto_wait(wv, label, "press", &dry_body, timeout_ms, auto_wait_ms, retry_scope).await?;
+                let mut meta_out = if str_field(body, &["target"]).is_some() || body.get("ifPage").is_some() || handoff.target.is_some() {
+                    let res = call_runtime_with_auto_wait(wv, label, "press", &dry_body, timeout_ms, auto_wait_ms, retry_scope, handoff.target.as_ref()).await?;
                     check_runtime_ok(res, label)?
                 } else {
                     json!({ "ok": true, "label": label, "key": raw_key })
@@ -9773,13 +9764,13 @@ async fn run_single_action(
                 }
                 meta_out
             } else {
-                let res = call_runtime_with_auto_wait(wv, label, "press", body, timeout_ms, auto_wait_ms, retry_scope).await?;
+                let res = call_runtime_with_auto_wait(wv, label, "press", body, timeout_ms, auto_wait_ms, retry_scope, handoff.target.as_ref()).await?;
                 check_runtime_ok(res, label)?
             };
             let settled = if is_enter {
                 let may_open = checked.get("mayOpenNewTab").and_then(Value::as_bool).unwrap_or(false);
                 let followed = maybe_follow_new_tab(app, label, prev_nw_seq, may_open, start_gen, nav_timeout, checked).await?;
-                maybe_wait_same_tab_nav(app, wv, label, Some(prev_nw_seq), prev_seq, prev_finished, &prev_url, start_gen, nav_timeout, followed).await?
+                maybe_wait_same_tab_nav(app, wv, label, Some(prev_nw_seq), prev_seq, prev_finished, &prev_url, start_gen, nav_timeout, &mut handoff.scope, followed).await?
             } else {
                 checked
             };
@@ -9790,7 +9781,7 @@ async fn run_single_action(
             // window is inactive. Confirm delivery before any JS fallback.
             let mut args = body.clone();
             args["nativeProbe"] = json!(cfg!(target_os = "macos"));
-            let res = call_runtime_with_auto_wait(wv, label, "hover", &args, timeout_ms, auto_wait_ms, retry_scope).await?;
+            let res = call_runtime_with_auto_wait(wv, label, "hover", &args, timeout_ms, auto_wait_ms, retry_scope, None).await?;
             let mut checked = check_runtime_ok(res, label)?;
             if let (Some(id), Some(x), Some(y)) = (
                 checked["id"].as_str(), checked["x"].as_f64(), checked["y"].as_f64(),
@@ -9836,7 +9827,7 @@ async fn run_single_action(
             maybe_attach_post_snapshot(app, label, body, start_gen, false, checked).await
         }
         "scroll" => {
-            let mut res = call_runtime_with_auto_wait(wv, label, "scroll", body, timeout_ms, auto_wait_ms, retry_scope).await?;
+            let mut res = call_runtime_with_auto_wait(wv, label, "scroll", body, timeout_ms, auto_wait_ms, retry_scope, None).await?;
             let smooth = res["scrolling"] == true;
             let deadline = Instant::now() + Duration::from_millis(timeout_ms.min(2000));
             while res["scrolling"] == true {
@@ -9867,7 +9858,7 @@ async fn run_single_action(
         "drag" => {
             // Once down has fired the only permitted follow-up is a progress
             // check on this same gesture. Never restart after a lost receipt.
-            let mut res = call_runtime_with_auto_wait(wv, label, "drag", body, timeout_ms, auto_wait_ms, retry_scope).await?;
+            let mut res = call_runtime_with_auto_wait(wv, label, "drag", body, timeout_ms, auto_wait_ms, retry_scope, None).await?;
             let deadline = Instant::now() + Duration::from_millis(timeout_ms.min(4_000));
             while res["dragging"] == true {
                 let id = res["dragId"].as_u64().ok_or_else(|| CollabError::state("拖拽缺少标识"))?;
@@ -9899,12 +9890,12 @@ async fn run_single_action(
             check_runtime_ok(res, label)
         }
         "highlight" => {
-            let res = call_runtime_with_auto_wait(wv, label, "highlight", body, timeout_ms, auto_wait_ms, retry_scope).await?;
+            let res = call_runtime_with_auto_wait(wv, label, "highlight", body, timeout_ms, auto_wait_ms, retry_scope, None).await?;
             check_runtime_ok(res, label)
         }
         "upload" => {
             let payload = build_upload_payload(body)?;
-            let res = call_runtime_with_auto_wait(wv, label, "upload", &payload, timeout_ms, auto_wait_ms, retry_scope).await?;
+            let res = call_runtime_with_auto_wait(wv, label, "upload", &payload, timeout_ms, auto_wait_ms, retry_scope, None).await?;
             check_runtime_ok(res, label)
         }
         "paste" => {
@@ -9948,7 +9939,7 @@ async fn run_single_action(
                     "paste 需要提供 text、html 或 image/file 参数",
                 ));
             }
-            let res = call_runtime_with_auto_wait(wv, label, "paste", &payload, timeout_ms, auto_wait_ms, retry_scope).await?;
+            let res = call_runtime_with_auto_wait(wv, label, "paste", &payload, timeout_ms, auto_wait_ms, retry_scope, None).await?;
             let checked = check_runtime_ok(res, label)?;
             maybe_attach_post_snapshot(app, label, body, start_gen, false, checked).await
         }
@@ -10351,7 +10342,7 @@ async fn run_single_action(
                     }
                 } else {
                     out["sourceDocument"] = json!(source);
-                    out = maybe_wait_same_tab_nav(app, wv, label, None, prev_seq, prev_finished, &prev_url, start_gen, nav_timeout, out).await?;
+                    out = maybe_wait_same_tab_nav(app, wv, label, None, prev_seq, prev_finished, &prev_url, start_gen, nav_timeout, &mut handoff.scope, out).await?;
                     if out.get("url").is_none() {
                         let (url, title, ready, _) = read_basic_state(wv).await;
                         if let Some(obj) = out.as_object_mut() {
@@ -10502,6 +10493,41 @@ fn prepare_dom_batch_step(action: &str, step_body: &Value) -> Value {
     } else {
         json!({ "action": action, "args": step_body })
     }
+}
+
+// Only a locator travels to the page. Keep future input values and
+// credentials out of the navigation request and pins out of public results.
+#[derive(Default)]
+struct RouteHandoff {
+    target: Option<Value>,
+    scope: Option<String>,
+}
+
+fn route_target(action: &str, body: &Value, label: &str, next: Option<&(String, Value)>) -> Option<Value> {
+    let navigates = match action {
+        "click" => !bool_field(body, &["noWait", "no_wait"], false),
+        "fill" => body["enter"] == true,
+        "press" | "key" => str_field(body, &["key"]).is_some_and(|key|
+            key.eq_ignore_ascii_case("enter") || key.eq_ignore_ascii_case("return")),
+        "fill-form" | "fillform" | "fill_form" => body.get("submit").is_some(),
+        _ => false,
+    };
+    let (next_action, args) = next?;
+    if !navigates || !supports_wait_guard(next_action)
+        || action_tab_arg(next_action, args).is_some_and(|tab| tab != label)
+        || args.get("ifWait").is_some() || args.get("ifPage").is_some()
+        || str_field(args, &["target"])?.starts_with('@')
+        || str_field(args, &["within"]).is_some_and(|s| s.starts_with('@'))
+    {
+        return None;
+    }
+    let mut locator = json!({});
+    for key in ["target", "within", "also", "strict"] {
+        if let Some(value) = args.get(key) {
+            locator[key] = value.clone();
+        }
+    }
+    Some(locator)
 }
 
 // A batch can hand off an identity to the immediately following action.
@@ -10890,6 +10916,10 @@ async fn handle_batch(app: &AppHandle, body: &Value) -> CResult<Value> {
         // Retain the same scope across both batched DOM fallback and explicit
         // retries. A successful step starts a new scope, including navigation.
         let mut retry_scope = fallback_scope.take();
+        let mut handoff = RouteHandoff {
+            target: route_target(action, step_body, &label, normalized_steps.get(idx + 1)),
+            scope: None,
+        };
         let binding = if action == "wait" {
             wait_binding(step_body, normalized_steps.get(idx + 1))
         } else {
@@ -10902,7 +10932,7 @@ async fn handle_batch(app: &AppHandle, body: &Value) -> CResult<Value> {
                 if tracked_gen.as_ref().is_some_and(|(_, gen)| current_cancel_generation(&label) != *gen) {
                     return Err(cancelled_error());
                 }
-                run_single_action(app, &label, &wv, action, step_body, step_auto_wait, &mut retry_scope, binding).await
+                run_single_action(app, &label, &wv, action, step_body, step_auto_wait, &mut retry_scope, binding, &mut handoff).await
             };
             match attempt_res {
                 Ok(val) => break Ok(val),
@@ -10951,6 +10981,8 @@ async fn handle_batch(app: &AppHandle, body: &Value) -> CResult<Value> {
                 }
                 if binding.is_some() {
                     fallback_scope = retry_scope.take();
+                } else if handoff.target.is_some() {
+                    fallback_scope = handoff.scope.take();
                 }
                 let opened_new_tab = val.get("openedNewTab").and_then(Value::as_bool) == Some(true);
                 let navigated = val.get("navigated").and_then(Value::as_bool) == Some(true);
@@ -11353,7 +11385,7 @@ pub async fn dispatch_management(app: &AppHandle, cmd: &str, body: Value) -> CRe
             let _guard = AutomationSessionGuard::start(app, &label, sub, detail.as_deref());
             let binding = (sub == "wait" && (body.get("within").is_some() || body["state"] == "actionable"))
                 .then_some("receipt");
-            run_single_action(app, &label, &wv, sub, &body, DEFAULT_AUTO_WAIT_MS, &mut None, binding).await
+            run_single_action(app, &label, &wv, sub, &body, DEFAULT_AUTO_WAIT_MS, &mut None, binding, &mut RouteHandoff::default()).await
         }
     }
 }
@@ -12810,6 +12842,22 @@ mod tests {
         assert!(batch.contains(&suggestions.to_string()));
         let found = format_compact_text("web.find", &json!({"matches":[{"context":suggestions[0]}]}));
         assert!(found.contains(&suggestions[0].to_string()));
+    }
+
+    #[test]
+    fn route_handoff_only_forwards_same_tab_locators() {
+        let get = |action, body: Value, next: Value| {
+            route_target(action, &body, "orders", Some(&normalize_batch_step(&next).unwrap()))
+        };
+        let next = json!({"fill":"#name","value":"private","within":"#editor","strict":true});
+        assert_eq!(get("click", json!({}), next.clone()),
+            Some(json!({"target":"#name","within":"#editor","strict":true})));
+        assert!(get("click", json!({"noWait":true}), next.clone()).is_none());
+        assert!(get("press", json!({"key":"Enter"}), next).is_some());
+        for step in [json!({"click":"@e1"}), json!({"click":"#save","tab":"other"}),
+            json!({"fill":"#name","ifPage":"1:page"}), json!({"click":"#save","ifWait":"1:wait"})] {
+            assert!(get("click", json!({}), step).is_none());
+        }
     }
 
     #[test]

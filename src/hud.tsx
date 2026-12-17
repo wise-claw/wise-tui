@@ -23,7 +23,6 @@ import { loadHudDetailsDefaultsFromStore, saveHudDetailsDefaultsToStore } from "
 import { useHudClickThrough } from "./hooks/useHudClickThrough";
 import { useHudCompletionToasts } from "./hooks/useHudCompletionToasts";
 import { getScreenshotEditorOpen, subscribeScreenshotEditor } from "./stores/screenshotEditorStore";
-import { listenForScreenshotOcrStatus } from "./services/screenshotOcrStatus";
 import {
   buildWiseHudSessionSnapshot,
   parseWiseHudActiveChanged,
@@ -37,7 +36,6 @@ import "./hud.css";
 import "./styles/seasonalSkins.css";
 
 ensureTauriEventUnlistenPatched();
-listenForScreenshotOcrStatus();
 bootstrapAppTheme();
 startSystemThemeWatch();
 

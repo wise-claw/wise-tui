@@ -1,23 +1,21 @@
 import type { SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
 
-/** 补全优先；仅普通 Tab 将消息交给支持 steering 的运行中会话。 */
-export function shouldSteerComposer(event: {
-  key: string;
-  shiftKey: boolean;
-  ctrlKey: boolean;
-  metaKey: boolean;
-  altKey: boolean;
-  isComposing: boolean;
-  repeat: boolean;
-}, engine: SessionExecutionEngine, busy: boolean, completing: boolean, claudeStreaming = false): boolean {
+type ComposerTabEvent = Pick<KeyboardEvent, "key" | "shiftKey" | "ctrlKey" | "metaKey" | "altKey" | "isComposing" | "repeat">;
+
+function isPlainTab(event: ComposerTabEvent): boolean {
   return event.key === "Tab" && !event.shiftKey && !event.ctrlKey && !event.metaKey &&
-    !event.altKey && !event.isComposing && !event.repeat && !completing && busy &&
+    !event.altKey && !event.isComposing && !event.repeat;
+}
+
+/** 补全优先；仅普通 Tab 将消息交给支持 steering 的运行中会话。 */
+export function shouldSteerComposer(event: ComposerTabEvent, engine: SessionExecutionEngine, busy: boolean, completing: boolean, claudeStreaming = false): boolean {
+  return isPlainTab(event) && !completing && busy &&
     (engine === "codex" || engine === "codex-rpc" || (engine === "claude" && claudeStreaming));
 }
 
 /** Codex 空闲时直接发送，运行中通过 steering 补充当前轮次。 */
 export function getComposerTabSendMode(
-  event: Parameters<typeof shouldSteerComposer>[0],
+  event: ComposerTabEvent,
   engine: SessionExecutionEngine,
   busy: boolean,
   completing: boolean,
@@ -38,6 +36,7 @@ export function handleComposerTabKeyDown(event: KeyboardEvent, options: {
   completing: boolean;
   canSteer: boolean;
   canSend: boolean;
+  acceptSuggestion?: () => void;
   send: (mode: "send" | "steer") => void;
   focusEditor: () => void;
 }): void {
@@ -53,6 +52,10 @@ export function handleComposerTabKeyDown(event: KeyboardEvent, options: {
   }
   if (options.completing) return;
   event.stopPropagation();
+  if (!options.busy && !options.canSend && isPlainTab(event)) {
+    options.acceptSuggestion?.();
+    return;
+  }
   const mode = getComposerTabSendMode(event, options.engine, options.busy, false, options.canSteer);
   if (mode && options.canSend) options.send(mode);
 }

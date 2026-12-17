@@ -626,7 +626,6 @@
   --wise-cinema-activity-active-shadow:
     0 1px 2px rgba(24, 17, 22, 0.06),
     0 2px 6px -2px rgba(196, 69, 105, 0.18);
-  --wise-cinema-stage-wash: none;
   --wise-cinema-user-bubble-bg: #fdf8fa;
   --wise-cinema-user-bubble-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 4px 14px -6px rgba(201, 64, 114, 0.16);
   --wise-cinema-composer-bg: linear-gradient(180deg, rgba(255, 253, 254, 0.9) 0%, rgba(255, 246, 250, 0.86) 100%);
@@ -678,9 +677,6 @@
   --wise-cinema-activity-active-shadow:
     inset 0 1px 0 rgba(255, 224, 238, 0.22),
     0 4px 12px rgba(10, 2, 10, 0.5);
-  --wise-cinema-stage-wash:
-    radial-gradient(56% 28% at 15% 0%, rgba(232, 136, 166, 0.08) 0%, transparent 72%),
-    radial-gradient(46% 26% at 86% 4%, rgba(118, 184, 160, 0.06) 0%, transparent 70%);
   --wise-cinema-user-bubble-bg: #2c212d;
   --wise-cinema-user-bubble-shadow: inset 0 1px 0 rgba(255, 222, 236, 0.14), 0 6px 18px -8px rgba(0, 0, 0, 0.5);
   --wise-cinema-composer-bg: linear-gradient(180deg, rgba(46, 35, 48, 0.88) 0%, rgba(37, 28, 39, 0.86) 100%);
@@ -739,7 +735,6 @@
   --wise-cinema-activity-active-shadow:
     0 1px 2px rgba(17, 24, 32, 0.06),
     0 2px 6px -2px rgba(11, 126, 145, 0.18);
-  --wise-cinema-stage-wash: none;
   --wise-cinema-user-bubble-bg: #f6fbfc;
   --wise-cinema-user-bubble-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 4px 14px -6px rgba(10, 126, 148, 0.16);
   --wise-cinema-composer-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.9) 0%, rgba(242, 251, 253, 0.86) 100%);
@@ -791,9 +786,6 @@
   --wise-cinema-activity-active-shadow:
     inset 0 1px 0 rgba(188, 246, 255, 0.22),
     0 4px 12px rgba(2, 8, 12, 0.52);
-  --wise-cinema-stage-wash:
-    radial-gradient(56% 28% at 16% 0%, rgba(60, 200, 216, 0.08) 0%, transparent 72%),
-    radial-gradient(44% 26% at 86% 4%, rgba(240, 153, 88, 0.06) 0%, transparent 70%);
   --wise-cinema-user-bubble-bg: #1b2d39;
   --wise-cinema-user-bubble-shadow: inset 0 1px 0 rgba(188, 246, 255, 0.14), 0 6px 18px -8px rgba(0, 0, 0, 0.52);
   --wise-cinema-composer-bg: linear-gradient(180deg, rgba(28, 46, 59, 0.88) 0%, rgba(22, 37, 48, 0.86) 100%);
@@ -852,7 +844,6 @@
   --wise-cinema-activity-active-shadow:
     0 1px 2px rgba(26, 20, 14, 0.06),
     0 2px 6px -2px rgba(184, 90, 20, 0.18);
-  --wise-cinema-stage-wash: none;
   --wise-cinema-user-bubble-bg: #fdfaf5;
   --wise-cinema-user-bubble-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 4px 14px -6px rgba(196, 90, 18, 0.18);
   --wise-cinema-composer-bg: linear-gradient(180deg, rgba(255, 252, 246, 0.9) 0%, rgba(252, 244, 232, 0.86) 100%);
@@ -904,9 +895,6 @@
   --wise-cinema-activity-active-shadow:
     inset 0 1px 0 rgba(255, 232, 196, 0.22),
     0 4px 12px rgba(8, 4, 1, 0.52);
-  --wise-cinema-stage-wash:
-    radial-gradient(56% 28% at 14% 0%, rgba(229, 154, 70, 0.08) 0%, transparent 72%),
-    radial-gradient(44% 26% at 86% 4%, rgba(201, 104, 78, 0.06) 0%, transparent 70%);
   --wise-cinema-user-bubble-bg: #2c2219;
   --wise-cinema-user-bubble-shadow: inset 0 1px 0 rgba(255, 232, 196, 0.14), 0 6px 18px -8px rgba(0, 0, 0, 0.52);
   --wise-cinema-composer-bg: linear-gradient(180deg, rgba(46, 36, 27, 0.88) 0%, rgba(37, 29, 21, 0.86) 100%);
@@ -965,7 +953,6 @@
   --wise-cinema-activity-active-shadow:
     0 1px 2px rgba(17, 23, 34, 0.06),
     0 2px 6px -2px rgba(45, 90, 160, 0.18);
-  --wise-cinema-stage-wash: none;
   --wise-cinema-user-bubble-bg: #f6f9fd;
   --wise-cinema-user-bubble-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94), 0 4px 14px -6px rgba(46, 93, 168, 0.16);
   --wise-cinema-composer-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.9) 0%, rgba(242, 247, 254, 0.86) 100%);
@@ -1017,9 +1004,6 @@
   --wise-cinema-activity-active-shadow:
     inset 0 1px 0 rgba(212, 236, 255, 0.22),
     0 4px 12px rgba(2, 5, 12, 0.54);
-  --wise-cinema-stage-wash:
-    radial-gradient(56% 28% at 15% 0%, rgba(124, 170, 232, 0.08) 0%, transparent 72%),
-    radial-gradient(44% 26% at 86% 4%, rgba(114, 214, 216, 0.06) 0%, transparent 70%);
   --wise-cinema-user-bubble-bg: #1c283d;
   --wise-cinema-user-bubble-shadow: inset 0 1px 0 rgba(212, 236, 255, 0.14), 0 6px 18px -8px rgba(0, 0, 0, 0.54);
   --wise-cinema-composer-bg: linear-gradient(180deg, rgba(29, 42, 64, 0.88) 0%, rgba(23, 34, 52, 0.86) 100%);
@@ -1226,244 +1210,8 @@
 
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   9. Hermes Desktop 风格交互式电影场景层（SeasonalChatStage）
-      + 输入栏顶部星轨微饰（SeasonalComposerCrown）
-      + 设置页高清全景插画卡片（SeasonalSkinPicker）
+   9. 输入栏季节微饰与设置页皮肤预览
    ═══════════════════════════════════════════════════════════════════════════ */
-.app-claude-chat-main {
-  position: relative;
-}
-
-.wise-cinema-stage {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-/* 空会话时：开放天空区域可点击，触发流星与星火 */
-.wise-cinema-stage--empty {
-  pointer-events: auto;
-  cursor: crosshair;
-}
-
-.wise-cinema-stage__art {
-  position: absolute;
-  inset: 0;
-  background-size: cover;
-  background-position: center bottom;
-  background-repeat: no-repeat;
-  transform: translateZ(0);
-}
-
-/* 有消息对话时：上方阅读区保持 100% 纯白锐利不疲劳；底部无缝羽化出高清全彩电影地平线背景（不发灰、不脏底） */
-.wise-cinema-stage--active {
-  display: block;
-}
-
-.wise-cinema-stage--active .wise-cinema-stage__art {
-  top: auto;
-  height: 232px;
-  background-position: center 74%;
-  opacity: 0.92;
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    transparent 0%,
-    rgba(0, 0, 0, 0.35) 20%,
-    rgba(0, 0, 0, 0.88) 44%,
-    #000000 64%
-  );
-  mask-image: linear-gradient(
-    to bottom,
-    transparent 0%,
-    rgba(0, 0, 0, 0.35) 20%,
-    rgba(0, 0, 0, 0.88) 44%,
-    #000000 64%
-  );
-}
-
-:root[data-wise-theme="dark"] .wise-cinema-stage--active .wise-cinema-stage__art {
-  opacity: 0.95;
-}
-
-.wise-cinema-stage--empty .wise-cinema-stage__scrim {
-  position: absolute;
-  inset: 0;
-  background:
-    linear-gradient(
-      to bottom,
-      rgba(10, 14, 26, 0.26) 0%,
-      rgba(10, 14, 26, 0.14) 44%,
-      rgba(10, 14, 26, 0.08) 72%,
-      rgba(10, 14, 26, 0.44) 100%
-    );
-  pointer-events: none;
-}
-
-/* 进行中对话底部极克制底缘压暗：专门衬托最底行的「上下文 / 今日 token」为高对比星光白，绝不灰蒙难读 */
-.wise-cinema-stage--active .wise-cinema-stage__scrim {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 64px;
-  background: linear-gradient(to top, rgba(10, 14, 24, 0.72) 0%, rgba(10, 14, 24, 0.28) 58%, transparent 100%);
-  pointer-events: none;
-}
-
-.wise-cinema-stage__sky-canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
-
-/* 确保对话容器与底部输入区稳稳浮在场景之上 */
-:root[data-wise-skin="spring"] .app-claude-chat-main > .app-claude-chat-workbench,
-:root[data-wise-skin="summer"] .app-claude-chat-main > .app-claude-chat-workbench,
-:root[data-wise-skin="autumn"] .app-claude-chat-main > .app-claude-chat-workbench,
-:root[data-wise-skin="winter"] .app-claude-chat-main > .app-claude-chat-workbench,
-:root[data-wise-skin="spring"] .app-claude-chat-main > .app-claude-chat-bottom,
-:root[data-wise-skin="summer"] .app-claude-chat-main > .app-claude-chat-bottom,
-:root[data-wise-skin="autumn"] .app-claude-chat-main > .app-claude-chat-bottom,
-:root[data-wise-skin="winter"] .app-claude-chat-main > .app-claude-chat-bottom {
-  position: relative;
-  z-index: 1;
-}
-
-/* 透空 .app-claude-chat-bottom 实色底，让底部高清全彩地平线风景在输入区后方完整显现 */
-:root[data-wise-skin="spring"] .app-claude-chat-main:has(.wise-cinema-stage) > .app-claude-chat-bottom,
-:root[data-wise-skin="summer"] .app-claude-chat-main:has(.wise-cinema-stage) > .app-claude-chat-bottom,
-:root[data-wise-skin="autumn"] .app-claude-chat-main:has(.wise-cinema-stage) > .app-claude-chat-bottom,
-:root[data-wise-skin="winter"] .app-claude-chat-main:has(.wise-cinema-stage) > .app-claude-chat-bottom {
-  background: transparent !important;
-}
-
-/* 进行中对话底部高清风景上的 UI 锐利高对比适配：输入卡纯白实底、快捷按钮实底白胶囊、状态栏星光白 */
-:root[data-wise-skin="spring"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-session-quick-actions--composer button,
-:root[data-wise-skin="summer"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-session-quick-actions--composer button,
-:root[data-wise-skin="autumn"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-session-quick-actions--composer button,
-:root[data-wise-skin="winter"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-session-quick-actions--composer button {
-  background: rgba(255, 255, 255, 0.94);
-  border-color: var(--ant-color-border);
-  color: var(--ant-color-text);
-  box-shadow: 0 1px 4px rgba(10, 14, 26, 0.12);
-}
-
-:root[data-wise-theme="dark"][data-wise-skin="spring"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-session-quick-actions--composer button,
-:root[data-wise-theme="dark"][data-wise-skin="summer"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-session-quick-actions--composer button,
-:root[data-wise-theme="dark"][data-wise-skin="autumn"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-session-quick-actions--composer button,
-:root[data-wise-theme="dark"][data-wise-skin="winter"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-session-quick-actions--composer button {
-  background: rgba(16, 22, 34, 0.84);
-  border-color: rgba(255, 255, 255, 0.22);
-  color: rgba(248, 250, 255, 0.94);
-}
-
-:root[data-wise-skin="spring"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-engine-status,
-:root[data-wise-skin="summer"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-engine-status,
-:root[data-wise-skin="autumn"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-engine-status,
-:root[data-wise-skin="winter"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-engine-status,
-:root[data-wise-skin="spring"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-engine-status *,
-:root[data-wise-skin="summer"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-engine-status *,
-:root[data-wise-skin="autumn"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-engine-status *,
-:root[data-wise-skin="winter"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-engine-status * {
-  color: rgba(248, 251, 255, 0.95);
-  text-shadow: 0 1px 4px rgba(6, 10, 20, 0.85);
-}
-
-/* 输入框底部浮在高清全彩风景上时，加一层利落贴地阴影让纯白输入卡更加立体清晰 */
-:root[data-wise-skin="spring"] body .app-claude-chat-main:has(.wise-cinema-stage) .app-claude-semi-chat-input-wrap .semi-aiChatInput,
-:root[data-wise-skin="summer"] body .app-claude-chat-main:has(.wise-cinema-stage) .app-claude-semi-chat-input-wrap .semi-aiChatInput,
-:root[data-wise-skin="autumn"] body .app-claude-chat-main:has(.wise-cinema-stage) .app-claude-semi-chat-input-wrap .semi-aiChatInput,
-:root[data-wise-skin="winter"] body .app-claude-chat-main:has(.wise-cinema-stage) .app-claude-semi-chat-input-wrap .semi-aiChatInput {
-  box-shadow:
-    0 2px 6px rgba(10, 14, 26, 0.10),
-    0 10px 24px -8px rgba(10, 14, 26, 0.22);
-}
-
-/* 空会话时：让消息面板透明以露出高清电影全景，同时文字切换为高对比星光白 */
-:root[data-wise-skin="spring"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages--empty,
-:root[data-wise-skin="summer"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages--empty,
-:root[data-wise-skin="autumn"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages--empty,
-:root[data-wise-skin="winter"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages--empty {
-  background: transparent !important;
-  pointer-events: none;
-}
-
-:root[data-wise-skin="spring"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty button,
-:root[data-wise-skin="summer"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty button,
-:root[data-wise-skin="autumn"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty button,
-:root[data-wise-skin="winter"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty button {
-  pointer-events: auto;
-}
-
-:root[data-wise-skin="spring"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__heading,
-:root[data-wise-skin="summer"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__heading,
-:root[data-wise-skin="autumn"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__heading,
-:root[data-wise-skin="winter"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__heading {
-  color: rgba(255, 255, 255, 0.96);
-  text-shadow: 0 2px 14px rgba(8, 12, 24, 0.55);
-}
-
-:root[data-wise-skin="spring"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__eyebrow,
-:root[data-wise-skin="summer"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__eyebrow,
-:root[data-wise-skin="autumn"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__eyebrow,
-:root[data-wise-skin="winter"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__eyebrow,
-:root[data-wise-skin="spring"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__title,
-:root[data-wise-skin="summer"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__title,
-:root[data-wise-skin="autumn"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__title,
-:root[data-wise-skin="winter"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__title {
-  color: rgba(242, 246, 255, 0.86);
-  text-shadow: 0 1px 10px rgba(8, 12, 24, 0.55);
-}
-
-:root[data-wise-skin="spring"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__shortcut-btn,
-:root[data-wise-skin="summer"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__shortcut-btn,
-:root[data-wise-skin="autumn"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__shortcut-btn,
-:root[data-wise-skin="winter"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__shortcut-btn {
-  background: rgba(14, 18, 30, 0.62);
-  border-color: rgba(255, 255, 255, 0.22);
-  color: rgba(248, 250, 255, 0.92);
-}
-
-:root[data-wise-skin="spring"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__shortcut-btn:hover,
-:root[data-wise-skin="summer"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__shortcut-btn:hover,
-:root[data-wise-skin="autumn"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__shortcut-btn:hover,
-:root[data-wise-skin="winter"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__shortcut-btn:hover {
-  background: rgba(20, 26, 42, 0.8);
-  border-color: rgba(255, 255, 255, 0.42);
-}
-
-:root[data-wise-skin="spring"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__shortcut-link,
-:root[data-wise-skin="summer"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__shortcut-link,
-:root[data-wise-skin="autumn"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__shortcut-link,
-:root[data-wise-skin="winter"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__shortcut-link {
-  color: rgba(236, 242, 255, 0.88);
-  text-shadow: 0 1px 6px rgba(8, 12, 24, 0.6);
-}
-
-/* 空会话全幅风景下的底部按钮与状态栏：高对比星光白与暗琉璃胶囊 */
-.app-claude-chat-main:has(.wise-cinema-stage--empty) .app-session-quick-actions--composer button {
-  background: rgba(12, 16, 28, 0.68);
-  border-color: rgba(255, 255, 255, 0.24);
-  color: rgba(250, 252, 255, 0.94);
-}
-
-.app-claude-chat-main:has(.wise-cinema-stage--empty) .app-session-quick-actions--composer button:hover {
-  background: rgba(18, 24, 40, 0.86);
-  border-color: rgba(255, 255, 255, 0.46);
-  color: #ffffff;
-}
-
-.app-claude-chat-main:has(.wise-cinema-stage--empty) .app-engine-status,
-.app-claude-chat-main:has(.wise-cinema-stage--empty) .app-engine-status * {
-  color: rgba(244, 248, 255, 0.92);
-  text-shadow: 0 1px 5px rgba(8, 12, 24, 0.7);
-}
-
-/* Hermes 风格输入栏顶部星轨与季节微饰（Composer Crown） */
 .wise-composer-crown {
   display: flex;
   align-items: center;
@@ -1531,17 +1279,6 @@
   height: 20px;
   flex-shrink: 0;
   color: var(--ant-color-primary);
-}
-
-/* 空会话场景下，Composer Crown 文字自动提亮为星光白 */
-.app-claude-chat-main:has(.wise-cinema-stage--empty) .wise-composer-crown__badge {
-  color: rgba(255, 255, 255, 0.94);
-  text-shadow: 0 1px 8px rgba(8, 12, 24, 0.65);
-}
-
-.app-claude-chat-main:has(.wise-cinema-stage--empty) .wise-composer-crown__film {
-  color: rgba(232, 240, 255, 0.78);
-  text-shadow: 0 1px 6px rgba(8, 12, 24, 0.65);
 }
 
 /* 设置页高清插画缩略图卡片 */

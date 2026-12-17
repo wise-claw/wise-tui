@@ -5,6 +5,7 @@ import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { prepareComposerBrowserFile, prepareComposerFilePath, type ComposerFileAttachment } from "../../services/composerFileAttachments";
 import { updateComposerFooterLayout } from "./composerFooterLayout";
 import { handleComposerTabKeyDown } from "./composerSteering";
+import { composerNextPrompt } from "./composerNextPrompt";
 import { useCodexPersistentSession } from "../../hooks/useCodexPersistentSession";
 import { resolveSessionSteeringTarget, sendSessionSteering } from "../../services/sessionSteering";
 import { useComposerModelSelection } from "../../hooks/useComposerModelSelection";
@@ -19,6 +20,7 @@ import {
   useSyncExternalStore,
   cloneElement,
   isValidElement,
+  type CSSProperties,
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
@@ -1352,6 +1354,7 @@ function ComposerInner({
       completing: Boolean(triggers.getMode()),
       canSteer: canSteerSession,
       canSend: Boolean(livePlain.trim()) || canSendComposerRef.current,
+      acceptSuggestion: acceptNextPrompt,
       send: (mode) => { void handleSendRef.current(livePlain || undefined, mode === "steer" ? "steer" : undefined); },
       focusEditor: () => aiChatRef.current?.focusEditor?.("end"),
     });
@@ -1413,6 +1416,24 @@ function ComposerInner({
       : speechDictation.listening
         ? "listening"
         : "idle";
+
+  const [dismissedPromptKey, setDismissedPromptKey] = useState<string | null>(null);
+  const suggestion = useMemo(() => composerNextPrompt(session), [session]);
+  const nextPrompt = suggestion && suggestion.key !== dismissedPromptKey &&
+    !isSessionBusy && !conversationTarget && !hudChrome && !worktreeMode &&
+    !useAggregatedQuestionDock && !questionRequest && !permissionRequest && !codexApprovalPending &&
+    !triggerMode && voiceBubblePhase === "idle" && !canSendComposer &&
+    !displayPlain && !contextItems.length && !images.length ? suggestion : null;
+
+  function acceptNextPrompt() {
+    // 编辑器的即时状态可能领先于防抖后的 React 草稿。
+    const surface = plainSurfaceRef.current;
+    if (!nextPrompt || !surface || triggers.getMode() || pendingSetContentRef.current ||
+      composerSendInFlightRef.current || canSendComposerRef.current || imeCompositionStateRef.current.composing ||
+      !aiChatRef.current?.getEditor?.()?.isEmpty || surface.getPlain()) return;
+    setDismissedPromptKey(nextPrompt.key);
+    surface.setPlainAndCursor(nextPrompt.prompt, nextPrompt.prompt.length);
+  }
 
   /** ⌥V 按住说话的行为表；每次渲染刷新，注册回调经 ref 取最新值避免闭包过期。 */
   const voiceHotkeyActionsRef = useRef({ start: () => {}, stop: () => {} });
@@ -1834,6 +1855,11 @@ function ComposerInner({
   tryComposerEscapeRef.current = (target: EventTarget | null) => {
     if (!isEscapeTargetInsideComposerRoot(composerEscapeRootRef.current, target)) return false;
     if (triggers.getMode()) return false;
+    if (nextPrompt && target instanceof Node && shellRef.current?.querySelector(".ProseMirror")?.contains(target)
+      && aiChatRef.current?.getEditor?.()?.isEmpty) {
+      setDismissedPromptKey(nextPrompt.key);
+      return true;
+    }
     /** 必须先于 Tiptap undo：清空编辑器会产生可撤销步骤，若先 undo 只会还原正文、不会还原 React 侧缩略图 */
     if (!hasComposerPayloadRef.current) {
       const snap = postSendEscUndoRef.current;
@@ -1876,6 +1902,7 @@ function ComposerInner({
   useLayoutEffect(() => {
     function onWindowEscapeCapture(e: KeyboardEvent) {
       if (e.key !== "Escape") return;
+      if (isImeComposingKeyEvent(e, imeCompositionStateRef.current)) return;
       if (!tryComposerEscapeRef.current(e.target)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -4083,6 +4110,21 @@ function ComposerInner({
     }
   }, [semiEditorReady, composerRefocusSignal, session.id]);
 
+  // Semi 只在编辑器初始化时注册占位符。同步 CSS 变量，忽略建议后显示本轮正确的快捷键。
+  const composerPlaceholder = conversationTarget
+    ? conversationTarget.placeholder ?? "输入消息，@ 成员或引用文件 · Enter 发送"
+    : worktreeMode
+      ? "Worktree 隔离模式：Enter 立即后台并行派发，完成后进入验收收件箱"
+      : canSteerSession && isSessionBusy
+        ? "Enter 排队发送 · Tab 立即插队发送 · Shift+Enter 换行"
+        : isSessionBusy
+          ? "Enter 排队发送 · @ 引用上下文 · / 命令"
+          : sessionExecutionEngine === "codex" || sessionExecutionEngine === "codex-rpc"
+            ? "输入消息开始对话…  @ 引用上下文 · / 命令 · Enter/Tab 发送"
+            : hudChrome
+              ? "@ 仓库/文件 · / 命令 · Enter 发送"
+              : "输入消息开始对话…  @ 引用文件/终端 · / 命令 · Enter 发送";
+
   const showQuestionChrome = !hudChrome && Boolean(useAggregatedQuestionDock || questionRequest);
   const showPermissionChrome = !hudChrome && Boolean(permissionRequest);
   const showCodexApprovalChrome = !hudChrome && Boolean(codexApprovalPending);
@@ -4241,7 +4283,11 @@ function ComposerInner({
 
           {/* Semi AIChatInput（替换原 contentEditable app-claude-editor） */}
           <SemiConfigProvider locale={semiLocaleZhCN}>
-            <div ref={shellRef} className="app-claude-semi-chat-input-wrap" style={{ width: "100%" }}>
+            <div
+              ref={shellRef}
+              className="app-claude-semi-chat-input-wrap"
+              style={{ width: "100%", "--composer-placeholder": JSON.stringify(composerPlaceholder) } as CSSProperties}
+            >
               <ComposerSlashPopover
                 conversationMode={Boolean(conversationTarget)}
                 surfaceRef={plainSurfaceRef}
@@ -4273,21 +4319,7 @@ function ComposerInner({
                 <AIChatInput
                   ref={aiChatRef}
                   extensions={SEMI_COMPOSER_TOKEN_HIGHLIGHT_EXTENSIONS}
-                  placeholder={
-                    conversationTarget
-                      ? conversationTarget.placeholder ?? "输入消息，@ 成员或引用文件 · Enter 发送"
-                      : worktreeMode
-                        ? "Worktree 隔离模式：Enter 立即后台并行派发，完成后进入验收收件箱"
-                        : canSteerSession && isSessionBusy
-                          ? "Enter 排队发送 · Tab 立即插队发送 · Shift+Enter 换行"
-                          : isSessionBusy
-                            ? "Enter 排队发送 · @ 引用上下文 · / 命令"
-                            : sessionExecutionEngine === "codex" || sessionExecutionEngine === "codex-rpc"
-                              ? "输入消息开始对话…  @ 引用上下文 · / 命令 · Enter/Tab 发送"
-                              : hudChrome
-                                ? "@ 仓库/文件 · / 命令 · Enter 发送"
-                                : "输入消息开始对话…  @ 引用文件/终端 · / 命令 · Enter 发送"
-                  }
+                  placeholder={composerPlaceholder}
                   keepSkillAfterSend={false}
                   // 必须挂载 Upload：Semi paste→manualUpload 依赖 uploadRef；纸夹按钮 CSS 隐藏，改走我们的 +
                   showUploadButton
@@ -4328,6 +4360,20 @@ function ComposerInner({
                   aria-busy="true"
                   aria-label="输入区初始化"
                 />
+              )}
+              {nextPrompt && (
+                <div className="app-composer-next-prompt">
+                  <span>{nextPrompt.prompt}</span>
+                  <button
+                    type="button"
+                    aria-label={`采纳下一步建议：${nextPrompt.prompt}`}
+                    title={`${nextPrompt.prompt}\nTab 采纳 · Esc 忽略`}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={acceptNextPrompt}
+                  >
+                    Tab 采纳
+                  </button>
+                </div>
               )}
             </div>
           </SemiConfigProvider>

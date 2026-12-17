@@ -2244,6 +2244,36 @@ check("ready control wakes through mutation burst", woke);
   history.pushState({}, "", "#details");
   await probe.waitRoute(300);
   check("ordinary anchors need no record change",state()==="ready");
+
+  reset('<main><button id="go">Next</button><div data-row-key="side"><button>Quote</button></div>' +
+    '<article data-record-id="A"><button id="save">Save</button></article></main>');
+  const editor=document.querySelector("article"),side=document.querySelector("[data-row-key]");
+  let reads=0;
+  for(const el of [side,editor]) {
+    const rects=el.getClientRects.bind(el);
+    el.getClientRects=()=>{reads++;return rects()};
+  }
+  probe.armRoute();
+  check("arming a local action avoids measuring keyed rows",reads===0);
+  history.replaceState({},"","#/records/A");
+  const go=document.getElementById("go");
+  go.onclick=()=>{
+    history.pushState({},"","#/records/B");
+    side.textContent="Updated";
+    editor.dataset.recordId="b";
+  };
+  const result=api.runAction({method:"click",args:{target:"#go"},routeTarget:{target:"#save"}});
+  await settle();
+  check("record keys remain case sensitive across hash routes",result.ok && state()==="waiting");
+  editor.dataset.recordId="B";
+  await settle();
+  const confirmed=probe.openState();
+  check("matching record yields a private action scope",confirmed.routeStatus==="ready" && !!confirmed.routeScope);
+  editor.dataset.recordId="C";
+  let writes=0;
+  document.getElementById("save").onclick=()=>writes++;
+  const stale=api.runAction({method:"click",args:{target:"#save",noWait:true},scope:confirmed.routeScope});
+  check("a recycled route target stops before dispatch",stale.stopBatch && stale.stopRetry && !writes);
 }
 
 return report.join("\n");

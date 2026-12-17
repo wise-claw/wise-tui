@@ -8,6 +8,8 @@
 }
 
 .app-claude-semi-chat-input-wrap {
+  --composer-top: 13px;
+  --composer-side: 15px;
   position: relative;
   --semi-color-border: var(--ant-color-border-secondary);
   --semi-color-text-0: var(--ant-color-text);
@@ -115,7 +117,7 @@
 
 /* 悬浮指令输入卡：16px 柔和圆角 + 精致描边 + 轻盈双层投影 */
 .app-claude-semi-chat-input-wrap .semi-aiChatInput {
-  padding: 13px 15px 10px;
+  padding: var(--composer-top) var(--composer-side) 10px;
   border-radius: 16px;
   background: var(--ant-color-bg-elevated);
   border: 1px solid color-mix(in srgb, var(--ant-color-border) 86%, transparent);
@@ -177,9 +179,58 @@
   .semi-aiChatInput-editor-content
   .tiptap
   p.is-editor-empty:first-child::before {
+  content: var(--composer-placeholder, attr(data-placeholder));
   color: var(--ant-color-text-quaternary);
   font-size: 13.5px;
   font-weight: 400;
+}
+
+/* 建议位于编辑器外，不进入草稿、复制或撤销历史。按实际空段落同步隐藏。 */
+.app-claude-semi-chat-input-wrap:has(> .app-composer-next-prompt)
+  .semi-aiChatInput-editor-content .tiptap p.is-editor-empty:first-child::before {
+  content: none;
+}
+
+.app-composer-next-prompt {
+  display: none;
+  position: absolute;
+  z-index: 2;
+  inset: calc(var(--composer-top) + 1px) calc(var(--composer-side) + 1px) auto;
+  pointer-events: none;
+  align-items: center;
+  gap: 8px;
+  color: var(--ant-color-text-tertiary);
+  font-size: 14px;
+  line-height: var(--app-semi-ai-chat-editor-line-px);
+  user-select: none;
+}
+
+.app-claude-semi-chat-input-wrap:has(.tiptap p.is-editor-empty:first-child) > .app-composer-next-prompt {
+  display: flex;
+}
+
+.app-composer-next-prompt span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-composer-next-prompt button {
+  flex: none;
+  pointer-events: auto;
+  cursor: pointer;
+  color: inherit;
+  background: var(--ant-color-fill-quaternary);
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 5px;
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.app-composer-next-prompt button:hover {
+  color: var(--ant-color-primary);
+  background: var(--ant-color-primary-bg);
 }
 
 /* 底栏单行：与上方编辑区拉开一点，操作按钮改为圆形（参考 AI 工作台样式） */

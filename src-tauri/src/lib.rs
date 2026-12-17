@@ -110,8 +110,6 @@ mod at_mention_shortcuts;
 mod in_app_shortcuts;
 mod repository_action_shortcuts;
 mod shortcut_chord;
-#[cfg(target_os = "macos")]
-mod screenshot_ocr_text;
 mod lib_impl;
 mod main_window;
 mod mcp;

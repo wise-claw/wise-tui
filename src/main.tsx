@@ -12,7 +12,6 @@ import { bootstrapTerminalThemeStore } from "./stores/terminalThemeStore";
 import { bootstrapShowThinkingMessages } from "./stores/showThinkingMessagesStore";
 import { startTerminalThemeSync } from "./services/terminalThemeSync";
 import { prefetchModule } from "./utils/prefetchModule";
-import { listenForScreenshotOcrStatus } from "./services/screenshotOcrStatus";
 import "./styles/seasonalSkins.css";
 
 // 拦截全局异步 Promise Rejection 与未捕获异常，防止桌面应用硬崩溃或死锁
@@ -45,7 +44,6 @@ if (typeof window !== "undefined") {
 
 applyTauriMacHostChromeClass();
 ensureTauriEventUnlistenPatched();
-listenForScreenshotOcrStatus(true);
 bootstrapDompurifyForTauriAssets();
 ensureMainThreadCongestionProbe();
 // 在 React 挂载前把外观刷到 <html>，避免深色偏好下首帧闪白。

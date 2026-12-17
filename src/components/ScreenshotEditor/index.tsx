@@ -287,7 +287,7 @@ export default function ScreenshotEditor({ screenshot, captureNext, saveImage, c
           <button type="button" disabled={locked || !doc} onClick={startScrollCapture}><VerticalAlignBottomOutlined />滚动截屏</button>
           <button type="button" className="screenshot-editor-zoom" disabled={locked} onClick={() => setZoom(zoom === "fit" ? "actual" : "fit")}>{zoom === "fit" ? "原始大小" : "适应宽度"}</button>
         </div>
-        <p id="screenshot-editor-help" className="screenshot-editor-help">{tool === "select" ? "悬停预览文字块或矩形区域，点击吸附；按住 Alt 选择单行。可拖动框选、移动选区或拖拽四角调整，Esc 清除选区。" : "拖动画框或箭头。滚动截屏会留出 5 秒切换页面、向下滚动，再框选相同内容区域。F4 可直接框选文字并复制。"}</p>
+        <p id="screenshot-editor-help" className="screenshot-editor-help">{tool === "select" ? "悬停预览文字块或矩形区域，点击吸附；按住 Alt 选择单行。可拖动框选、移动选区或拖拽四角调整，Esc 清除选区。" : "拖动画框或箭头。滚动截屏会留出 5 秒切换页面、向下滚动，再框选相同内容区域。"}</p>
         {(tool === "select" || selection) && <div className="screenshot-editor-selection-actions" aria-label="选区操作">
           <span>{selection ? `选区 ${selection.width} × ${selection.height} 像素` : "点击内容吸附，或拖动鼠标手动框选"}</span>
           <button type="button" disabled={locked || !selection} onClick={cropSelection}><ScissorOutlined />裁剪选区</button>

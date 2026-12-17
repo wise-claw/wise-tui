@@ -34,7 +34,7 @@ import { getClaudeChatMessageScrollBridge } from "../../stores/claudeChatMessage
 import { ClaudeChatQuickActionsChrome } from "./ClaudeChatQuickActionsChrome";
 import { MultiRepoSessionScopeBar } from "./MultiRepoSessionScopeBar";
 import { useAppTheme } from "../../stores/appThemeStore";
-import { SeasonalChatStage, SeasonalComposerCrown, SeasonalComposerHorizon } from "../SeasonalCinemaStage";
+import { SeasonalComposerCrown } from "../SeasonalCinemaStage";
 import { composerRegionChunk } from "./ClaudeChatComposerTray";
 import type { CenterView } from "../../stores/paneCenterViewControlStore";
 import { adjustMainWindowLogicalWidthByDelta } from "../../services/mainWindowLayout";
@@ -2166,10 +2166,6 @@ export function ClaudeChatInner({
     >
       <div className="app-claude-chat-body">
         <div className="app-claude-chat-main">
-          <SeasonalChatStage
-            skin={activeThemeSkin}
-            isEmpty={session.messages.length === 0 && messagesPaneVisible}
-          />
           {session.multiRepoWorkspaceId ? (
             <MultiRepoSessionScopeBar
               multiRepoWorkspaceId={session.multiRepoWorkspaceId}
@@ -2348,10 +2344,6 @@ export function ClaudeChatInner({
         className="app-claude-chat-bottom"
         style={sideBySideAux ? { width: `calc(100% - ${effectiveAuxRailWidth + 9}px)` } : undefined}
       >
-        <SeasonalComposerHorizon
-          skin={activeThemeSkin}
-          active={session.messages.length > 0 && messagesPaneVisible}
-        />
         {!deferHeavySubtree ? (
           <ClaudeChatQuickActionsChrome
             key={`${session.id}:${activeWorkspaceFocus}:${activeProject?.id ?? ""}`}

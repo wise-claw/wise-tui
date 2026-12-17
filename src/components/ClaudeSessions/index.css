@@ -2312,6 +2312,8 @@
 
 /* 双栏时右栏覆盖完整会话高度（含输入框所在行），左侧内容为它预留宽度。 */
 .app-claude-chat-workbench.has-aux-rail {
+  /* 右栏和拖动条以 .app-claude-chat-main 为定位基准。主题若将这里设为 relative，右栏会止于输入框上沿。 */
+  position: static;
   box-sizing: border-box;
   padding-right: calc(var(--app-session-aux-rail-width) + 9px);
   overflow: visible;

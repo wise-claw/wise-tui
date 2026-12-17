@@ -45,3 +45,37 @@ test("Tab on footer returns to editor; empty input cannot move focus or send", (
   expect(sent).toBe(0);
   window.happyDOM.abort();
 });
+
+test("only plain Tab in an idle empty editor accepts a suggestion without sending", () => {
+  const window = new Window();
+  const root = window.document.createElement("div");
+  root.innerHTML = '<div class="ProseMirror" contenteditable="true"></div><button>添加</button>';
+  window.document.body.append(root);
+  const calls: string[] = [];
+  const options = {
+    root: root as unknown as HTMLElement, shell: root as unknown as HTMLElement,
+    engine: "codex" as const, busy: false, completing: false, canSteer: true, canSend: false,
+    acceptSuggestion: () => calls.push("accept"),
+    send: (mode: string) => calls.push(mode), focusEditor: () => calls.push("focus"),
+  };
+  root.addEventListener("keydown", (event) => handleComposerTabKeyDown(event as unknown as KeyboardEvent, options), true);
+  const press = (init = {}, target = root.querySelector(".ProseMirror")!) =>
+    target.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true, ...init }));
+  for (const key of ["shiftKey", "ctrlKey", "metaKey", "altKey", "isComposing", "repeat"]) press({ [key]: true });
+  options.completing = true;
+  press();
+  options.completing = false;
+  options.busy = true;
+  press();
+  options.busy = false;
+  expect(calls).toEqual([]);
+  press({}, root.querySelector("button")!);
+  press();
+  expect(calls).toEqual(["focus", "accept"]);
+  options.canSend = true;
+  press();
+  options.busy = true;
+  press();
+  expect(calls).toEqual(["focus", "accept", "send", "steer"]);
+  window.happyDOM.abort();
+});

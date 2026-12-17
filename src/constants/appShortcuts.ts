@@ -14,7 +14,6 @@ export const APP_SHORTCUT_GROUPS: AppShortcutGroup[] = [
     title: "全局",
     rows: [
       { keys: "F3", description: "截屏并投递到当前会话" },
-      { keys: "F4", description: "框选识字并复制（macOS）" },
       { keys: "⌥Z · Alt+Z", description: "聚焦会话输入框" },
       { keys: "⌥H · Alt+H", description: "切换 HUD 模式" },
       { keys: "⌘⇧G · Ctrl+Shift+G", description: "将 HUD 吸附到光标位置" },

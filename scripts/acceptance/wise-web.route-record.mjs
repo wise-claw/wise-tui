@@ -16,13 +16,16 @@ const tab=(await web("open",server.url.href,"--snapshot")).label;
 function prepare(kind){
   window.stopClock?.();
   const url=id=>kind==="query"?"/orders?id="+id:kind==="hash"?"/#/orders/"+id:
-    kind==="opaque"||kind==="stream"?"/page/"+(id===100?"a":"b"):
+    ["opaque","stream","multi","remount","opaque-loading"].includes(kind)?"/page/"+(id===100?"a":"b"):
     kind==="edit"?"/orders/100/"+(id===100?"view":"edit"):"/orders/"+id;
   history.replaceState({}, "", url(100));
   const root=document.querySelector("main");
   const form=id=>'<article id="editor" data-record-id="'+id+'"><span>Order '+id+'</span><button id="save">Save</button><input id="name"></article>';
   root.innerHTML='<button id="next">Next</button><div data-row-key="other">Quote</div>'+form(100);
   const row=root.querySelector("article"),quote=root.querySelector("div");
+  if(kind==="multi"||kind==="remount"){
+    quote.innerHTML='<span>Quote</span><button>Save</button><input>';
+  }
   window.log={starts:0,hits:[],ready:0};
   const now=()=>Math.round(performance.now());
   root.onclick=root.oninput=event=>{
@@ -32,52 +35,76 @@ function prepare(kind){
   };
   document.getElementById("next").onclick=()=>{
     log.starts++;
+    if(kind.startsWith("before-")){
+      const id=kind.endsWith("wrong")?102:101;
+      if(kind.includes("swap")) row.outerHTML=form(id);
+      else {
+        row.dataset.recordId=id;
+        row.firstChild.textContent="Ready "+id;
+      }
+      log.ready=now();
+      history.pushState({}, "", url(101));
+      return;
+    }
     history.pushState({}, "", url(101));
-    quote.textContent="Quote updated";
+    if(quote.firstElementChild) quote.firstElementChild.textContent="Quote updated";
+    else quote.textContent="Quote updated";
+    if(kind==="multi") root.insertBefore(document.createElement("hr"),row);
     if(kind==="stream"){
       const timer=setInterval(()=>quote.textContent=String(now()),5);
       window.stopClock=()=>clearInterval(timer);
     }
     if(kind==="loading") row.firstChild.textContent="Loading";
+    if(kind==="opaque-loading") row.firstChild.textContent="加载中…";
+    if(kind==="busy-other") quote.setAttribute("aria-busy","true");
     if(kind==="never") return;
     setTimeout(()=>{
       if(!row.isConnected) return;
       const id=kind==="wrong"?102:kind==="edit"?100:101;
-      if(kind==="swap") row.outerHTML=form(id);
+      if(kind==="swap"||kind==="remount") row.outerHTML=form(id);
       else{
         if(kind!=="edit") row.dataset.recordId=id;
         row.firstChild.textContent="Ready "+id;
       }
       log.ready=now();
-      if(kind==="recycled") setTimeout(()=>row.dataset.recordId="102",55);
-    },kind==="recycled"?35:195);
+      if(kind.startsWith("recycled")) setTimeout(()=>row.dataset.recordId="102",55);
+    },kind.startsWith("recycled")?35:195);
   };
   return true;
 }
 let failed=0;
 try{
-  for(const kind of ["path","query","hash","swap","opaque","stream","loading","edit","never","wrong","recycled","single"]){
+  for(const kind of ["path","query","hash","swap","opaque","stream","loading","edit","never","wrong","recycled","single",
+    "multi","remount","recycled-batch","opaque-loading","busy-other","before-wrong","before-correct",
+    "before-swap-wrong","before-swap-correct"]){
     await web("open",server.url.href+"?case="+kind,"--tab",tab);
-    const stop=["never","wrong","recycled"].includes(kind);
+    const recycled=kind.startsWith("recycled");
+    const stop=recycled||kind==="never"||kind.endsWith("wrong");
     const gaps=[];
     let passed=0;
     for(let i=0;i<cycles;i++){
       assert.equal((await web("eval",`(${prepare})("${kind}")`,"--tab",tab)).result,true);
       const action={click:"#next",snapshot:i%2===0,native:i%4>=2,timeoutMs:550,
-        ...(stop?{optional:true,retries:2}:{}),...(kind==="recycled"?{delayMs:150}:{})};
+        ...(stop?{optional:true,retries:2}:{}),...(recycled?{delayMs:150}:{})};
       const next={...i%2?{fill:"#name",value:"B"}:{click:"#save",noWait:true},
-        ...i%4>=2?{within:"#editor"}:{},...stop?{optional:true,retries:2}:{}};
+        ...i%4>=2?{within:"#editor"}:{},...stop&&kind!=="recycled-batch"?{optional:true,retries:2}:{}};
+      if(kind==="multi"||kind==="remount"){
+        next.within="#editor";
+        if(next.click) next.click="role=button:Save";
+      }
+      const tail=kind==="recycled-batch"?[{fill:"#name",value:"must not run"}]:[];
       let result;
       if(kind==="single"){
         const data=await web("click","#next","--snapshot","--tab",tab);
         await web("click","#save","--no-wait","--tab",tab);
         result={ok:true,steps:[{data}]};
-      }else result=await webResult("batch",JSON.stringify([action,next,{eval:"window.log"}]),
+      }else result=await webResult("batch",JSON.stringify([action,next,...tail,{eval:"window.log"}]),
         "--tab",tab,"--continue-on-error","--no-error-snapshot");
+      assert.ok(!JSON.stringify(result).includes('"routeScope"'));
       const data=result.steps[0],log=result.steps[2]?.data?.result || (await web("eval","window.log","--tab",tab)).result;
       const hit=log.hits[0],gap=log.ready && hit?hit[2]-log.ready:null;
       const expected=kind==="edit"?"100":"101";
-      const ok=log.starts===1 && (stop?!result.ok && result.count===(kind==="recycled"?2:1) && !hit:
+      const ok=log.starts===1 && (stop?!result.ok && result.count===(recycled?2:1) && !hit:
         result.ok && log.hits.length===1 && hit[1]===expected && gap!==null && gap>=0 &&
         (kind==="single"||i%2===0?hit[0]==="click":hit[0]==="input" && hit[3]==="B") &&
         (!action.snapshot || data.data.snapshot?.excerpt?.includes(expected)));

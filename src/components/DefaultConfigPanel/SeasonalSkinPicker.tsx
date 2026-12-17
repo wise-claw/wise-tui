@@ -1,6 +1,18 @@
 import { WISE_THEME_SKINS, WISE_THEME_SKIN_META, type WiseThemeSkin } from "../../constants/appTheme";
 import { appThemePalette } from "../../constants/appThemeTokens";
-import { SEASONAL_SCENE_IMAGES } from "../SeasonalCinemaStage";
+import springSceneUrl from "../../assets/themes/cinema/spring.jpg";
+import summerSceneUrl from "../../assets/themes/cinema/summer.jpg";
+import autumnSceneUrl from "../../assets/themes/cinema/autumn.jpg";
+import winterSceneUrl from "../../assets/themes/cinema/winter.jpg";
+
+type ActiveSeasonSkin = Exclude<WiseThemeSkin, "default">;
+
+const SEASONAL_SCENE_IMAGES: Readonly<Record<ActiveSeasonSkin, string>> = {
+  spring: springSceneUrl,
+  summer: summerSceneUrl,
+  autumn: autumnSceneUrl,
+  winter: winterSceneUrl,
+};
 
 interface SeasonalSkinPickerProps {
   value: WiseThemeSkin;

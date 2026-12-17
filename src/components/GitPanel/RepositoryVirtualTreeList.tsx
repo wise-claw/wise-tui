@@ -1,4 +1,4 @@
-import { memo, useSyncExternalStore, type RefObject } from "react";
+import { memo, useMemo, useSyncExternalStore, type RefObject } from "react";
 import { useVirtualListVisibleRange } from "../../hooks/useVirtualListVisibleRange";
 import { ExplorerInlineCreateRow } from "./ExplorerInlineCreateRow";
 import { ExplorerInlineRenameRow } from "./ExplorerInlineRenameRow";
@@ -83,12 +83,11 @@ function RepositoryVirtualTreeListInner({
   const totalHeight = rows.length * rowHeight;
   const slice = rows.slice(range.start, range.end);
 
-  // 为深层级目录树计算横向最小宽度，使超长包名/深缩进可通过横向滚动完整查看而不被永久截断。
-  const contentMinWidthPx = (() => {
+  // 宽度只随已展开的树变化。按虚拟窗口计算会让横向滚动条改变可见行数，
+  // 使边界处的长文件名反复进出窗口，触发滚动条不断显隐。
+  const contentMinWidthPx = useMemo(() => {
     let maxWidth = 0;
-    for (let i = range.start; i < range.end; i += 1) {
-      const row = rows[i];
-      if (!row) continue;
+    for (const row of rows) {
       let labelLen = 0;
       if (row.kind === "dir") {
         labelLen =
@@ -105,7 +104,7 @@ function RepositoryVirtualTreeListInner({
       }
     }
     return maxWidth > 0 ? Math.ceil(maxWidth) : undefined;
-  })();
+  }, [rows]);
 
   return (
     <div className="repo-tree-virtual-list" aria-rowcount={rows.length}>
