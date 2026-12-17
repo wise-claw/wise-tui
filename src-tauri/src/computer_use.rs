@@ -20,6 +20,9 @@ mod native_tests;
 mod ocr_fallback;
 pub mod safety;
 mod semantic_point;
+pub mod skydive;
+pub mod skydive_overlay;
+pub mod skydive_window;
 mod symbols;
 pub mod store;
 pub mod vision_ocr;
@@ -52,6 +55,44 @@ pub enum ComputerUseMode {
 impl Default for ComputerUseMode {
     fn default() -> Self {
         Self::Hybrid
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SkydiveExecutionMode {
+    Background,
+    Drive,
+    DryRun,
+}
+
+impl Default for SkydiveExecutionMode {
+    fn default() -> Self {
+        Self::Background
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SkydiveActionSpeed {
+    Instant,
+    Normal,
+    Deliberate,
+}
+
+impl Default for SkydiveActionSpeed {
+    fn default() -> Self {
+        Self::Normal
+    }
+}
+
+impl SkydiveActionSpeed {
+    pub fn step_delay_ms(self) -> u64 {
+        match self {
+            Self::Instant => 0,
+            Self::Normal => 160,
+            Self::Deliberate => 460,
+        }
     }
 }
 
@@ -146,6 +187,27 @@ pub struct ComputerUseConfig {
     /// 自定义受保护应用列表（bundleId 或应用名子串）；为空时使用内置默认清单。
     #[serde(default)]
     pub protected_apps: Vec<String>,
+    /// 开启 Skydive 屏幕视觉叠加层与陪伴浮窗体验。
+    #[serde(default = "default_true")]
+    pub skydive_enabled: bool,
+    /// Skydive 执行模式：background（后台无感）、drive（前台协同）、dry_run（预演不落盘）。
+    #[serde(default)]
+    pub skydive_execution_mode: SkydiveExecutionMode,
+    /// Skydive 动作节奏：instant（极速）、normal（标准）、deliberate（演示慢速）。
+    #[serde(default)]
+    pub skydive_action_speed: SkydiveActionSpeed,
+    /// 高风险动作弹出实时确认卡片（允许/拦截），而不是仅返回文本错误。
+    #[serde(default = "default_true")]
+    pub skydive_interactive_safety: bool,
+    /// 启用全局双击 Esc 紧急急停。
+    #[serde(default = "default_true")]
+    pub skydive_double_esc_stop: bool,
+    /// 前台协同模式下检测到用户物理键鼠操作时自动暂停让权。
+    #[serde(default = "default_true")]
+    pub skydive_user_override_on_input: bool,
+    /// 隐私锁窗：仅允许操作指定应用（应用名或 bundleId 子串），其余应用一律拦截。
+    #[serde(default)]
+    pub skydive_private_scope_app: Option<String>,
     #[serde(default)]
     pub grounding: VisualGroundingConfig,
 }
@@ -164,6 +226,13 @@ impl Default for ComputerUseConfig {
             allow_foreground_fallback: false,
             safety_guard_enabled: true,
             protected_apps: Vec::new(),
+            skydive_enabled: true,
+            skydive_execution_mode: SkydiveExecutionMode::Background,
+            skydive_action_speed: SkydiveActionSpeed::Normal,
+            skydive_interactive_safety: true,
+            skydive_double_esc_stop: true,
+            skydive_user_override_on_input: true,
+            skydive_private_scope_app: None,
             grounding: VisualGroundingConfig::default(),
         }
     }
@@ -194,6 +263,10 @@ impl ComputerUseConfig {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .collect();
+        self.skydive_private_scope_app = self
+            .skydive_private_scope_app
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         self
     }
 }

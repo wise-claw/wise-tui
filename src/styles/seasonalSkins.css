@@ -1,0 +1,1586 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   春夏秋冬 · 四套电影质感高阶特效皮肤（Cinematic Seasonal Skins + FX）
+   - 春 · 樱雾胶片（spring）  : Kodak Portra 400 · 樱花漫舞 + 粉雾散景 + 嫩苔柔光
+   - 夏 · 盛夏海盐（summer）  : Fuji Superia 400 · 海面焦散光斑 + 阳光光束 + 光尘气泡
+   - 秋 · 琥珀黄昏（autumn）  : Kodak Gold 200   · 枫叶银杏飘落 + 丁达尔斜阳 + 暖金浮尘
+   - 冬 · 雪夜蓝调（winter）  : CineStill 800T   · 三层景深飘雪 + 极光流动光幕 + 霜晶微光
+
+   视觉层级：
+   - z-index: 0     -> .wise-cinema-backdrop（流动体积光斑 / 极光 / 丁达尔光束 / 暗角）
+   - z-index: 1     -> .app-main-layout（通透电影毛玻璃面板，让底层光影呼吸透出）
+   - z-index: 19980 -> .wise-cinema-particles（实时 Canvas 季节粒子：花瓣/光泡/落叶/雪花）
+   - z-index: 19990 -> body::after（极细腻 35mm 胶片颗粒质感叠层）
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+@keyframes wise-cinema-orb-drift-a {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.86;
+  }
+  50% {
+    transform: translate3d(4%, 5%, 0) scale(1.1);
+    opacity: 1;
+  }
+}
+
+@keyframes wise-cinema-orb-drift-b {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1.04);
+    opacity: 0.78;
+  }
+  50% {
+    transform: translate3d(-5%, -4%, 0) scale(0.94);
+    opacity: 0.96;
+  }
+}
+
+@keyframes wise-cinema-beam-sweep {
+  0%, 100% {
+    transform: translate3d(-4%, -2%, 0) rotate(-14deg) scaleX(1);
+    opacity: 0.52;
+  }
+  50% {
+    transform: translate3d(5%, 3%, 0) rotate(-11deg) scaleX(1.12);
+    opacity: 0.85;
+  }
+}
+
+@keyframes wise-cinema-aurora-flow {
+  0%, 100% {
+    transform: translate3d(-6%, 0, 0) skewX(-16deg) scaleY(1);
+    opacity: 0.56;
+  }
+  50% {
+    transform: translate3d(6%, 3%, 0) skewX(-8deg) scaleY(1.16);
+    opacity: 0.88;
+  }
+}
+
+@keyframes wise-cinema-flare-shimmer {
+  0%, 100% {
+    background-position: 0% 50%;
+    opacity: 0.75;
+  }
+  50% {
+    background-position: 100% 50%;
+    opacity: 1;
+  }
+}
+
+@keyframes wise-cinema-branch-sway {
+  0%, 100% {
+    transform: rotate(0deg) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: rotate(1.6deg) translate3d(-4px, 3px, 0);
+  }
+}
+
+@keyframes wise-cinema-reel-sweep {
+  0% {
+    opacity: 0;
+    transform: translate3d(-24%, 0, 0) scale(1.06);
+  }
+  26% {
+    opacity: 0.72;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(24%, 0, 0) scale(1);
+  }
+}
+
+@keyframes wise-cinema-focus-breathe {
+  0%, 100% {
+    box-shadow:
+      0 0 0 3px color-mix(in srgb, var(--ant-color-primary) 18%, transparent),
+      var(--wise-cinema-composer-focus-shadow);
+  }
+  50% {
+    box-shadow:
+      0 0 0 4px color-mix(in srgb, var(--ant-color-primary) 28%, transparent),
+      var(--wise-cinema-composer-focus-shadow);
+  }
+}
+
+@keyframes wise-cinema-composer-aura-flow {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+/* ── 1. 全屏高清电影背景舞台与粒子画布（零模糊滤镜，整窗无缝一图贯穿） ── */
+.wise-cinema-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background: var(--wise-surface-rail, transparent);
+}
+
+.wise-cinema-backdrop__scene {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center bottom;
+  background-repeat: no-repeat;
+  transform: translateZ(0);
+}
+
+.wise-cinema-backdrop__orb,
+.wise-cinema-backdrop__beam,
+.wise-cinema-pointer-glow,
+.wise-cinema-backdrop__vignette {
+  display: none;
+}
+
+.wise-cinema-corner-art {
+  position: fixed;
+  top: 42px;
+  right: 0;
+  z-index: 2;
+  width: min(28vw, 320px);
+  height: auto;
+  color: var(--ant-color-primary);
+  opacity: 0.13;
+  filter: none;
+  transform-origin: 100% 0%;
+  animation: wise-cinema-branch-sway 14s ease-in-out infinite;
+  pointer-events: none;
+}
+
+:root[data-wise-theme="dark"] .wise-cinema-corner-art {
+  opacity: 0.15;
+}
+
+.wise-cinema-transition-sweep {
+  position: fixed;
+  inset: 0;
+  z-index: 19995;
+  pointer-events: none;
+  background: linear-gradient(
+    105deg,
+    transparent 12%,
+    color-mix(in srgb, var(--ant-color-primary) 26%, transparent) 44%,
+    color-mix(in srgb, var(--wise-accent-secondary) 22%, rgba(255, 255, 255, 0.24)) 54%,
+    transparent 86%
+  );
+  animation: wise-cinema-reel-sweep 0.58s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.wise-cinema-backdrop__vignette {
+  position: absolute;
+  inset: 0;
+  opacity: 0.55;
+  background: var(--wise-cinema-vignette);
+}
+
+/* 粒子画布：保留四周与顶底轻盈动效，中央阅读区自动柔化淡出，避免遮挡文字与表格 */
+.wise-cinema-particles {
+  position: fixed;
+  inset: 0;
+  z-index: 19980;
+  pointer-events: none;
+  opacity: 0.76;
+  -webkit-mask-image: radial-gradient(
+    ellipse 58% 54% at 62% 46%,
+    rgba(0, 0, 0, 0.22) 0%,
+    rgba(0, 0, 0, 0.42) 56%,
+    rgba(0, 0, 0, 0.92) 100%
+  );
+  mask-image: radial-gradient(
+    ellipse 58% 54% at 62% 46%,
+    rgba(0, 0, 0, 0.22) 0%,
+    rgba(0, 0, 0, 0.42) 56%,
+    rgba(0, 0, 0, 0.92) 100%
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wise-cinema-backdrop__orb,
+  .wise-cinema-backdrop__beam,
+  .wise-cinema-corner-art,
+  .wise-cinema-transition-sweep,
+  .app-claude-semi-chat-input-wrap::before,
+  .app-claude-semi-chat-input-wrap::after,
+  .app-claude-semi-chat-input-wrap .semi-aiChatInput,
+  .app-claude-semi-chat-input-wrap .semi-aiChatInput::before {
+    animation: none !important;
+  }
+}
+
+/* ── 2. 清晰锐利纯实色工作台架构（左侧栏与正文区 100% 纯净实底，绝不发糊） ── */
+:root[data-wise-skin="spring"] .app-main-layout.ant-layout,
+:root[data-wise-skin="summer"] .app-main-layout.ant-layout,
+:root[data-wise-skin="autumn"] .app-main-layout.ant-layout,
+:root[data-wise-skin="winter"] .app-main-layout.ant-layout {
+  position: relative;
+  z-index: 1;
+  background: var(--wise-surface-rail) !important;
+}
+
+/* 顶部宽银幕变形镜头光晕发丝线（2px 锐利流光线） */
+:root[data-wise-skin="spring"] .app-main-layout.ant-layout::after,
+:root[data-wise-skin="summer"] .app-main-layout.ant-layout::after,
+:root[data-wise-skin="autumn"] .app-main-layout.ant-layout::after,
+:root[data-wise-skin="winter"] .app-main-layout.ant-layout::after {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  z-index: 19985;
+  pointer-events: none;
+  background: var(--wise-cinema-top-flare);
+  background-size: 220% 100%;
+  animation: wise-cinema-flare-shimmer 10s ease-in-out infinite;
+}
+
+:root[data-wise-skin="spring"] .app-main-layout.ant-layout:has(.app-claude-chat)::before,
+:root[data-wise-skin="summer"] .app-main-layout.ant-layout:has(.app-claude-chat)::before,
+:root[data-wise-skin="autumn"] .app-main-layout.ant-layout:has(.app-claude-chat)::before,
+:root[data-wise-skin="winter"] .app-main-layout.ant-layout:has(.app-claude-chat)::before {
+  background: var(--wise-surface-rail) !important;
+}
+
+/* 主工作区容器与会话区：100% 纯净实色高对比阅读画布 */
+:root[data-wise-skin="spring"] .app-main-layout:has(.app-claude-chat):not(.app-main-layout--author) > .app-workspace-main,
+:root[data-wise-skin="summer"] .app-main-layout:has(.app-claude-chat):not(.app-main-layout--author) > .app-workspace-main,
+:root[data-wise-skin="autumn"] .app-main-layout:has(.app-claude-chat):not(.app-main-layout--author) > .app-workspace-main,
+:root[data-wise-skin="winter"] .app-main-layout:has(.app-claude-chat):not(.app-main-layout--author) > .app-workspace-main {
+  background: var(--wise-surface-canvas) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+:root[data-wise-skin="spring"] .app-claude-chat,
+:root[data-wise-skin="summer"] .app-claude-chat,
+:root[data-wise-skin="autumn"] .app-claude-chat,
+:root[data-wise-skin="winter"] .app-claude-chat {
+  background-color: var(--wise-surface-canvas);
+  background-image: none;
+}
+
+/* 活动栏：100% 实色清晰胶片脊柱 */
+:root[data-wise-skin="spring"] .app-activity-bar,
+:root[data-wise-skin="summer"] .app-activity-bar,
+:root[data-wise-skin="autumn"] .app-activity-bar,
+:root[data-wise-skin="winter"] .app-activity-bar {
+  background: var(--wise-cinema-activity-bg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-right: 1px solid var(--wise-rail-divider);
+}
+
+:root[data-wise-skin="spring"] .app-activity-bar__btn--active,
+:root[data-wise-skin="summer"] .app-activity-bar__btn--active,
+:root[data-wise-skin="autumn"] .app-activity-bar__btn--active,
+:root[data-wise-skin="winter"] .app-activity-bar__btn--active {
+  background: var(--wise-cinema-activity-active-bg);
+  border-color: color-mix(in srgb, var(--ant-color-primary) 44%, var(--ant-color-border));
+  box-shadow: var(--wise-cinema-activity-active-shadow);
+}
+
+:root[data-wise-skin="spring"] .app-activity-bar__btn--active::before,
+:root[data-wise-skin="summer"] .app-activity-bar__btn--active::before,
+:root[data-wise-skin="autumn"] .app-activity-bar__btn--active::before,
+:root[data-wise-skin="winter"] .app-activity-bar__btn--active::before {
+  box-shadow: 0 0 6px color-mix(in srgb, var(--ant-color-primary) 55%, transparent);
+}
+
+/* 左侧栏：100% 实色清晰表面 + 锐利墨色文字 + 利落 1px 分隔线 */
+:root[data-wise-skin="spring"] .app-left-sidebar,
+:root[data-wise-skin="summer"] .app-left-sidebar,
+:root[data-wise-skin="autumn"] .app-left-sidebar,
+:root[data-wise-skin="winter"] .app-left-sidebar {
+  --sidebar-text: var(--ant-color-text);
+  --sidebar-surface: var(--wise-surface-rail);
+  --sidebar-topbar-surface: var(--wise-surface-rail);
+  --sidebar-header-surface: var(--wise-surface-elevated);
+  --sidebar-header-title-color: var(--ant-color-text);
+  --sidebar-header-bottom-line: var(--wise-rail-divider);
+  --sidebar-content-surface: var(--wise-surface-rail);
+  --sidebar-hairline: var(--wise-rail-divider);
+  --sidebar-section-line: var(--wise-rail-divider);
+  --sidebar-hover: var(--wise-row-hover-bg);
+  --sidebar-selected: var(--wise-row-selected-bg);
+  --sidebar-elevated-card: var(--wise-surface-elevated);
+  --sidebar-elevated-border: var(--ant-color-border);
+  --sidebar-elevated-shadow: var(--wise-elevation-1);
+  --sidebar-segment-track: var(--wise-surface-recessed);
+  --sidebar-collapsed-pill-bg: var(--wise-surface-elevated);
+}
+
+:root[data-wise-skin="spring"] .app-left-sidebar.ant-layout-sider,
+:root[data-wise-skin="summer"] .app-left-sidebar.ant-layout-sider,
+:root[data-wise-skin="autumn"] .app-left-sidebar.ant-layout-sider,
+:root[data-wise-skin="winter"] .app-left-sidebar.ant-layout-sider {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-right: 1px solid var(--wise-rail-divider) !important;
+}
+
+/* 用户提问气泡：干净实色卡片 + 利落 1px 描边 */
+:root[data-wise-skin="spring"] .app-claude-message--user-sticky,
+:root[data-wise-skin="summer"] .app-claude-message--user-sticky,
+:root[data-wise-skin="autumn"] .app-claude-message--user-sticky,
+:root[data-wise-skin="winter"] .app-claude-message--user-sticky {
+  background: var(--wise-cinema-user-bubble-bg) !important;
+  border-color: color-mix(in srgb, var(--ant-color-primary) 28%, var(--ant-color-border)) !important;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: var(--wise-elevation-1);
+}
+
+/* 悬浮输入卡：实色纯净卡片 + 锐利 1.5px 流光边框环 + 顶部镜头流光线（去掉发雾的外层模糊云） */
+:root[data-wise-skin="spring"] body .app-claude-semi-chat-input-wrap,
+:root[data-wise-skin="summer"] body .app-claude-semi-chat-input-wrap,
+:root[data-wise-skin="autumn"] body .app-claude-semi-chat-input-wrap,
+:root[data-wise-skin="winter"] body .app-claude-semi-chat-input-wrap {
+  position: relative;
+  isolation: isolate;
+}
+
+:root[data-wise-skin="spring"] body .app-claude-semi-chat-input-wrap::before,
+:root[data-wise-skin="summer"] body .app-claude-semi-chat-input-wrap::before,
+:root[data-wise-skin="autumn"] body .app-claude-semi-chat-input-wrap::before,
+:root[data-wise-skin="winter"] body .app-claude-semi-chat-input-wrap::before {
+  display: none;
+}
+
+/* 外层流光渐层边框环：静止时克制隐去保持清爽，悬停/聚焦输入时才流畅点亮 */
+:root[data-wise-skin="spring"] body .app-claude-semi-chat-input-wrap::after,
+:root[data-wise-skin="summer"] body .app-claude-semi-chat-input-wrap::after,
+:root[data-wise-skin="autumn"] body .app-claude-semi-chat-input-wrap::after,
+:root[data-wise-skin="winter"] body .app-claude-semi-chat-input-wrap::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1.5px;
+  border-radius: 16px;
+  background: var(--wise-cinema-composer-border-flow);
+  background-size: 260% 260%;
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0;
+  z-index: 2;
+  pointer-events: none;
+  animation: wise-cinema-composer-aura-flow 8s ease-in-out infinite;
+  transition: opacity 0.2s var(--wise-ease-out, ease);
+}
+
+:root[data-wise-skin="spring"] body .app-claude-semi-chat-input-wrap:hover::after,
+:root[data-wise-skin="summer"] body .app-claude-semi-chat-input-wrap:hover::after,
+:root[data-wise-skin="autumn"] body .app-claude-semi-chat-input-wrap:hover::after,
+:root[data-wise-skin="winter"] body .app-claude-semi-chat-input-wrap:hover::after {
+  opacity: 0.55;
+}
+
+:root[data-wise-skin="spring"] body .app-claude-semi-chat-input-wrap:focus-within::after,
+:root[data-wise-skin="summer"] body .app-claude-semi-chat-input-wrap:focus-within::after,
+:root[data-wise-skin="autumn"] body .app-claude-semi-chat-input-wrap:focus-within::after,
+:root[data-wise-skin="winter"] body .app-claude-semi-chat-input-wrap:focus-within::after {
+  opacity: 0.92;
+  animation-duration: 5.2s;
+}
+
+:root[data-wise-skin="spring"] body .app-claude-semi-chat-input-wrap .semi-aiChatInput,
+:root[data-wise-skin="summer"] body .app-claude-semi-chat-input-wrap .semi-aiChatInput,
+:root[data-wise-skin="autumn"] body .app-claude-semi-chat-input-wrap .semi-aiChatInput,
+:root[data-wise-skin="winter"] body .app-claude-semi-chat-input-wrap .semi-aiChatInput {
+  position: relative;
+  z-index: 1;
+  background: var(--wise-surface-elevated);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-color: var(--ant-color-border);
+  box-shadow: var(--wise-elevation-1);
+}
+
+/* 顶部变形镜头流光高光线：静止微弱收束，聚焦点亮 */
+:root[data-wise-skin="spring"] body .app-claude-semi-chat-input-wrap .semi-aiChatInput::before,
+:root[data-wise-skin="summer"] body .app-claude-semi-chat-input-wrap .semi-aiChatInput::before,
+:root[data-wise-skin="autumn"] body .app-claude-semi-chat-input-wrap .semi-aiChatInput::before,
+:root[data-wise-skin="winter"] body .app-claude-semi-chat-input-wrap .semi-aiChatInput::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 24px;
+  right: 24px;
+  height: 1.5px;
+  border-radius: 999px;
+  background: var(--wise-cinema-top-flare);
+  background-size: 220% 100%;
+  opacity: 0.32;
+  z-index: 2;
+  pointer-events: none;
+  animation: wise-cinema-flare-shimmer 7.5s ease-in-out infinite;
+  transition: opacity 0.2s var(--wise-ease-out, ease), left 0.2s var(--wise-ease-out, ease), right 0.2s var(--wise-ease-out, ease);
+}
+
+:root[data-wise-skin="spring"] body .app-claude-semi-chat-input-wrap:focus-within .semi-aiChatInput::before,
+:root[data-wise-skin="summer"] body .app-claude-semi-chat-input-wrap:focus-within .semi-aiChatInput::before,
+:root[data-wise-skin="autumn"] body .app-claude-semi-chat-input-wrap:focus-within .semi-aiChatInput::before,
+:root[data-wise-skin="winter"] body .app-claude-semi-chat-input-wrap:focus-within .semi-aiChatInput::before {
+  left: 10px;
+  right: 10px;
+  opacity: 1;
+}
+
+:root[data-wise-skin="spring"] body .app-claude-semi-chat-input-wrap .semi-aiChatInput:hover,
+:root[data-wise-skin="summer"] body .app-claude-semi-chat-input-wrap .semi-aiChatInput:hover,
+:root[data-wise-skin="autumn"] body .app-claude-semi-chat-input-wrap .semi-aiChatInput:hover,
+:root[data-wise-skin="winter"] body .app-claude-semi-chat-input-wrap .semi-aiChatInput:hover {
+  border-color: color-mix(in srgb, var(--ant-color-primary) 58%, var(--ant-color-border));
+  box-shadow: var(--wise-elevation-3);
+}
+
+:root[data-wise-skin="spring"] body .app-claude-semi-chat-input-wrap:focus-within .semi-aiChatInput,
+:root[data-wise-skin="summer"] body .app-claude-semi-chat-input-wrap:focus-within .semi-aiChatInput,
+:root[data-wise-skin="autumn"] body .app-claude-semi-chat-input-wrap:focus-within .semi-aiChatInput,
+:root[data-wise-skin="winter"] body .app-claude-semi-chat-input-wrap:focus-within .semi-aiChatInput {
+  border-color: var(--ant-color-primary);
+  box-shadow:
+    0 0 0 2.5px color-mix(in srgb, var(--ant-color-primary) 16%, transparent),
+    var(--wise-elevation-3);
+  animation: none;
+}
+
+/* 发送按钮四季流光渐层联动 */
+:root[data-wise-skin="spring"] body .app-claude-semi-chat-input-wrap .semi-aiChatInput-footer-action-send:not(.semi-aiChatInput-footer-action-send-disabled),
+:root[data-wise-skin="summer"] body .app-claude-semi-chat-input-wrap .semi-aiChatInput-footer-action-send:not(.semi-aiChatInput-footer-action-send-disabled),
+:root[data-wise-skin="autumn"] body .app-claude-semi-chat-input-wrap .semi-aiChatInput-footer-action-send:not(.semi-aiChatInput-footer-action-send-disabled),
+:root[data-wise-skin="winter"] body .app-claude-semi-chat-input-wrap .semi-aiChatInput-footer-action-send:not(.semi-aiChatInput-footer-action-send-disabled) {
+  background: var(--wise-accent-gradient);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.36),
+    0 4px 12px -3px color-mix(in srgb, var(--ant-color-primary) 58%, transparent);
+  transition: transform 0.16s var(--wise-ease-out, ease), box-shadow 0.16s var(--wise-ease-out, ease), filter 0.16s ease;
+}
+
+:root[data-wise-skin="spring"] body .app-claude-semi-chat-input-wrap .semi-aiChatInput-footer-action-send:hover:not(.semi-aiChatInput-footer-action-send-disabled),
+:root[data-wise-skin="summer"] body .app-claude-semi-chat-input-wrap .semi-aiChatInput-footer-action-send:hover:not(.semi-aiChatInput-footer-action-send-disabled),
+:root[data-wise-skin="autumn"] body .app-claude-semi-chat-input-wrap .semi-aiChatInput-footer-action-send:hover:not(.semi-aiChatInput-footer-action-send-disabled),
+:root[data-wise-skin="winter"] body .app-claude-semi-chat-input-wrap .semi-aiChatInput-footer-action-send:hover:not(.semi-aiChatInput-footer-action-send-disabled) {
+  transform: translateY(-1px) scale(1.03);
+  filter: brightness(1.06);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.48),
+    0 6px 16px -3px color-mix(in srgb, var(--ant-color-primary) 68%, transparent);
+}
+
+/* HUD 紧凑内联输入条保持无边框透明结构，避免叠加主输入卡外框 */
+:root[data-wise-skin="spring"] body .app-hud-bar .app-claude-composer--hud .app-claude-semi-chat-input-wrap::before,
+:root[data-wise-skin="summer"] body .app-hud-bar .app-claude-composer--hud .app-claude-semi-chat-input-wrap::before,
+:root[data-wise-skin="autumn"] body .app-hud-bar .app-claude-composer--hud .app-claude-semi-chat-input-wrap::before,
+:root[data-wise-skin="winter"] body .app-hud-bar .app-claude-composer--hud .app-claude-semi-chat-input-wrap::before,
+:root[data-wise-skin="spring"] body .app-hud-bar .app-claude-composer--hud .app-claude-semi-chat-input-wrap::after,
+:root[data-wise-skin="summer"] body .app-hud-bar .app-claude-composer--hud .app-claude-semi-chat-input-wrap::after,
+:root[data-wise-skin="autumn"] body .app-hud-bar .app-claude-composer--hud .app-claude-semi-chat-input-wrap::after,
+:root[data-wise-skin="winter"] body .app-hud-bar .app-claude-composer--hud .app-claude-semi-chat-input-wrap::after,
+:root[data-wise-skin="spring"] body .app-hud-bar .app-claude-composer--hud .semi-aiChatInput::before,
+:root[data-wise-skin="summer"] body .app-hud-bar .app-claude-composer--hud .semi-aiChatInput::before,
+:root[data-wise-skin="autumn"] body .app-hud-bar .app-claude-composer--hud .semi-aiChatInput::before,
+:root[data-wise-skin="winter"] body .app-hud-bar .app-claude-composer--hud .semi-aiChatInput::before,
+:root[data-wise-skin="spring"] body .app-hud-bar .app-claude-composer--hud .semi-aiChatInput::after,
+:root[data-wise-skin="summer"] body .app-hud-bar .app-claude-composer--hud .semi-aiChatInput::after,
+:root[data-wise-skin="autumn"] body .app-hud-bar .app-claude-composer--hud .semi-aiChatInput::after,
+:root[data-wise-skin="winter"] body .app-hud-bar .app-claude-composer--hud .semi-aiChatInput::after {
+  display: none;
+}
+
+:root[data-wise-skin="spring"] body .app-hud-bar .app-claude-composer--hud .semi-aiChatInput,
+:root[data-wise-skin="summer"] body .app-hud-bar .app-claude-composer--hud .semi-aiChatInput,
+:root[data-wise-skin="autumn"] body .app-hud-bar .app-claude-composer--hud .semi-aiChatInput,
+:root[data-wise-skin="winter"] body .app-hud-bar .app-claude-composer--hud .semi-aiChatInput {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: none;
+  box-shadow: none;
+  animation: none;
+}
+
+/* 通用搜索框与表单输入框：轻柔毛玻璃与四季聚焦光晕 */
+:root[data-wise-skin="spring"] body .ant-input-affix-wrapper:focus-within,
+:root[data-wise-skin="summer"] body .ant-input-affix-wrapper:focus-within,
+:root[data-wise-skin="autumn"] body .ant-input-affix-wrapper:focus-within,
+:root[data-wise-skin="winter"] body .ant-input-affix-wrapper:focus-within,
+:root[data-wise-skin="spring"] body .ant-input:focus,
+:root[data-wise-skin="summer"] body .ant-input:focus,
+:root[data-wise-skin="autumn"] body .ant-input:focus,
+:root[data-wise-skin="winter"] body .ant-input:focus {
+  border-color: color-mix(in srgb, var(--ant-color-primary) 78%, #ffffff);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--ant-color-primary) 16%, transparent),
+    0 4px 14px -6px color-mix(in srgb, var(--ant-color-primary) 34%, transparent);
+}
+
+/* 快捷胶囊按钮（新建会话 / 快捷）：实色利落胶囊 + 清晰描边 */
+:root[data-wise-skin="spring"] .app-session-quick-actions--composer button,
+:root[data-wise-skin="summer"] .app-session-quick-actions--composer button,
+:root[data-wise-skin="autumn"] .app-session-quick-actions--composer button,
+:root[data-wise-skin="winter"] .app-session-quick-actions--composer button {
+  background: var(--wise-surface-elevated);
+  border-color: color-mix(in srgb, var(--ant-color-primary) 26%, var(--ant-color-border));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: var(--wise-elevation-1);
+  transition: transform 0.14s var(--wise-ease-out, ease), border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+:root[data-wise-skin="spring"] .app-session-quick-actions--composer button:hover,
+:root[data-wise-skin="summer"] .app-session-quick-actions--composer button:hover,
+:root[data-wise-skin="autumn"] .app-session-quick-actions--composer button:hover,
+:root[data-wise-skin="winter"] .app-session-quick-actions--composer button:hover {
+  transform: translateY(-1px);
+  border-color: var(--ant-color-primary);
+  box-shadow: var(--wise-elevation-2);
+}
+
+/* Markdown 引用块 / 提示条与代码块：与四季胶片色温融为一体 */
+:root[data-wise-skin="spring"] .app-markdown blockquote,
+:root[data-wise-skin="summer"] .app-markdown blockquote,
+:root[data-wise-skin="autumn"] .app-markdown blockquote,
+:root[data-wise-skin="winter"] .app-markdown blockquote {
+  background: var(--wise-cinema-user-bubble-bg);
+  border-left: 3px solid var(--ant-color-primary);
+  border-radius: 0 8px 8px 0;
+  box-shadow: none;
+}
+
+:root[data-wise-skin="spring"] .app-markdown pre,
+:root[data-wise-skin="summer"] .app-markdown pre,
+:root[data-wise-skin="autumn"] .app-markdown pre,
+:root[data-wise-skin="winter"] .app-markdown pre {
+  background: var(--wise-surface-elevated);
+  border-color: var(--ant-color-border);
+  box-shadow: var(--wise-elevation-1);
+}
+
+/* 四季定制细滚动条：柔和隐入电影画布 */
+:root[data-wise-skin="spring"] ::-webkit-scrollbar-thumb,
+:root[data-wise-skin="summer"] ::-webkit-scrollbar-thumb,
+:root[data-wise-skin="autumn"] ::-webkit-scrollbar-thumb,
+:root[data-wise-skin="winter"] ::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--ant-color-primary) 24%, transparent);
+  border-radius: 999px;
+}
+
+:root[data-wise-skin="spring"] ::-webkit-scrollbar-thumb:hover,
+:root[data-wise-skin="summer"] ::-webkit-scrollbar-thumb:hover,
+:root[data-wise-skin="autumn"] ::-webkit-scrollbar-thumb:hover,
+:root[data-wise-skin="winter"] ::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--ant-color-primary) 42%, transparent);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   4. 春 · 樱雾胶片（spring — Kodak Portra 400）
+   ═══════════════════════════════════════════════════════════════════════════ */
+:root[data-wise-skin="spring"],
+:root[data-wise-skin="spring"] .ant-app {
+  --wise-accent-secondary: #457f6c;
+  --wise-accent-gradient: linear-gradient(135deg, #c44569 0%, #df6b8d 54%, #457f6c 100%);
+  --wise-surface-rail: #f8f6f7;
+  --wise-surface-canvas: #ffffff;
+  --wise-surface-recessed: #f1edef;
+  --wise-surface-elevated: #ffffff;
+  --wise-rail-divider: #e7e2e4;
+  --wise-navigation-accent: #6c5e66;
+  --wise-navigation-hover-bg: rgba(24, 17, 22, 0.048);
+  --wise-navigation-selected-bg: rgba(196, 69, 105, 0.095);
+  --wise-row-hover-bg: rgba(24, 17, 22, 0.045);
+  --wise-row-active-bg: rgba(24, 17, 22, 0.08);
+  --wise-row-selected-bg: color-mix(in srgb, #c44569 9.5%, #ffffff);
+  --wise-row-selected-border: color-mix(in srgb, #c44569 28%, transparent);
+  --wise-elevation-1: 0 1px 2px rgba(24, 17, 22, 0.045);
+  --wise-elevation-2: 0 1px 2px rgba(24, 17, 22, 0.05), 0 4px 12px -4px rgba(24, 17, 22, 0.075);
+  --wise-elevation-3: 0 2px 6px rgba(24, 17, 22, 0.06), 0 10px 24px -8px rgba(24, 17, 22, 0.11);
+  --wise-card-shadow: 0 1px 2px rgba(24, 17, 22, 0.045), 0 6px 16px -8px rgba(196, 69, 105, 0.12);
+
+  --wise-cinema-backdrop-base: linear-gradient(135deg, #fce7ef 0%, #fff4ef 48%, #e8f5ef 100%);
+  --wise-cinema-orb-1: radial-gradient(circle, rgba(244, 140, 178, 0.56) 0%, rgba(255, 198, 218, 0.24) 48%, transparent 72%);
+  --wise-cinema-orb-2: radial-gradient(circle, rgba(138, 212, 184, 0.44) 0%, rgba(255, 206, 178, 0.22) 50%, transparent 74%);
+  --wise-cinema-beam: linear-gradient(112deg, transparent 15%, rgba(255, 232, 240, 0.72) 44%, rgba(255, 208, 224, 0.36) 62%, transparent 84%);
+  --wise-cinema-vignette: radial-gradient(ellipse at 50% 45%, transparent 56%, rgba(168, 72, 108, 0.10) 100%);
+  --wise-cinema-top-flare: linear-gradient(90deg, transparent 0%, rgba(201, 64, 114, 0.52) 22%, rgba(255, 198, 218, 0.92) 50%, rgba(85, 156, 132, 0.52) 78%, transparent 100%);
+  --wise-cinema-pointer-bg: radial-gradient(circle, rgba(244, 134, 174, 0.34) 0%, rgba(255, 214, 196, 0.14) 45%, transparent 70%);
+
+  --wise-cinema-rail-glass: rgba(252, 240, 244, 0.86);
+  --wise-cinema-canvas-glass: rgba(255, 251, 252, 0.92);
+  --wise-cinema-card-glass: rgba(255, 253, 254, 0.92);
+  --wise-cinema-sidebar-header: rgba(255, 249, 251, 0.88);
+  --wise-cinema-activity-bg: #f3eff1;
+  --wise-cinema-activity-active-bg: #ffffff;
+  --wise-cinema-activity-active-shadow:
+    0 1px 2px rgba(24, 17, 22, 0.06),
+    0 2px 6px -2px rgba(196, 69, 105, 0.18);
+  --wise-cinema-stage-wash: none;
+  --wise-cinema-user-bubble-bg: #fdf8fa;
+  --wise-cinema-user-bubble-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 4px 14px -6px rgba(201, 64, 114, 0.16);
+  --wise-cinema-composer-bg: linear-gradient(180deg, rgba(255, 253, 254, 0.9) 0%, rgba(255, 246, 250, 0.86) 100%);
+  --wise-cinema-composer-inner-glow:
+    radial-gradient(48% 82% at 6% 0%, rgba(244, 140, 178, 0.16) 0%, transparent 72%),
+    radial-gradient(44% 78% at 96% 100%, rgba(126, 204, 176, 0.14) 0%, transparent 72%);
+  --wise-cinema-composer-aura: linear-gradient(120deg, rgba(244, 134, 174, 0.56) 0%, rgba(255, 210, 226, 0.44) 48%, rgba(118, 200, 172, 0.52) 100%);
+  --wise-cinema-composer-border-flow: linear-gradient(125deg, rgba(201, 64, 114, 0.78) 0%, rgba(255, 198, 220, 0.92) 34%, rgba(85, 156, 132, 0.72) 68%, rgba(229, 118, 153, 0.82) 100%);
+  --wise-cinema-composer-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 2px 6px rgba(120, 38, 68, 0.06),
+    0 14px 32px -14px rgba(201, 64, 114, 0.22);
+  --wise-cinema-composer-focus-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 10px 30px -10px rgba(201, 64, 114, 0.30);
+}
+
+:root[data-wise-theme="dark"][data-wise-skin="spring"],
+:root[data-wise-theme="dark"][data-wise-skin="spring"] .ant-app {
+  --wise-accent-secondary: #76b8a0;
+  --wise-accent-gradient: linear-gradient(135deg, #f089ab 0%, #dc7498 52%, #76b8a0 100%);
+  --wise-surface-rail: #1b141c;
+  --wise-surface-canvas: #211922;
+  --wise-surface-recessed: rgba(46, 33, 48, 0.72);
+  --wise-surface-elevated: #2b212d;
+  --wise-rail-divider: #3e2e40;
+  --wise-navigation-accent: #c4a0b0;
+  --wise-navigation-hover-bg: rgba(255, 212, 230, 0.08);
+  --wise-navigation-selected-bg: rgba(240, 137, 171, 0.20);
+  --wise-row-hover-bg: rgba(255, 212, 230, 0.08);
+  --wise-row-active-bg: rgba(255, 212, 230, 0.13);
+  --wise-row-selected-bg: color-mix(in srgb, #e888a6 20%, transparent);
+  --wise-row-selected-border: color-mix(in srgb, #e888a6 44%, transparent);
+
+  --wise-cinema-backdrop-base: linear-gradient(135deg, #160e18 0%, #1e131e 52%, #131c1a 100%);
+  --wise-cinema-orb-1: radial-gradient(circle, rgba(232, 108, 154, 0.34) 0%, rgba(168, 62, 108, 0.14) 50%, transparent 74%);
+  --wise-cinema-orb-2: radial-gradient(circle, rgba(102, 188, 158, 0.26) 0%, rgba(196, 102, 138, 0.10) 52%, transparent 74%);
+  --wise-cinema-beam: linear-gradient(112deg, transparent 15%, rgba(244, 156, 190, 0.18) 46%, rgba(126, 200, 174, 0.10) 64%, transparent 86%);
+  --wise-cinema-vignette: radial-gradient(ellipse at 50% 45%, transparent 50%, rgba(8, 2, 10, 0.45) 100%);
+  --wise-cinema-top-flare: linear-gradient(90deg, transparent 0%, rgba(232, 136, 166, 0.65) 25%, rgba(255, 214, 230, 0.9) 50%, rgba(118, 184, 160, 0.55) 75%, transparent 100%);
+  --wise-cinema-pointer-bg: radial-gradient(circle, rgba(232, 118, 162, 0.24) 0%, rgba(118, 184, 160, 0.10) 48%, transparent 72%);
+
+  --wise-cinema-rail-glass: rgba(26, 19, 27, 0.86);
+  --wise-cinema-canvas-glass: rgba(31, 23, 32, 0.90);
+  --wise-cinema-card-glass: rgba(44, 33, 46, 0.90);
+  --wise-cinema-sidebar-header: rgba(36, 27, 38, 0.86);
+  --wise-cinema-activity-bg: linear-gradient(180deg, #160f17 0%, #19121a 100%);
+  --wise-cinema-activity-active-bg: color-mix(in srgb, #e888a6 24%, rgba(38, 28, 40, 0.92));
+  --wise-cinema-activity-active-shadow:
+    inset 0 1px 0 rgba(255, 224, 238, 0.22),
+    0 4px 12px rgba(10, 2, 10, 0.5);
+  --wise-cinema-stage-wash:
+    radial-gradient(56% 28% at 15% 0%, rgba(232, 136, 166, 0.08) 0%, transparent 72%),
+    radial-gradient(46% 26% at 86% 4%, rgba(118, 184, 160, 0.06) 0%, transparent 70%);
+  --wise-cinema-user-bubble-bg: #2c212d;
+  --wise-cinema-user-bubble-shadow: inset 0 1px 0 rgba(255, 222, 236, 0.14), 0 6px 18px -8px rgba(0, 0, 0, 0.5);
+  --wise-cinema-composer-bg: linear-gradient(180deg, rgba(46, 35, 48, 0.88) 0%, rgba(37, 28, 39, 0.86) 100%);
+  --wise-cinema-composer-inner-glow:
+    radial-gradient(48% 82% at 6% 0%, rgba(240, 137, 171, 0.15) 0%, transparent 72%),
+    radial-gradient(44% 78% at 96% 100%, rgba(118, 184, 160, 0.12) 0%, transparent 72%);
+  --wise-cinema-composer-aura: linear-gradient(120deg, rgba(240, 122, 166, 0.48) 0%, rgba(212, 114, 154, 0.28) 48%, rgba(118, 184, 160, 0.42) 100%);
+  --wise-cinema-composer-border-flow: linear-gradient(125deg, rgba(240, 137, 171, 0.85) 0%, rgba(255, 214, 232, 0.78) 34%, rgba(118, 184, 160, 0.76) 68%, rgba(240, 137, 171, 0.85) 100%);
+  --wise-cinema-composer-shadow:
+    inset 0 1px 0 rgba(255, 224, 238, 0.16),
+    0 4px 12px rgba(8, 2, 10, 0.45),
+    0 14px 32px -12px rgba(232, 136, 166, 0.18);
+  --wise-cinema-composer-focus-shadow:
+    inset 0 1px 0 rgba(255, 224, 238, 0.22),
+    0 12px 34px -10px rgba(232, 136, 166, 0.30);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   5. 夏 · 盛夏海盐（summer — Fuji Superia 400）
+   ═══════════════════════════════════════════════════════════════════════════ */
+:root[data-wise-skin="summer"],
+:root[data-wise-skin="summer"] .ant-app {
+  --wise-accent-secondary: #d9721e;
+  --wise-accent-gradient: linear-gradient(135deg, #0b7e91 0%, #199eb4 60%, #e07d2c 100%);
+  --wise-surface-rail: #f5f8f9;
+  --wise-surface-canvas: #ffffff;
+  --wise-surface-recessed: #edf2f4;
+  --wise-surface-elevated: #ffffff;
+  --wise-rail-divider: #e2eaed;
+  --wise-navigation-accent: #586c75;
+  --wise-navigation-hover-bg: rgba(17, 24, 32, 0.048);
+  --wise-navigation-selected-bg: rgba(11, 126, 145, 0.095);
+  --wise-row-hover-bg: rgba(17, 24, 32, 0.045);
+  --wise-row-active-bg: rgba(17, 24, 32, 0.08);
+  --wise-row-selected-bg: color-mix(in srgb, #0b7e91 9.5%, #ffffff);
+  --wise-row-selected-border: color-mix(in srgb, #0b7e91 28%, transparent);
+  --wise-elevation-1: 0 1px 2px rgba(17, 24, 32, 0.045);
+  --wise-elevation-2: 0 1px 2px rgba(17, 24, 32, 0.05), 0 4px 12px -4px rgba(17, 24, 32, 0.075);
+  --wise-elevation-3: 0 2px 6px rgba(17, 24, 32, 0.06), 0 10px 24px -8px rgba(17, 24, 32, 0.11);
+  --wise-card-shadow: 0 1px 2px rgba(17, 24, 32, 0.045), 0 6px 16px -8px rgba(11, 126, 145, 0.12);
+
+  --wise-cinema-backdrop-base: linear-gradient(135deg, #d2eff6 0%, #eef9fc 50%, #fff1df 100%);
+  --wise-cinema-orb-1: radial-gradient(circle, rgba(56, 198, 222, 0.52) 0%, rgba(132, 226, 238, 0.22) 48%, transparent 72%);
+  --wise-cinema-orb-2: radial-gradient(circle, rgba(252, 178, 102, 0.48) 0%, rgba(255, 218, 168, 0.22) 50%, transparent 74%);
+  --wise-cinema-beam: linear-gradient(118deg, transparent 14%, rgba(255, 255, 255, 0.78) 42%, rgba(128, 228, 240, 0.34) 60%, transparent 82%);
+  --wise-cinema-vignette: radial-gradient(ellipse at 50% 45%, transparent 56%, rgba(12, 108, 132, 0.10) 100%);
+  --wise-cinema-top-flare: linear-gradient(90deg, transparent 0%, rgba(10, 126, 148, 0.58) 22%, rgba(154, 242, 252, 0.95) 50%, rgba(232, 132, 56, 0.55) 78%, transparent 100%);
+  --wise-cinema-pointer-bg: radial-gradient(circle, rgba(46, 196, 222, 0.32) 0%, rgba(252, 184, 108, 0.14) 45%, transparent 70%);
+
+  --wise-cinema-rail-glass: rgba(232, 246, 250, 0.86);
+  --wise-cinema-canvas-glass: rgba(248, 252, 254, 0.92);
+  --wise-cinema-card-glass: rgba(253, 255, 255, 0.92);
+  --wise-cinema-sidebar-header: rgba(242, 250, 253, 0.88);
+  --wise-cinema-activity-bg: #eff4f6;
+  --wise-cinema-activity-active-bg: #ffffff;
+  --wise-cinema-activity-active-shadow:
+    0 1px 2px rgba(17, 24, 32, 0.06),
+    0 2px 6px -2px rgba(11, 126, 145, 0.18);
+  --wise-cinema-stage-wash: none;
+  --wise-cinema-user-bubble-bg: #f6fbfc;
+  --wise-cinema-user-bubble-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 4px 14px -6px rgba(10, 126, 148, 0.16);
+  --wise-cinema-composer-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.9) 0%, rgba(242, 251, 253, 0.86) 100%);
+  --wise-cinema-composer-inner-glow:
+    radial-gradient(48% 82% at 6% 0%, rgba(56, 198, 222, 0.16) 0%, transparent 72%),
+    radial-gradient(44% 78% at 96% 100%, rgba(248, 174, 98, 0.15) 0%, transparent 72%);
+  --wise-cinema-composer-aura: linear-gradient(120deg, rgba(46, 194, 218, 0.56) 0%, rgba(164, 240, 252, 0.46) 48%, rgba(244, 164, 88, 0.50) 100%);
+  --wise-cinema-composer-border-flow: linear-gradient(125deg, rgba(10, 126, 148, 0.80) 0%, rgba(154, 242, 252, 0.94) 34%, rgba(232, 132, 56, 0.74) 68%, rgba(27, 166, 190, 0.84) 100%);
+  --wise-cinema-composer-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 2px 6px rgba(10, 74, 94, 0.06),
+    0 14px 32px -14px rgba(10, 126, 148, 0.22);
+  --wise-cinema-composer-focus-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 10px 30px -10px rgba(10, 126, 148, 0.30);
+}
+
+:root[data-wise-theme="dark"][data-wise-skin="summer"],
+:root[data-wise-theme="dark"][data-wise-skin="summer"] .ant-app {
+  --wise-accent-secondary: #f09958;
+  --wise-accent-gradient: linear-gradient(135deg, #3cc8d8 0%, #52bce6 60%, #f09958 100%);
+  --wise-surface-rail: #101c24;
+  --wise-surface-canvas: #14222c;
+  --wise-surface-recessed: rgba(24, 42, 54, 0.72);
+  --wise-surface-elevated: #1c2e3b;
+  --wise-rail-divider: #263c4b;
+  --wise-navigation-accent: #8ab8c8;
+  --wise-navigation-hover-bg: rgba(186, 242, 255, 0.08);
+  --wise-navigation-selected-bg: rgba(60, 200, 216, 0.20);
+  --wise-row-hover-bg: rgba(186, 242, 255, 0.08);
+  --wise-row-active-bg: rgba(186, 242, 255, 0.13);
+  --wise-row-selected-bg: color-mix(in srgb, #3cc8d8 20%, transparent);
+  --wise-row-selected-border: color-mix(in srgb, #3cc8d8 44%, transparent);
+
+  --wise-cinema-backdrop-base: linear-gradient(135deg, #07131a 0%, #0d1f2b 52%, #181a1a 100%);
+  --wise-cinema-orb-1: radial-gradient(circle, rgba(36, 194, 218, 0.36) 0%, rgba(16, 118, 148, 0.14) 50%, transparent 74%);
+  --wise-cinema-orb-2: radial-gradient(circle, rgba(240, 142, 72, 0.24) 0%, rgba(44, 152, 184, 0.12) 52%, transparent 74%);
+  --wise-cinema-beam: linear-gradient(118deg, transparent 15%, rgba(84, 226, 244, 0.18) 46%, rgba(244, 168, 96, 0.10) 64%, transparent 86%);
+  --wise-cinema-vignette: radial-gradient(ellipse at 50% 45%, transparent 50%, rgba(2, 8, 12, 0.48) 100%);
+  --wise-cinema-top-flare: linear-gradient(90deg, transparent 0%, rgba(60, 200, 216, 0.68) 25%, rgba(168, 246, 255, 0.92) 50%, rgba(240, 153, 88, 0.56) 75%, transparent 100%);
+  --wise-cinema-pointer-bg: radial-gradient(circle, rgba(52, 204, 224, 0.24) 0%, rgba(240, 153, 88, 0.10) 48%, transparent 72%);
+
+  --wise-cinema-rail-glass: rgba(15, 27, 35, 0.86);
+  --wise-cinema-canvas-glass: rgba(19, 33, 43, 0.90);
+  --wise-cinema-card-glass: rgba(27, 45, 58, 0.90);
+  --wise-cinema-sidebar-header: rgba(22, 37, 48, 0.86);
+  --wise-cinema-activity-bg: linear-gradient(180deg, #0b161e 0%, #0f1b24 100%);
+  --wise-cinema-activity-active-bg: color-mix(in srgb, #3cc8d8 24%, rgba(22, 38, 49, 0.92));
+  --wise-cinema-activity-active-shadow:
+    inset 0 1px 0 rgba(188, 246, 255, 0.22),
+    0 4px 12px rgba(2, 8, 12, 0.52);
+  --wise-cinema-stage-wash:
+    radial-gradient(56% 28% at 16% 0%, rgba(60, 200, 216, 0.08) 0%, transparent 72%),
+    radial-gradient(44% 26% at 86% 4%, rgba(240, 153, 88, 0.06) 0%, transparent 70%);
+  --wise-cinema-user-bubble-bg: #1b2d39;
+  --wise-cinema-user-bubble-shadow: inset 0 1px 0 rgba(188, 246, 255, 0.14), 0 6px 18px -8px rgba(0, 0, 0, 0.52);
+  --wise-cinema-composer-bg: linear-gradient(180deg, rgba(28, 46, 59, 0.88) 0%, rgba(22, 37, 48, 0.86) 100%);
+  --wise-cinema-composer-inner-glow:
+    radial-gradient(48% 82% at 6% 0%, rgba(60, 200, 216, 0.15) 0%, transparent 72%),
+    radial-gradient(44% 78% at 96% 100%, rgba(240, 153, 88, 0.12) 0%, transparent 72%);
+  --wise-cinema-composer-aura: linear-gradient(120deg, rgba(52, 204, 224, 0.48) 0%, rgba(82, 188, 230, 0.30) 48%, rgba(240, 153, 88, 0.40) 100%);
+  --wise-cinema-composer-border-flow: linear-gradient(125deg, rgba(60, 200, 216, 0.86) 0%, rgba(168, 246, 255, 0.80) 34%, rgba(240, 153, 88, 0.76) 68%, rgba(60, 200, 216, 0.86) 100%);
+  --wise-cinema-composer-shadow:
+    inset 0 1px 0 rgba(188, 246, 255, 0.16),
+    0 4px 12px rgba(2, 8, 12, 0.45),
+    0 14px 32px -12px rgba(60, 200, 216, 0.18);
+  --wise-cinema-composer-focus-shadow:
+    inset 0 1px 0 rgba(188, 246, 255, 0.22),
+    0 12px 34px -10px rgba(60, 200, 216, 0.30);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   6. 秋 · 琥珀黄昏（autumn — Kodak Gold 200）
+   ═══════════════════════════════════════════════════════════════════════════ */
+:root[data-wise-skin="autumn"],
+:root[data-wise-skin="autumn"] .ant-app {
+  --wise-accent-secondary: #a13c28;
+  --wise-accent-gradient: linear-gradient(135deg, #b85a14 0%, #d67e24 54%, #a13c28 100%);
+  --wise-surface-rail: #f8f6f2;
+  --wise-surface-canvas: #ffffff;
+  --wise-surface-recessed: #f1ede6;
+  --wise-surface-elevated: #ffffff;
+  --wise-rail-divider: #e8e2d8;
+  --wise-navigation-accent: #706458;
+  --wise-navigation-hover-bg: rgba(26, 20, 14, 0.048);
+  --wise-navigation-selected-bg: rgba(184, 90, 20, 0.095);
+  --wise-row-hover-bg: rgba(26, 20, 14, 0.045);
+  --wise-row-active-bg: rgba(26, 20, 14, 0.08);
+  --wise-row-selected-bg: color-mix(in srgb, #b85a14 9.5%, #ffffff);
+  --wise-row-selected-border: color-mix(in srgb, #b85a14 28%, transparent);
+  --wise-elevation-1: 0 1px 2px rgba(26, 20, 14, 0.045);
+  --wise-elevation-2: 0 1px 2px rgba(26, 20, 14, 0.05), 0 4px 12px -4px rgba(26, 20, 14, 0.075);
+  --wise-elevation-3: 0 2px 6px rgba(26, 20, 14, 0.06), 0 10px 24px -8px rgba(26, 20, 14, 0.11);
+  --wise-card-shadow: 0 1px 2px rgba(26, 20, 14, 0.045), 0 6px 16px -8px rgba(184, 90, 20, 0.12);
+
+  --wise-cinema-backdrop-base: linear-gradient(135deg, #f5dec0 0%, #fbf0de 48%, #f4d6c4 100%);
+  --wise-cinema-orb-1: radial-gradient(circle, rgba(242, 162, 62, 0.56) 0%, rgba(252, 206, 134, 0.24) 48%, transparent 72%);
+  --wise-cinema-orb-2: radial-gradient(circle, rgba(218, 102, 68, 0.44) 0%, rgba(244, 174, 118, 0.22) 50%, transparent 74%);
+  --wise-cinema-beam: linear-gradient(114deg, transparent 14%, rgba(255, 232, 186, 0.78) 44%, rgba(244, 168, 84, 0.34) 62%, transparent 84%);
+  --wise-cinema-vignette: radial-gradient(ellipse at 50% 45%, transparent 54%, rgba(146, 68, 18, 0.12) 100%);
+  --wise-cinema-top-flare: linear-gradient(90deg, transparent 0%, rgba(196, 90, 18, 0.60) 22%, rgba(255, 214, 136, 0.95) 50%, rgba(168, 60, 40, 0.58) 78%, transparent 100%);
+  --wise-cinema-pointer-bg: radial-gradient(circle, rgba(242, 162, 58, 0.34) 0%, rgba(218, 106, 68, 0.14) 45%, transparent 70%);
+
+  --wise-cinema-rail-glass: rgba(248, 236, 218, 0.86);
+  --wise-cinema-canvas-glass: rgba(254, 250, 244, 0.92);
+  --wise-cinema-card-glass: rgba(255, 252, 247, 0.92);
+  --wise-cinema-sidebar-header: rgba(252, 244, 232, 0.88);
+  --wise-cinema-activity-bg: #f3efe9;
+  --wise-cinema-activity-active-bg: #ffffff;
+  --wise-cinema-activity-active-shadow:
+    0 1px 2px rgba(26, 20, 14, 0.06),
+    0 2px 6px -2px rgba(184, 90, 20, 0.18);
+  --wise-cinema-stage-wash: none;
+  --wise-cinema-user-bubble-bg: #fdfaf5;
+  --wise-cinema-user-bubble-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 4px 14px -6px rgba(196, 90, 18, 0.18);
+  --wise-cinema-composer-bg: linear-gradient(180deg, rgba(255, 252, 246, 0.9) 0%, rgba(252, 244, 232, 0.86) 100%);
+  --wise-cinema-composer-inner-glow:
+    radial-gradient(48% 82% at 6% 0%, rgba(242, 166, 66, 0.17) 0%, transparent 72%),
+    radial-gradient(44% 78% at 96% 100%, rgba(214, 106, 72, 0.14) 0%, transparent 72%);
+  --wise-cinema-composer-aura: linear-gradient(120deg, rgba(242, 162, 58, 0.56) 0%, rgba(255, 218, 146, 0.46) 48%, rgba(208, 94, 62, 0.50) 100%);
+  --wise-cinema-composer-border-flow: linear-gradient(125deg, rgba(196, 90, 18, 0.82) 0%, rgba(255, 214, 136, 0.94) 34%, rgba(168, 60, 40, 0.76) 68%, rgba(222, 134, 40, 0.84) 100%);
+  --wise-cinema-composer-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    0 2px 6px rgba(112, 54, 14, 0.065),
+    0 14px 32px -14px rgba(196, 90, 18, 0.24);
+  --wise-cinema-composer-focus-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    0 10px 30px -10px rgba(196, 90, 18, 0.32);
+}
+
+:root[data-wise-theme="dark"][data-wise-skin="autumn"],
+:root[data-wise-theme="dark"][data-wise-skin="autumn"] .ant-app {
+  --wise-accent-secondary: #c9684e;
+  --wise-accent-gradient: linear-gradient(135deg, #eba048 0%, #db8236 56%, #c9684e 100%);
+  --wise-surface-rail: #1b140f;
+  --wise-surface-canvas: #221a13;
+  --wise-surface-recessed: rgba(46, 35, 25, 0.72);
+  --wise-surface-elevated: #2d231a;
+  --wise-rail-divider: #3e3124;
+  --wise-navigation-accent: #c4a889;
+  --wise-navigation-hover-bg: rgba(255, 224, 186, 0.08);
+  --wise-navigation-selected-bg: rgba(229, 154, 70, 0.21);
+  --wise-row-hover-bg: rgba(255, 224, 186, 0.08);
+  --wise-row-active-bg: rgba(255, 224, 186, 0.13);
+  --wise-row-selected-bg: color-mix(in srgb, #e59a46 21%, transparent);
+  --wise-row-selected-border: color-mix(in srgb, #e59a46 44%, transparent);
+
+  --wise-cinema-backdrop-base: linear-gradient(135deg, #160f0a 0%, #21160e 52%, #1d120f 100%);
+  --wise-cinema-orb-1: radial-gradient(circle, rgba(232, 146, 46, 0.36) 0%, rgba(168, 84, 22, 0.14) 50%, transparent 74%);
+  --wise-cinema-orb-2: radial-gradient(circle, rgba(206, 88, 56, 0.28) 0%, rgba(196, 128, 48, 0.10) 52%, transparent 74%);
+  --wise-cinema-beam: linear-gradient(114deg, transparent 15%, rgba(248, 178, 86, 0.20) 46%, rgba(212, 108, 68, 0.10) 64%, transparent 86%);
+  --wise-cinema-vignette: radial-gradient(ellipse at 50% 45%, transparent 48%, rgba(8, 4, 1, 0.50) 100%);
+  --wise-cinema-top-flare: linear-gradient(90deg, transparent 0%, rgba(229, 154, 70, 0.70) 25%, rgba(255, 224, 162, 0.92) 50%, rgba(201, 104, 78, 0.60) 75%, transparent 100%);
+  --wise-cinema-pointer-bg: radial-gradient(circle, rgba(234, 154, 58, 0.25) 0%, rgba(204, 96, 64, 0.10) 48%, transparent 72%);
+
+  --wise-cinema-rail-glass: rgba(26, 20, 15, 0.86);
+  --wise-cinema-canvas-glass: rgba(32, 24, 18, 0.90);
+  --wise-cinema-card-glass: rgba(45, 35, 26, 0.90);
+  --wise-cinema-sidebar-header: rgba(36, 28, 21, 0.86);
+  --wise-cinema-activity-bg: linear-gradient(180deg, #16100b 0%, #1a130e 100%);
+  --wise-cinema-activity-active-bg: color-mix(in srgb, #e59a46 24%, rgba(38, 30, 22, 0.92));
+  --wise-cinema-activity-active-shadow:
+    inset 0 1px 0 rgba(255, 232, 196, 0.22),
+    0 4px 12px rgba(8, 4, 1, 0.52);
+  --wise-cinema-stage-wash:
+    radial-gradient(56% 28% at 14% 0%, rgba(229, 154, 70, 0.08) 0%, transparent 72%),
+    radial-gradient(44% 26% at 86% 4%, rgba(201, 104, 78, 0.06) 0%, transparent 70%);
+  --wise-cinema-user-bubble-bg: #2c2219;
+  --wise-cinema-user-bubble-shadow: inset 0 1px 0 rgba(255, 232, 196, 0.14), 0 6px 18px -8px rgba(0, 0, 0, 0.52);
+  --wise-cinema-composer-bg: linear-gradient(180deg, rgba(46, 36, 27, 0.88) 0%, rgba(37, 29, 21, 0.86) 100%);
+  --wise-cinema-composer-inner-glow:
+    radial-gradient(48% 82% at 6% 0%, rgba(235, 160, 72, 0.16) 0%, transparent 72%),
+    radial-gradient(44% 78% at 96% 100%, rgba(201, 104, 78, 0.13) 0%, transparent 72%);
+  --wise-cinema-composer-aura: linear-gradient(120deg, rgba(235, 154, 62, 0.48) 0%, rgba(219, 130, 54, 0.30) 48%, rgba(201, 104, 78, 0.42) 100%);
+  --wise-cinema-composer-border-flow: linear-gradient(125deg, rgba(235, 160, 72, 0.86) 0%, rgba(255, 224, 162, 0.80) 34%, rgba(201, 104, 78, 0.78) 68%, rgba(235, 160, 72, 0.86) 100%);
+  --wise-cinema-composer-shadow:
+    inset 0 1px 0 rgba(255, 232, 196, 0.16),
+    0 4px 12px rgba(8, 4, 1, 0.45),
+    0 14px 32px -12px rgba(229, 154, 70, 0.20);
+  --wise-cinema-composer-focus-shadow:
+    inset 0 1px 0 rgba(255, 232, 196, 0.22),
+    0 12px 34px -10px rgba(229, 154, 70, 0.32);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   7. 冬 · 雪夜蓝调（winter — CineStill 800T）
+   ═══════════════════════════════════════════════════════════════════════════ */
+:root[data-wise-skin="winter"],
+:root[data-wise-skin="winter"] .ant-app {
+  --wise-accent-secondary: #4e7ab0;
+  --wise-accent-gradient: linear-gradient(135deg, #2d5aa0 0%, #4879c4 58%, #6d9fd0 100%);
+  --wise-surface-rail: #f5f7fa;
+  --wise-surface-canvas: #ffffff;
+  --wise-surface-recessed: #edf1f7;
+  --wise-surface-elevated: #ffffff;
+  --wise-rail-divider: #e2e7f0;
+  --wise-navigation-accent: #5e6d82;
+  --wise-navigation-hover-bg: rgba(17, 23, 34, 0.048);
+  --wise-navigation-selected-bg: rgba(45, 90, 160, 0.095);
+  --wise-row-hover-bg: rgba(17, 23, 34, 0.045);
+  --wise-row-active-bg: rgba(17, 23, 34, 0.08);
+  --wise-row-selected-bg: color-mix(in srgb, #2d5aa0 9.5%, #ffffff);
+  --wise-row-selected-border: color-mix(in srgb, #2d5aa0 28%, transparent);
+  --wise-elevation-1: 0 1px 2px rgba(17, 23, 34, 0.045);
+  --wise-elevation-2: 0 1px 2px rgba(17, 23, 34, 0.05), 0 4px 12px -4px rgba(17, 23, 34, 0.075);
+  --wise-elevation-3: 0 2px 6px rgba(17, 23, 34, 0.06), 0 10px 24px -8px rgba(17, 23, 34, 0.11);
+  --wise-card-shadow: 0 1px 2px rgba(17, 23, 34, 0.045), 0 6px 16px -8px rgba(45, 90, 160, 0.12);
+
+  --wise-cinema-backdrop-base: linear-gradient(135deg, #d6e4f7 0%, #edf3fc 50%, #e1ecf8 100%);
+  --wise-cinema-orb-1: radial-gradient(circle, rgba(96, 152, 232, 0.52) 0%, rgba(164, 202, 248, 0.24) 48%, transparent 72%);
+  --wise-cinema-orb-2: radial-gradient(circle, rgba(136, 198, 236, 0.44) 0%, rgba(196, 214, 246, 0.22) 50%, transparent 74%);
+  --wise-cinema-beam: linear-gradient(108deg, transparent 10%, rgba(166, 210, 255, 0.56) 36%, rgba(142, 224, 236, 0.36) 56%, rgba(198, 220, 255, 0.32) 72%, transparent 90%);
+  --wise-cinema-vignette: radial-gradient(ellipse at 50% 45%, transparent 56%, rgba(28, 62, 122, 0.11) 100%);
+  --wise-cinema-top-flare: linear-gradient(90deg, transparent 0%, rgba(46, 93, 168, 0.60) 22%, rgba(188, 224, 255, 0.96) 50%, rgba(116, 166, 216, 0.56) 78%, transparent 100%);
+  --wise-cinema-pointer-bg: radial-gradient(circle, rgba(96, 152, 232, 0.32) 0%, rgba(136, 206, 232, 0.14) 45%, transparent 70%);
+
+  --wise-cinema-rail-glass: rgba(232, 240, 252, 0.86);
+  --wise-cinema-canvas-glass: rgba(248, 250, 254, 0.92);
+  --wise-cinema-card-glass: rgba(253, 254, 255, 0.92);
+  --wise-cinema-sidebar-header: rgba(242, 246, 253, 0.88);
+  --wise-cinema-activity-bg: #eef2f7;
+  --wise-cinema-activity-active-bg: #ffffff;
+  --wise-cinema-activity-active-shadow:
+    0 1px 2px rgba(17, 23, 34, 0.06),
+    0 2px 6px -2px rgba(45, 90, 160, 0.18);
+  --wise-cinema-stage-wash: none;
+  --wise-cinema-user-bubble-bg: #f6f9fd;
+  --wise-cinema-user-bubble-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94), 0 4px 14px -6px rgba(46, 93, 168, 0.16);
+  --wise-cinema-composer-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.9) 0%, rgba(242, 247, 254, 0.86) 100%);
+  --wise-cinema-composer-inner-glow:
+    radial-gradient(48% 82% at 6% 0%, rgba(96, 152, 232, 0.16) 0%, transparent 72%),
+    radial-gradient(44% 78% at 96% 100%, rgba(126, 206, 232, 0.15) 0%, transparent 72%);
+  --wise-cinema-composer-aura: linear-gradient(120deg, rgba(84, 144, 228, 0.56) 0%, rgba(190, 224, 255, 0.48) 48%, rgba(114, 198, 224, 0.52) 100%);
+  --wise-cinema-composer-border-flow: linear-gradient(125deg, rgba(46, 93, 168, 0.82) 0%, rgba(196, 228, 255, 0.95) 34%, rgba(102, 186, 214, 0.76) 68%, rgba(75, 128, 204, 0.84) 100%);
+  --wise-cinema-composer-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 2px 6px rgba(24, 52, 102, 0.06),
+    0 14px 32px -14px rgba(46, 93, 168, 0.22);
+  --wise-cinema-composer-focus-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 10px 30px -10px rgba(46, 93, 168, 0.30);
+}
+
+:root[data-wise-theme="dark"][data-wise-skin="winter"],
+:root[data-wise-theme="dark"][data-wise-skin="winter"] .ant-app {
+  --wise-accent-secondary: #93b8d9;
+  --wise-accent-gradient: linear-gradient(135deg, #7caae8 0%, #6698de 54%, #7ad4d8 100%);
+  --wise-surface-rail: #101724;
+  --wise-surface-canvas: #151f30;
+  --wise-surface-recessed: rgba(24, 36, 56, 0.72);
+  --wise-surface-elevated: #1d293e;
+  --wise-rail-divider: #293850;
+  --wise-navigation-accent: #95afd1;
+  --wise-navigation-hover-bg: rgba(212, 232, 255, 0.08);
+  --wise-navigation-selected-bg: rgba(124, 170, 232, 0.21);
+  --wise-row-hover-bg: rgba(212, 232, 255, 0.08);
+  --wise-row-active-bg: rgba(212, 232, 255, 0.13);
+  --wise-row-selected-bg: color-mix(in srgb, #7caae8 21%, transparent);
+  --wise-row-selected-border: color-mix(in srgb, #7caae8 44%, transparent);
+
+  --wise-cinema-backdrop-base: linear-gradient(135deg, #070d18 0%, #0e1829 52%, #0d1c26 100%);
+  --wise-cinema-orb-1: radial-gradient(circle, rgba(92, 152, 240, 0.36) 0%, rgba(44, 92, 168, 0.14) 50%, transparent 74%);
+  --wise-cinema-orb-2: radial-gradient(circle, rgba(84, 206, 212, 0.24) 0%, rgba(102, 148, 216, 0.12) 52%, transparent 74%);
+  --wise-cinema-beam: linear-gradient(106deg, transparent 8%, rgba(114, 182, 252, 0.22) 34%, rgba(92, 224, 212, 0.16) 54%, rgba(154, 198, 255, 0.12) 72%, transparent 92%);
+  --wise-cinema-vignette: radial-gradient(ellipse at 50% 45%, transparent 48%, rgba(2, 5, 12, 0.52) 100%);
+  --wise-cinema-top-flare: linear-gradient(90deg, transparent 0%, rgba(124, 170, 232, 0.70) 25%, rgba(206, 234, 255, 0.94) 50%, rgba(114, 214, 216, 0.58) 75%, transparent 100%);
+  --wise-cinema-pointer-bg: radial-gradient(circle, rgba(102, 164, 244, 0.24) 0%, rgba(92, 214, 216, 0.10) 48%, transparent 72%);
+
+  --wise-cinema-rail-glass: rgba(15, 22, 35, 0.86);
+  --wise-cinema-canvas-glass: rgba(20, 30, 46, 0.90);
+  --wise-cinema-card-glass: rgba(28, 41, 62, 0.90);
+  --wise-cinema-sidebar-header: rgba(23, 34, 52, 0.86);
+  --wise-cinema-activity-bg: linear-gradient(180deg, #0b111c 0%, #0f1624 100%);
+  --wise-cinema-activity-active-bg: color-mix(in srgb, #7caae8 24%, rgba(22, 33, 52, 0.92));
+  --wise-cinema-activity-active-shadow:
+    inset 0 1px 0 rgba(212, 236, 255, 0.22),
+    0 4px 12px rgba(2, 5, 12, 0.54);
+  --wise-cinema-stage-wash:
+    radial-gradient(56% 28% at 15% 0%, rgba(124, 170, 232, 0.08) 0%, transparent 72%),
+    radial-gradient(44% 26% at 86% 4%, rgba(114, 214, 216, 0.06) 0%, transparent 70%);
+  --wise-cinema-user-bubble-bg: #1c283d;
+  --wise-cinema-user-bubble-shadow: inset 0 1px 0 rgba(212, 236, 255, 0.14), 0 6px 18px -8px rgba(0, 0, 0, 0.54);
+  --wise-cinema-composer-bg: linear-gradient(180deg, rgba(29, 42, 64, 0.88) 0%, rgba(23, 34, 52, 0.86) 100%);
+  --wise-cinema-composer-inner-glow:
+    radial-gradient(48% 82% at 6% 0%, rgba(124, 170, 232, 0.16) 0%, transparent 72%),
+    radial-gradient(44% 78% at 96% 100%, rgba(114, 214, 216, 0.13) 0%, transparent 72%);
+  --wise-cinema-composer-aura: linear-gradient(120deg, rgba(114, 168, 242, 0.50) 0%, rgba(102, 152, 222, 0.30) 48%, rgba(114, 214, 216, 0.44) 100%);
+  --wise-cinema-composer-border-flow: linear-gradient(125deg, rgba(124, 170, 232, 0.88) 0%, rgba(206, 234, 255, 0.82) 34%, rgba(114, 214, 216, 0.78) 68%, rgba(124, 170, 232, 0.88) 100%);
+  --wise-cinema-composer-shadow:
+    inset 0 1px 0 rgba(212, 236, 255, 0.16),
+    0 4px 12px rgba(2, 5, 12, 0.46),
+    0 14px 32px -12px rgba(124, 170, 232, 0.20);
+  --wise-cinema-composer-focus-shadow:
+    inset 0 1px 0 rgba(212, 236, 255, 0.22),
+    0 12px 34px -10px rgba(124, 170, 232, 0.32);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   8. 皮肤选择器样式（设置面板卡片网格 + 菜单色标点）
+   ═══════════════════════════════════════════════════════════════════════════ */
+.wise-theme-skin-menu-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wise-theme-skin-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.wise-theme-skin-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ant-color-text) 16%, transparent);
+  box-sizing: border-box;
+}
+
+.wise-skin-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 10px;
+  width: 100%;
+}
+
+.wise-skin-card {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--ant-color-bg-container);
+  color: var(--ant-color-text);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--wise-motion-fast, 0.12s) var(--wise-ease-out, ease),
+    box-shadow var(--wise-motion-fast, 0.12s) var(--wise-ease-out, ease),
+    transform var(--wise-motion-fast, 0.12s) var(--wise-ease-out, ease);
+}
+
+.wise-skin-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.18) 50%, transparent 70%);
+  transform: translateX(-110%);
+  transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.wise-skin-card:hover::after {
+  transform: translateX(110%);
+}
+
+.wise-skin-card__meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.wise-skin-card__emblem {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.wise-skin-card__film-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--ant-color-text-secondary);
+  background: var(--ant-color-fill-tertiary);
+  border: 1px solid var(--ant-color-border-secondary);
+}
+
+.wise-skin-card:hover {
+  border-color: color-mix(in srgb, var(--ant-color-primary) 48%, var(--ant-color-border));
+  transform: translateY(-2px);
+  box-shadow: var(--wise-elevation-3);
+}
+
+.wise-skin-card--active {
+  border-color: var(--ant-color-primary);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--ant-color-primary) 22%, transparent),
+    var(--wise-elevation-2);
+}
+
+.wise-skin-card__preview {
+  position: relative;
+  height: 54px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--ant-color-text) 12%, transparent);
+  display: flex;
+}
+
+.wise-skin-card__preview-glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.9;
+}
+
+.wise-skin-card__preview-rail {
+  position: relative;
+  z-index: 1;
+  width: 30%;
+  height: 100%;
+  border-right: 1px solid color-mix(in srgb, var(--ant-color-text) 10%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+.wise-skin-card__preview-canvas {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 auto;
+  height: 100%;
+  padding: 8px 9px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.wise-skin-card__preview-line {
+  height: 4px;
+  border-radius: 999px;
+  opacity: 0.72;
+}
+
+.wise-skin-card__preview-pill {
+  align-self: flex-end;
+  width: 26px;
+  height: 7px;
+  border-radius: 999px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+}
+
+.wise-skin-card__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.wise-skin-card__title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ant-color-text);
+  line-height: 1.3;
+}
+
+.wise-skin-card__film {
+  font-size: 10.5px;
+  color: var(--ant-color-text-tertiary);
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+}
+
+.wise-skin-card__desc {
+  font-size: 11px;
+  color: var(--ant-color-text-secondary);
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   9. Hermes Desktop 风格交互式电影场景层（SeasonalChatStage）
+      + 输入栏顶部星轨微饰（SeasonalComposerCrown）
+      + 设置页高清全景插画卡片（SeasonalSkinPicker）
+   ═══════════════════════════════════════════════════════════════════════════ */
+.app-claude-chat-main {
+  position: relative;
+}
+
+.wise-cinema-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* 空会话时：开放天空区域可点击，触发流星与星火 */
+.wise-cinema-stage--empty {
+  pointer-events: auto;
+  cursor: crosshair;
+}
+
+.wise-cinema-stage__art {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center bottom;
+  background-repeat: no-repeat;
+  transform: translateZ(0);
+}
+
+/* 有消息对话时：上方阅读区保持 100% 纯白锐利不疲劳；底部无缝羽化出高清全彩电影地平线背景（不发灰、不脏底） */
+.wise-cinema-stage--active {
+  display: block;
+}
+
+.wise-cinema-stage--active .wise-cinema-stage__art {
+  top: auto;
+  height: 232px;
+  background-position: center 74%;
+  opacity: 0.92;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    rgba(0, 0, 0, 0.35) 20%,
+    rgba(0, 0, 0, 0.88) 44%,
+    #000000 64%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    rgba(0, 0, 0, 0.35) 20%,
+    rgba(0, 0, 0, 0.88) 44%,
+    #000000 64%
+  );
+}
+
+:root[data-wise-theme="dark"] .wise-cinema-stage--active .wise-cinema-stage__art {
+  opacity: 0.95;
+}
+
+.wise-cinema-stage--empty .wise-cinema-stage__scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(
+      to bottom,
+      rgba(10, 14, 26, 0.26) 0%,
+      rgba(10, 14, 26, 0.14) 44%,
+      rgba(10, 14, 26, 0.08) 72%,
+      rgba(10, 14, 26, 0.44) 100%
+    );
+  pointer-events: none;
+}
+
+/* 进行中对话底部极克制底缘压暗：专门衬托最底行的「上下文 / 今日 token」为高对比星光白，绝不灰蒙难读 */
+.wise-cinema-stage--active .wise-cinema-stage__scrim {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 64px;
+  background: linear-gradient(to top, rgba(10, 14, 24, 0.72) 0%, rgba(10, 14, 24, 0.28) 58%, transparent 100%);
+  pointer-events: none;
+}
+
+.wise-cinema-stage__sky-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* 确保对话容器与底部输入区稳稳浮在场景之上 */
+:root[data-wise-skin="spring"] .app-claude-chat-main > .app-claude-chat-workbench,
+:root[data-wise-skin="summer"] .app-claude-chat-main > .app-claude-chat-workbench,
+:root[data-wise-skin="autumn"] .app-claude-chat-main > .app-claude-chat-workbench,
+:root[data-wise-skin="winter"] .app-claude-chat-main > .app-claude-chat-workbench,
+:root[data-wise-skin="spring"] .app-claude-chat-main > .app-claude-chat-bottom,
+:root[data-wise-skin="summer"] .app-claude-chat-main > .app-claude-chat-bottom,
+:root[data-wise-skin="autumn"] .app-claude-chat-main > .app-claude-chat-bottom,
+:root[data-wise-skin="winter"] .app-claude-chat-main > .app-claude-chat-bottom {
+  position: relative;
+  z-index: 1;
+}
+
+/* 透空 .app-claude-chat-bottom 实色底，让底部高清全彩地平线风景在输入区后方完整显现 */
+:root[data-wise-skin="spring"] .app-claude-chat-main:has(.wise-cinema-stage) > .app-claude-chat-bottom,
+:root[data-wise-skin="summer"] .app-claude-chat-main:has(.wise-cinema-stage) > .app-claude-chat-bottom,
+:root[data-wise-skin="autumn"] .app-claude-chat-main:has(.wise-cinema-stage) > .app-claude-chat-bottom,
+:root[data-wise-skin="winter"] .app-claude-chat-main:has(.wise-cinema-stage) > .app-claude-chat-bottom {
+  background: transparent !important;
+}
+
+/* 进行中对话底部高清风景上的 UI 锐利高对比适配：输入卡纯白实底、快捷按钮实底白胶囊、状态栏星光白 */
+:root[data-wise-skin="spring"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-session-quick-actions--composer button,
+:root[data-wise-skin="summer"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-session-quick-actions--composer button,
+:root[data-wise-skin="autumn"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-session-quick-actions--composer button,
+:root[data-wise-skin="winter"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-session-quick-actions--composer button {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: var(--ant-color-border);
+  color: var(--ant-color-text);
+  box-shadow: 0 1px 4px rgba(10, 14, 26, 0.12);
+}
+
+:root[data-wise-theme="dark"][data-wise-skin="spring"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-session-quick-actions--composer button,
+:root[data-wise-theme="dark"][data-wise-skin="summer"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-session-quick-actions--composer button,
+:root[data-wise-theme="dark"][data-wise-skin="autumn"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-session-quick-actions--composer button,
+:root[data-wise-theme="dark"][data-wise-skin="winter"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-session-quick-actions--composer button {
+  background: rgba(16, 22, 34, 0.84);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: rgba(248, 250, 255, 0.94);
+}
+
+:root[data-wise-skin="spring"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-engine-status,
+:root[data-wise-skin="summer"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-engine-status,
+:root[data-wise-skin="autumn"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-engine-status,
+:root[data-wise-skin="winter"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-engine-status,
+:root[data-wise-skin="spring"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-engine-status *,
+:root[data-wise-skin="summer"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-engine-status *,
+:root[data-wise-skin="autumn"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-engine-status *,
+:root[data-wise-skin="winter"] .app-claude-chat-main:has(.wise-cinema-stage--active) .app-engine-status * {
+  color: rgba(248, 251, 255, 0.95);
+  text-shadow: 0 1px 4px rgba(6, 10, 20, 0.85);
+}
+
+/* 输入框底部浮在高清全彩风景上时，加一层利落贴地阴影让纯白输入卡更加立体清晰 */
+:root[data-wise-skin="spring"] body .app-claude-chat-main:has(.wise-cinema-stage) .app-claude-semi-chat-input-wrap .semi-aiChatInput,
+:root[data-wise-skin="summer"] body .app-claude-chat-main:has(.wise-cinema-stage) .app-claude-semi-chat-input-wrap .semi-aiChatInput,
+:root[data-wise-skin="autumn"] body .app-claude-chat-main:has(.wise-cinema-stage) .app-claude-semi-chat-input-wrap .semi-aiChatInput,
+:root[data-wise-skin="winter"] body .app-claude-chat-main:has(.wise-cinema-stage) .app-claude-semi-chat-input-wrap .semi-aiChatInput {
+  box-shadow:
+    0 2px 6px rgba(10, 14, 26, 0.10),
+    0 10px 24px -8px rgba(10, 14, 26, 0.22);
+}
+
+/* 空会话时：让消息面板透明以露出高清电影全景，同时文字切换为高对比星光白 */
+:root[data-wise-skin="spring"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages--empty,
+:root[data-wise-skin="summer"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages--empty,
+:root[data-wise-skin="autumn"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages--empty,
+:root[data-wise-skin="winter"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages--empty {
+  background: transparent !important;
+  pointer-events: none;
+}
+
+:root[data-wise-skin="spring"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty button,
+:root[data-wise-skin="summer"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty button,
+:root[data-wise-skin="autumn"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty button,
+:root[data-wise-skin="winter"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty button {
+  pointer-events: auto;
+}
+
+:root[data-wise-skin="spring"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__heading,
+:root[data-wise-skin="summer"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__heading,
+:root[data-wise-skin="autumn"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__heading,
+:root[data-wise-skin="winter"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__heading {
+  color: rgba(255, 255, 255, 0.96);
+  text-shadow: 0 2px 14px rgba(8, 12, 24, 0.55);
+}
+
+:root[data-wise-skin="spring"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__eyebrow,
+:root[data-wise-skin="summer"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__eyebrow,
+:root[data-wise-skin="autumn"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__eyebrow,
+:root[data-wise-skin="winter"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__eyebrow,
+:root[data-wise-skin="spring"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__title,
+:root[data-wise-skin="summer"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__title,
+:root[data-wise-skin="autumn"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__title,
+:root[data-wise-skin="winter"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__title {
+  color: rgba(242, 246, 255, 0.86);
+  text-shadow: 0 1px 10px rgba(8, 12, 24, 0.55);
+}
+
+:root[data-wise-skin="spring"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__shortcut-btn,
+:root[data-wise-skin="summer"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__shortcut-btn,
+:root[data-wise-skin="autumn"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__shortcut-btn,
+:root[data-wise-skin="winter"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__shortcut-btn {
+  background: rgba(14, 18, 30, 0.62);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: rgba(248, 250, 255, 0.92);
+}
+
+:root[data-wise-skin="spring"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__shortcut-btn:hover,
+:root[data-wise-skin="summer"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__shortcut-btn:hover,
+:root[data-wise-skin="autumn"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__shortcut-btn:hover,
+:root[data-wise-skin="winter"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__shortcut-btn:hover {
+  background: rgba(20, 26, 42, 0.8);
+  border-color: rgba(255, 255, 255, 0.42);
+}
+
+:root[data-wise-skin="spring"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__shortcut-link,
+:root[data-wise-skin="summer"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__shortcut-link,
+:root[data-wise-skin="autumn"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__shortcut-link,
+:root[data-wise-skin="winter"] .app-claude-chat-main:has(.wise-cinema-stage--empty) .app-claude-messages-empty__shortcut-link {
+  color: rgba(236, 242, 255, 0.88);
+  text-shadow: 0 1px 6px rgba(8, 12, 24, 0.6);
+}
+
+/* 空会话全幅风景下的底部按钮与状态栏：高对比星光白与暗琉璃胶囊 */
+.app-claude-chat-main:has(.wise-cinema-stage--empty) .app-session-quick-actions--composer button {
+  background: rgba(12, 16, 28, 0.68);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: rgba(250, 252, 255, 0.94);
+}
+
+.app-claude-chat-main:has(.wise-cinema-stage--empty) .app-session-quick-actions--composer button:hover {
+  background: rgba(18, 24, 40, 0.86);
+  border-color: rgba(255, 255, 255, 0.46);
+  color: #ffffff;
+}
+
+.app-claude-chat-main:has(.wise-cinema-stage--empty) .app-engine-status,
+.app-claude-chat-main:has(.wise-cinema-stage--empty) .app-engine-status * {
+  color: rgba(244, 248, 255, 0.92);
+  text-shadow: 0 1px 5px rgba(8, 12, 24, 0.7);
+}
+
+/* Hermes 风格输入栏顶部星轨与季节微饰（Composer Crown） */
+.wise-composer-crown {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 6px 4px;
+  min-height: 20px;
+  color: var(--ant-color-primary);
+  user-select: none;
+  pointer-events: none;
+}
+
+.wise-composer-crown__left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wise-composer-crown__diamond {
+  width: 5px;
+  height: 5px;
+  transform: rotate(45deg);
+  background: var(--ant-color-primary);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--ant-color-primary) 70%, transparent);
+  flex-shrink: 0;
+}
+
+.wise-composer-crown__badge {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--ant-color-text);
+  white-space: nowrap;
+}
+
+.wise-composer-crown__film {
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--ant-color-text-tertiary);
+  white-space: nowrap;
+}
+
+.wise-composer-crown__constellation {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 48px;
+}
+
+.wise-composer-crown__line {
+  flex: 1 1 auto;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--ant-color-primary) 42%, transparent) 0%,
+    color-mix(in srgb, var(--ant-color-primary) 18%, transparent) 65%,
+    color-mix(in srgb, var(--ant-color-primary) 48%, transparent) 100%
+  );
+}
+
+.wise-composer-crown__ornament {
+  width: 108px;
+  height: 20px;
+  flex-shrink: 0;
+  color: var(--ant-color-primary);
+}
+
+/* 空会话场景下，Composer Crown 文字自动提亮为星光白 */
+.app-claude-chat-main:has(.wise-cinema-stage--empty) .wise-composer-crown__badge {
+  color: rgba(255, 255, 255, 0.94);
+  text-shadow: 0 1px 8px rgba(8, 12, 24, 0.65);
+}
+
+.app-claude-chat-main:has(.wise-cinema-stage--empty) .wise-composer-crown__film {
+  color: rgba(232, 240, 255, 0.78);
+  text-shadow: 0 1px 6px rgba(8, 12, 24, 0.65);
+}
+
+/* 设置页高清插画缩略图卡片 */
+.wise-skin-card__preview--cinema {
+  height: 76px;
+  border-radius: 9px;
+}
+
+.wise-skin-card__scene-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center bottom;
+  display: block;
+  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.wise-skin-card:hover .wise-skin-card__scene-img {
+  transform: scale(1.06);
+}
+
+.wise-skin-card__scene-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, rgba(10, 14, 24, 0.56) 0%, transparent 58%);
+  pointer-events: none;
+}
+
+.wise-skin-card__scene-badge {
+  position: absolute;
+  left: 7px;
+  bottom: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  color: rgba(255, 255, 255, 0.94);
+  background: rgba(12, 16, 28, 0.66);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  pointer-events: none;
+}

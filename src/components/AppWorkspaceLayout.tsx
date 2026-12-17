@@ -37,6 +37,8 @@ import type * as React from "react";
 import { App as AntdApp, ConfigProvider, Layout, message, Spin } from "antd";
 import zhCN from "antd/locale/zh_CN";
 import { buildAppThemeConfig } from "../constants/appThemeTokens";
+import { useAppTheme } from "../stores/appThemeStore";
+import { SeasonalCinemaBackdrop } from "./SeasonalCinemaBackdrop";
 import type { AuthorPanelProps } from "./AuthorPanel/AuthorPanel";
 import type { CockpitOnboardingProps } from "./Cockpit/CockpitOnboarding";
 import type { WorkspaceWelcomeLandingProps } from "./WorkspaceWelcomeLanding";
@@ -959,7 +961,8 @@ export function AppWorkspaceLayout({
   repositoryFileOpenRequest,
   onCreateFloatingSession,
 }: AppWorkspaceLayoutProps) {
-  const themeConfig = useMemo(() => buildAppThemeConfig(dark), [dark]);
+  const { skin } = useAppTheme();
+  const themeConfig = useMemo(() => buildAppThemeConfig(dark, skin), [dark, skin]);
   const claudeSessionsRef = useRef(claudeSessionsProps.sessions);
   claudeSessionsRef.current = claudeSessionsProps.sessions;
   const claudeSessionsPropsRef = useRef(claudeSessionsProps);
@@ -2042,6 +2045,7 @@ export function AppWorkspaceLayout({
           <RepositoryFilePreviewModalContext.Provider value={activeLayoutBinaryPreview}>
           <ConfigProvider locale={zhCN} tooltip={{ unique: true }} theme={themeConfig}>
             <AntdApp>
+              <SeasonalCinemaBackdrop skin={skin} dark={dark} />
               <AppUpdateAutoCheck />
               <AgentStartupAutoUpdate />
               {workspaceWelcomeFullscreen && workspaceWelcomeProps ? (

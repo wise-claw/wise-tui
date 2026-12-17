@@ -1,3 +1,4 @@
+import { WISE_THEME_SKINS, type WiseThemeSkin } from "../constants/appTheme";
 import { appThemePalette } from "../constants/appThemeTokens";
 
 export const WISE_MONACO_THEME_LIGHT = "wise-light";
@@ -18,16 +19,20 @@ interface MonacoThemeRegistrar {
 
 const registeredMonacoInstances = new WeakSet<object>();
 
-export function wiseMonacoThemeName(dark: boolean): string {
-  return dark ? WISE_MONACO_THEME_DARK : WISE_MONACO_THEME_LIGHT;
+export function wiseMonacoThemeName(dark: boolean, skin: WiseThemeSkin = "default"): string {
+  const base = dark ? WISE_MONACO_THEME_DARK : WISE_MONACO_THEME_LIGHT;
+  return skin === "default" ? base : `${base}-${skin}`;
 }
 
 /**
- * 与全窗护眼纸感 / 深炭色板保持一致的 Monaco 主题定义：
+ * 与全窗护眼纸感 / 深炭色板及春夏秋冬电影皮肤保持一致的 Monaco 主题定义：
  * 切「画布 ↔ 源码」或看 Git Diff 时不闪纯白或冷蓝黑。
  */
-export function buildWiseMonacoThemeData(dark: boolean): MonacoThemeDefinition {
-  const palette = appThemePalette(dark);
+export function buildWiseMonacoThemeData(
+  dark: boolean,
+  skin: WiseThemeSkin = "default",
+): MonacoThemeDefinition {
+  const palette = appThemePalette(dark, skin);
   if (dark) {
     return {
       base: "vs-dark",
@@ -44,17 +49,17 @@ export function buildWiseMonacoThemeData(dark: boolean): MonacoThemeDefinition {
       colors: {
         "editor.background": palette.bgContainer,
         "editor.foreground": "#eef0f4",
-        "editorGutter.background": "#18191d",
-        "editor.lineHighlightBackground": "#23252b",
+        "editorGutter.background": skin === "default" ? "#18191d" : palette.siderBg,
+        "editor.lineHighlightBackground": skin === "default" ? "#23252b" : palette.bgElevated,
         "editor.lineHighlightBorder": "#00000000",
         "editorLineNumber.foreground": "#6c7380",
         "editorLineNumber.activeForeground": "#b2b8c4",
-        "editor.selectionBackground": "#6c9ef038",
-        "editor.inactiveSelectionBackground": "#6c9ef020",
+        "editor.selectionBackground": `${palette.primary}38`,
+        "editor.inactiveSelectionBackground": `${palette.primary}20`,
         "editorWidget.background": palette.bgElevated,
         "editorWidget.border": palette.border,
-        "editorIndentGuide.background1": "#292c34",
-        "editorIndentGuide.activeBackground1": "#404552",
+        "editorIndentGuide.background1": palette.borderSecondary,
+        "editorIndentGuide.activeBackground1": palette.border,
         "scrollbarSlider.background": "#eef0f41f",
         "scrollbarSlider.hoverBackground": "#eef0f433",
         "scrollbarSlider.activeBackground": "#eef0f444",
@@ -76,17 +81,17 @@ export function buildWiseMonacoThemeData(dark: boolean): MonacoThemeDefinition {
     colors: {
       "editor.background": palette.bgContainer,
       "editor.foreground": palette.text,
-      "editorGutter.background": "#f8f9fa",
-      "editor.lineHighlightBackground": "#f5f6f8",
+      "editorGutter.background": skin === "default" ? "#f8f9fa" : palette.bgLayout,
+      "editor.lineHighlightBackground": skin === "default" ? "#f5f6f8" : palette.bgLayout,
       "editor.lineHighlightBorder": "#00000000",
       "editorLineNumber.foreground": "#9aa2ac",
       "editorLineNumber.activeForeground": "#57606a",
-      "editor.selectionBackground": "#2b64c924",
-      "editor.inactiveSelectionBackground": "#2b64c912",
+      "editor.selectionBackground": `${palette.primary}24`,
+      "editor.inactiveSelectionBackground": `${palette.primary}12`,
       "editorWidget.background": palette.bgElevated,
       "editorWidget.border": palette.border,
-      "editorIndentGuide.background1": "#eceef1",
-      "editorIndentGuide.activeBackground1": "#d2d6dc",
+      "editorIndentGuide.background1": palette.borderSecondary,
+      "editorIndentGuide.activeBackground1": palette.border,
       "scrollbarSlider.background": "#1f23281c",
       "scrollbarSlider.hoverBackground": "#1f232830",
       "scrollbarSlider.activeBackground": "#1f232842",
@@ -100,7 +105,9 @@ export function ensureWiseMonacoThemes(monaco: unknown): void {
   const defineTheme = (monaco as MonacoThemeRegistrar).editor?.defineTheme;
   if (typeof defineTheme !== "function") return;
 
-  defineTheme(WISE_MONACO_THEME_LIGHT, buildWiseMonacoThemeData(false));
-  defineTheme(WISE_MONACO_THEME_DARK, buildWiseMonacoThemeData(true));
+  for (const skin of WISE_THEME_SKINS) {
+    defineTheme(wiseMonacoThemeName(false, skin), buildWiseMonacoThemeData(false, skin));
+    defineTheme(wiseMonacoThemeName(true, skin), buildWiseMonacoThemeData(true, skin));
+  }
   registeredMonacoInstances.add(monaco);
 }

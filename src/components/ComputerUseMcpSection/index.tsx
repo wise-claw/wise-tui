@@ -1,5 +1,8 @@
-import { Alert, App, Button, Segmented, Switch, Tag } from "antd";
+import { Alert, App, Button, Segmented, Select, Switch, Tag } from "antd";
 import { useCallback, useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { isTauri } from "@tauri-apps/api/core";
+import { collectTauriListeners, safeUnlisten } from "../../utils/safeTauriUnlisten";
 import {
   getComputerUseMcpRegistration,
   ensureCuaDriverComputerUseMcp,
@@ -14,6 +17,7 @@ import {
   type ComputerUseMcpRegistrationState,
 } from "../../services/cuaDriver";
 import {
+  COMPUTER_USE_CONFIG_CHANGED_EVENT,
   DEFAULT_COMPUTER_USE_CONFIG,
   deleteComputerUseSkill,
   distillComputerUseTrajectory,
@@ -23,15 +27,24 @@ import {
   getHybridComputerUseMcpRegistration,
   listComputerUseDistillationCandidates,
   listComputerUseSkills,
+  listSkydiveRunningApps,
+  parseComputerUseConfig,
+  parseSkydiveSnapshot,
+  runSkydiveVisualDemo,
   saveComputerUseConfig,
   setComputerUsePaused,
   setComputerUseSkillStatus,
+  showSkydiveCompanion,
+  SKYDIVE_STATE_EVENT,
   stopComputerUseGateway,
   type ComputerUseConfig,
   type ComputerUseGatewayStatus,
   type ComputerUseMode,
   type ComputerUseSkillRecord,
   type DistillationCandidate,
+  type RunningDesktopApp,
+  type SkydiveActionSpeed,
+  type SkydiveExecutionMode,
 } from "../../services/computerUse";
 import { getClaudeMcpStatus } from "../../services/claude";
 import "../shared/AutomationSettings.css";
@@ -68,6 +81,8 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
   const [skills, setSkills] = useState<ComputerUseSkillRecord[]>([]);
   const [candidates, setCandidates] = useState<DistillationCandidate[]>([]);
   const [distillingId, setDistillingId] = useState<string | null>(null);
+  const [runningApps, setRunningApps] = useState<RunningDesktopApp[]>([]);
+  const [skydiveDemoBusy, setSkydiveDemoBusy] = useState(false);
 
   const checkConnection = useCallback(async () => {
     setConnectionBusy(true);
@@ -115,6 +130,7 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
       setHybridRegistration(mcp ? getHybridComputerUseMcpRegistration(mcp).state : null);
       setConfig(cfg);
       setGatewayStatus(gw);
+      void listSkydiveRunningApps().then(setRunningApps).catch(() => undefined);
       setSkills(skillList);
       setCandidates(candidateList);
     } catch (error) {
@@ -128,6 +144,31 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
   useEffect(() => {
     if (!active) return;
     void refreshAllStatus();
+    if (!isTauri()) return;
+    let cancelled = false;
+    const unsubs: Array<() => void> = [];
+    void collectTauriListeners([
+      listen<unknown>(COMPUTER_USE_CONFIG_CHANGED_EVENT, (event) => {
+        const parsed = parseComputerUseConfig(event.payload);
+        if (parsed) setConfig(parsed);
+      }),
+      listen<unknown>(SKYDIVE_STATE_EVENT, (event) => {
+        const parsed = parseSkydiveSnapshot(event.payload);
+        if (parsed) {
+          setGatewayStatus((prev) => (prev ? { ...prev, paused: parsed.paused } : prev));
+        }
+      }),
+    ]).then((list) => {
+      if (cancelled) {
+        list.forEach(safeUnlisten);
+      } else {
+        unsubs.push(...list);
+      }
+    });
+    return () => {
+      cancelled = true;
+      unsubs.forEach(safeUnlisten);
+    };
   }, [active, refreshAllStatus]);
 
   const persistConfig = useCallback(
@@ -570,6 +611,134 @@ export function ComputerUseMcpSection({ repositoryPath, active = true, onRefresh
                   checked={config.allowForegroundFallback}
                   onChange={(checked) => void persistConfig({ ...config, allowForegroundFallback: checked })}
                 />
+              </div>
+
+              <div className="app-automation-settings__fields">
+                <p className="app-automation-settings__note">Skydive 视觉协同与安全护栏</p>
+                <div className="app-automation-settings__actions">
+                  <Button
+                    size="small"
+                    disabled={busy}
+                    onClick={() =>
+                      void showSkydiveCompanion(false).catch((e) =>
+                        message.error(e instanceof Error ? e.message : String(e)),
+                      )
+                    }
+                  >
+                    打开 Skydive 浮窗
+                  </Button>
+                  <Button
+                    size="small"
+                    loading={skydiveDemoBusy}
+                    disabled={busy || skydiveDemoBusy}
+                    onClick={() => {
+                      setSkydiveDemoBusy(true);
+                      void runSkydiveVisualDemo()
+                        .catch((e) => message.error(e instanceof Error ? e.message : String(e)))
+                        .finally(() => setSkydiveDemoBusy(false));
+                    }}
+                  >
+                    体验 Skydive 预演效果
+                  </Button>
+                </div>
+                <div className="app-automation-settings__row">
+                  <span>屏幕视觉叠加层（光晕 / 光标 / 标注）</span>
+                  <Switch
+                    size="small"
+                    disabled={busy}
+                    checked={config.skydiveEnabled}
+                    onChange={(checked) => void persistConfig({ ...config, skydiveEnabled: checked })}
+                  />
+                </div>
+                <div className="app-automation-settings__row">
+                  <span>执行模式</span>
+                  <Segmented
+                    size="small"
+                    disabled={busy}
+                    value={config.skydiveExecutionMode}
+                    options={[
+                      { label: "后台无感", value: "background" },
+                      { label: "前台协同", value: "drive" },
+                      { label: "预演模式", value: "dry_run" },
+                    ]}
+                    onChange={(val) =>
+                      void persistConfig({ ...config, skydiveExecutionMode: val as SkydiveExecutionMode })
+                    }
+                  />
+                </div>
+                <div className="app-automation-settings__row">
+                  <span>动作节奏</span>
+                  <Segmented
+                    size="small"
+                    disabled={busy}
+                    value={config.skydiveActionSpeed}
+                    options={[
+                      { label: "极速", value: "instant" },
+                      { label: "标准", value: "normal" },
+                      { label: "演示", value: "deliberate" },
+                    ]}
+                    onChange={(val) =>
+                      void persistConfig({ ...config, skydiveActionSpeed: val as SkydiveActionSpeed })
+                    }
+                  />
+                </div>
+                <div className="app-automation-settings__row">
+                  <span>高风险操作实时确认卡片</span>
+                  <Switch
+                    size="small"
+                    disabled={busy}
+                    checked={config.skydiveInteractiveSafety}
+                    onChange={(checked) => void persistConfig({ ...config, skydiveInteractiveSafety: checked })}
+                  />
+                </div>
+                <div className="app-automation-settings__row">
+                  <span>全局双击 Esc 紧急急停</span>
+                  <Switch
+                    size="small"
+                    disabled={busy}
+                    checked={config.skydiveDoubleEscStop}
+                    onChange={(checked) => void persistConfig({ ...config, skydiveDoubleEscStop: checked })}
+                  />
+                </div>
+                <div className="app-automation-settings__row">
+                  <span>协同模式下手动操作自动让权</span>
+                  <Switch
+                    size="small"
+                    disabled={busy}
+                    checked={config.skydiveUserOverrideOnInput}
+                    onChange={(checked) => void persistConfig({ ...config, skydiveUserOverrideOnInput: checked })}
+                  />
+                </div>
+                <div className="app-automation-settings__row">
+                  <span>隐私锁窗（仅允许单个应用）</span>
+                  <Select
+                    size="small"
+                    showSearch
+                    allowClear
+                    disabled={busy}
+                    style={{ width: 200 }}
+                    placeholder="选择运行中的应用（留空不限）"
+                    value={config.skydivePrivateScopeApp ?? undefined}
+                    options={[
+                      ...(config.skydivePrivateScopeApp &&
+                      !runningApps.some((a) => a.name === config.skydivePrivateScopeApp)
+                        ? [{ label: config.skydivePrivateScopeApp, value: config.skydivePrivateScopeApp }]
+                        : []),
+                      ...runningApps.map((a) => ({ label: a.name, value: a.name })),
+                    ]}
+                    onChange={(val) =>
+                      void persistConfig({
+                        ...config,
+                        skydivePrivateScopeApp: val ? String(val) : null,
+                      })
+                    }
+                    onOpenChange={(open) => {
+                      if (open) {
+                        void listSkydiveRunningApps().then(setRunningApps).catch(() => undefined);
+                      }
+                    }}
+                  />
+                </div>
               </div>
 
               {candidates.length > 0 ? (

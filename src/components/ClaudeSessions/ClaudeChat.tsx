@@ -33,6 +33,8 @@ import { claudeChatPropsEqual } from "./claudeChatPropsEqual";
 import { getClaudeChatMessageScrollBridge } from "../../stores/claudeChatMessageScrollBridge";
 import { ClaudeChatQuickActionsChrome } from "./ClaudeChatQuickActionsChrome";
 import { MultiRepoSessionScopeBar } from "./MultiRepoSessionScopeBar";
+import { useAppTheme } from "../../stores/appThemeStore";
+import { SeasonalChatStage, SeasonalComposerCrown, SeasonalComposerHorizon } from "../SeasonalCinemaStage";
 import { composerRegionChunk } from "./ClaudeChatComposerTray";
 import type { CenterView } from "../../stores/paneCenterViewControlStore";
 import { adjustMainWindowLogicalWidthByDelta } from "../../services/mainWindowLayout";
@@ -535,6 +537,7 @@ export function ClaudeChatInner({
 }: Props) {
   const chatRootRef = useRef<HTMLDivElement>(null);
   const composerTrayRef = useRef<HTMLDivElement>(null);
+  const { skin: activeThemeSkin } = useAppTheme();
   useKeyChangeEnterAnimation(chatRootRef, session.id);
 
   const backgroundInvocationDockEnabled = useMemo(() => {
@@ -2163,6 +2166,10 @@ export function ClaudeChatInner({
     >
       <div className="app-claude-chat-body">
         <div className="app-claude-chat-main">
+          <SeasonalChatStage
+            skin={activeThemeSkin}
+            isEmpty={session.messages.length === 0 && messagesPaneVisible}
+          />
           {session.multiRepoWorkspaceId ? (
             <MultiRepoSessionScopeBar
               multiRepoWorkspaceId={session.multiRepoWorkspaceId}
@@ -2341,6 +2348,10 @@ export function ClaudeChatInner({
         className="app-claude-chat-bottom"
         style={sideBySideAux ? { width: `calc(100% - ${effectiveAuxRailWidth + 9}px)` } : undefined}
       >
+        <SeasonalComposerHorizon
+          skin={activeThemeSkin}
+          active={session.messages.length > 0 && messagesPaneVisible}
+        />
         {!deferHeavySubtree ? (
           <ClaudeChatQuickActionsChrome
             key={`${session.id}:${activeWorkspaceFocus}:${activeProject?.id ?? ""}`}
@@ -2359,7 +2370,9 @@ export function ClaudeChatInner({
           />
         ) : null}
         {!deferHeavySubtree ? (
-          <Suspense
+          <>
+            <SeasonalComposerCrown skin={activeThemeSkin} />
+            <Suspense
             fallback={
               <div
                 ref={composerTrayRef}
@@ -2438,6 +2451,7 @@ export function ClaudeChatInner({
               dualPaneRepositoryPicker={dualPaneRepositoryPicker}
             />
           </Suspense>
+          </>
         ) : (
           <div ref={composerTrayRef} className="app-claude-composer-tray app-claude-composer-tray--deferred" aria-hidden />
         )}

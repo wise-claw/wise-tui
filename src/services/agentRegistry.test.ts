@@ -53,6 +53,42 @@ describe("agentRegistry service", () => {
     expect(invoke).toHaveBeenCalledWith("agent_registry_uninstall_builtin", { kind: "cursor" });
   });
 
+  test("updateBuiltinAgent reconciles cached latest version state immediately", async () => {
+    const { updateBuiltinAgent } = await import("./agentRegistry");
+    const { getAgentRegistrySnapshot, publishLatestVersions } = await import("../stores/agentRegistryStore");
+
+    publishLatestVersions([
+      {
+        kind: "antigravity",
+        installed: "1.5.30",
+        latest: "1.5.32",
+        upgradable: true,
+        manual: false,
+        checkedAt: 1,
+      },
+    ]);
+    invoke.mockImplementation(async () => [
+      {
+        id: "antigravity",
+        name: "Antigravity CLI",
+        kind: "antigravity",
+        available: true,
+        backend: "antigravity",
+        command: "agy",
+        installedVersion: "1.5.32",
+        detectedAt: "2026-12-16T15:00:00.000Z",
+      },
+    ]);
+
+    await updateBuiltinAgent("antigravity");
+
+    expect(getAgentRegistrySnapshot().latestByKind.get("antigravity")).toMatchObject({
+      installed: "1.5.32",
+      latest: "1.5.32",
+      upgradable: false,
+    });
+  });
+
   test("concurrent listAgents calls share one IPC request and later calls issue a new one", async () => {
     const { listAgents } = await import("./agentRegistry");
     let resolveList: (value: unknown) => void = () => {};

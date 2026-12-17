@@ -101,6 +101,9 @@ export function getBuiltinUninstallCommand(kind: BuiltinUninstallableKind): stri
 }
 
 export function getBuiltinUpdateCommand(kind: BuiltinInstallableKind): string {
+  if (kind === "antigravity") {
+    return "agy update";
+  }
   return getBuiltinInstallCommand(kind);
 }
 

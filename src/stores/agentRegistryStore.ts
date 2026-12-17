@@ -27,9 +27,40 @@ export function subscribeAgentRegistry(listener: Listener): () => void {
   };
 }
 
+function versionToken(version: string | undefined): string | undefined {
+  return version?.match(/\d+\.\d+\.\d+(?:-[\w.-]+)?/)?.[0] ?? version?.trim();
+}
+
+function reconcileLatestByKind(
+  current: ReadonlyMap<string, LatestVersionInfo>,
+  nextAgents: DetectedAgent[],
+): ReadonlyMap<string, LatestVersionInfo> {
+  if (current.size === 0) return current;
+  let changed = false;
+  const next = new Map(current);
+  for (const agent of nextAgents) {
+    const existing = next.get(agent.id);
+    if (!existing) continue;
+    const installed = agent.available ? agent.installedVersion : undefined;
+    const upgradable = Boolean(
+      !existing.manual &&
+        installed &&
+        existing.latest &&
+        existing.upgradable &&
+        versionToken(installed) !== versionToken(existing.latest),
+    );
+    if (existing.installed !== installed || existing.upgradable !== upgradable) {
+      next.set(agent.id, { ...existing, installed, upgradable });
+      changed = true;
+    }
+  }
+  return changed ? next : current;
+}
+
 export function publishAgentRegistry(nextAgents: DetectedAgent[]): void {
   agents = nextAgents;
   loaded = true;
+  latestByKind = reconcileLatestByKind(latestByKind, nextAgents);
   snapshot = { agents, loaded, latestByKind };
   for (const fn of listeners) {
     fn();

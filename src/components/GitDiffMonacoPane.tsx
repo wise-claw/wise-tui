@@ -6,6 +6,7 @@ import type { editor as MonacoEditorNamespace } from "monaco-editor";
 import { configureWiseMonacoTypeScript } from "../services/monacoTypeScriptEnvironment";
 import { installMonacoTrackpadSelectionGuard } from "../utils/monacoTrackpadSelectionGuard";
 import { ensureWiseMonacoThemes, wiseMonacoThemeName } from "../utils/monacoTheme";
+import { useAppTheme } from "../stores/appThemeStore";
 import { ensureWiseMonacoVueLanguage } from "../utils/monacoVueLanguage";
 import {
   maxMonacoContentLength,
@@ -97,6 +98,7 @@ export function GitDiffMonacoPane({
   onDiffNavigationStateChange,
   onDiffNavigationHandleChange,
 }: Props) {
+  const { skin } = useAppTheme();
   const modifiedListenerRef = useRef<{ dispose: () => void } | null>(null);
   const trackpadGuardRef = useRef<{ dispose: () => void } | null>(null);
   const contentInjectionCancelRef = useRef<(() => void) | null>(null);
@@ -405,7 +407,7 @@ export function GitDiffMonacoPane({
             key={`${relativePath}:${readOnly ? "ro" : "rw"}`}
             height="100%"
             className="app-file-editor-monaco app-file-editor-monaco--diff"
-            theme={wiseMonacoThemeName(dark)}
+            theme={wiseMonacoThemeName(dark, skin)}
             original={editorOriginal}
             modified={editorModified}
             language={language}

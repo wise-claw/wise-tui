@@ -13,6 +13,7 @@ fn main() {
         build_native_module("screenshot_analysis", &["Foundation", "Vision", "ImageIO", "CoreGraphics"]);
         build_native_module("computer_use_symbols", &["AppKit", "ImageIO", "CoreGraphics"]);
         build_native_module("computer_use_ax", &["Foundation", "ApplicationServices", "CoreGraphics"]);
+        build_native_module("computer_use_overlay", &["AppKit", "CoreGraphics", "QuartzCore", "Foundation"]);
     }
 
     // 使用 build-time codegen + `tauri_build_context!`，避免 `generate_context!` 在 proc-macro

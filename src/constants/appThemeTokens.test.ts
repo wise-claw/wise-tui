@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { WISE_THEME_SKINS } from "./appTheme";
 import {
   APP_BASE_FONT_SIZE,
   APP_FONT_FAMILY,
@@ -58,5 +59,34 @@ describe("appThemeTokens", () => {
     expect(light.bgLayout).not.toBe(light.bgContainer);
     expect(dark.bgLayout).not.toBe(dark.bgContainer);
     expect(dark.bgContainer).not.toBe(dark.bgElevated);
+  });
+
+  it("provides four distinct cinematic seasonal palettes in both light and dark modes with zero layout shift", () => {
+    const baseLight = buildAppThemeConfig(false, "default");
+    const seasonalSkins = WISE_THEME_SKINS.filter((s) => s !== "default");
+    const lightPrimaries = new Set<string>();
+    const darkPrimaries = new Set<string>();
+
+    for (const skin of seasonalSkins) {
+      const lightPalette = appThemePalette(false, skin);
+      const darkPalette = appThemePalette(true, skin);
+      const lightConfig = buildAppThemeConfig(false, skin);
+      const darkConfig = buildAppThemeConfig(true, skin);
+
+      lightPrimaries.add(lightPalette.primary);
+      darkPrimaries.add(darkPalette.primary);
+
+      expect(lightPalette.bgLayout).not.toBe(lightPalette.bgContainer);
+      expect(darkPalette.bgLayout).not.toBe(darkPalette.bgContainer);
+      expect(darkPalette.bgContainer).not.toBe(darkPalette.bgElevated);
+      expect(lightConfig.token?.fontSize).toBe(baseLight.token?.fontSize);
+      expect(lightConfig.token?.borderRadius).toBe(baseLight.token?.borderRadius);
+      expect(darkConfig.token?.borderRadius).toBe(baseLight.token?.borderRadius);
+      expect(lightConfig.token?.colorPrimary).toBe(lightPalette.primary);
+      expect(darkConfig.token?.colorPrimary).toBe(darkPalette.primary);
+    }
+
+    expect(lightPrimaries.size).toBe(4);
+    expect(darkPrimaries.size).toBe(4);
   });
 });

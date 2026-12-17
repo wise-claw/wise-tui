@@ -9,11 +9,17 @@
 
 use crate::computer_use::executor::{
     desktop_browser, desktop_inspect, desktop_run_script, desktop_verify, desktop_windows,
-    desktop_zoom, execute_act_batch, locate_visual_in_window, BatchActionRequest, BrowserRequest,
+    desktop_zoom, execute_act_batch, extract_step_element_token, locate_visual_in_window,
+    lookup_element_anchor, resolve_target_window, BatchActionRequest, BrowserRequest,
     InspectRequest, RunScriptRequest, VerifyRequest, WindowsRequest, ZoomRequest,
 };
 use crate::computer_use::mcp_client::{shutdown_cua_mcp_persistent, warm_cua_mcp_persistent};
-use crate::computer_use::safety::guard_protected_app;
+use crate::computer_use::safety::{guard_batch_safety, guard_protected_app};
+use crate::computer_use::skydive::{
+    self, AnnotateRequest, LiveStepObserver, SkydiveActionEvent, SkydivePhase, SkydiveRuntime,
+    SKYDIVE_EMERGENCY_STOP_EVENT,
+};
+use crate::computer_use::skydive_overlay::{self, SkydiveVisualStyle};
 use crate::computer_use::store::{
     has_saved_gateway_credentials, list_skills, load_config, load_or_init_gateway_credentials,
     router_skill_path, save_gateway_credentials, skill_counts, sync_router_skill_with_config,
@@ -21,9 +27,10 @@ use crate::computer_use::store::{
 };
 use crate::computer_use::{
     ComputerUseGatewayStatus, ComputerUseMode, GroundingProvider, PersistedGatewayCredentials,
+    SkydiveExecutionMode,
 };
 use crate::cua_driver::{ensure_cua_daemon_running, resolve_cua_driver_executable_cached};
-use crate::wise_db::WiseDb;
+use crate::wise_db::{unix_now_ms, WiseDb};
 use axum::extract::State as AxumState;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -31,8 +38,9 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::Mutex;
-use tauri::{AppHandle, Manager};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::oneshot;
 
 const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
@@ -47,6 +55,16 @@ struct RunningGateway {
 pub struct ComputerUseGatewayState {
     inner: Mutex<Option<RunningGateway>>,
     control: super::control::Control,
+    pub skydive: Arc<SkydiveRuntime>,
+    guards_installed: AtomicBool,
+}
+
+struct UserOverrideArmGuard;
+
+impl Drop for UserOverrideArmGuard {
+    fn drop(&mut self) {
+        skydive_overlay::set_user_override_armed(false);
+    }
 }
 
 #[derive(Clone)]
@@ -63,6 +81,69 @@ impl ComputerUseGatewayState {
     pub fn set_paused(&self, paused: bool) -> bool {
         self.control.pause(paused);
         paused
+    }
+
+    /// Idempotently installs macOS global Double-Esc emergency stop & physical user input monitors
+    /// so they work whether started by the MCP gateway, the Skydive Companion Pill, or the visual demo.
+    pub fn ensure_global_guards_installed(&self, app: &AppHandle) {
+        if self.guards_installed.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let esc_app = app.clone();
+        let input_app = app.clone();
+        skydive_overlay::install_global_guards(
+            move || {
+                let enabled = esc_app
+                    .try_state::<WiseDb>()
+                    .and_then(|db| load_config(&db).ok())
+                    .map(|c| c.skydive_double_esc_stop)
+                    .unwrap_or(true);
+                if !enabled {
+                    return;
+                }
+                if let Some(gw) = esc_app.try_state::<ComputerUseGatewayState>() {
+                    if !gw.is_paused() && gw.skydive.is_active_or_visible() {
+                        gw.trigger_emergency_stop(&esc_app, "双击 Esc 急停生效 · 剩余桌面动作已中止");
+                    }
+                }
+            },
+            move || {
+                let enabled = input_app
+                    .try_state::<WiseDb>()
+                    .and_then(|db| load_config(&db).ok())
+                    .map(|c| c.skydive_user_override_on_input)
+                    .unwrap_or(true);
+                if !enabled {
+                    return;
+                }
+                if let Some(gw) = input_app.try_state::<ComputerUseGatewayState>() {
+                    if !gw.is_paused() {
+                        gw.trigger_emergency_stop(&input_app, "检测到手动键鼠操作 · 已自动暂停让权");
+                    }
+                }
+            },
+        );
+    }
+
+    pub fn trigger_emergency_stop(&self, app: &AppHandle, reason: &str) {
+        self.control.pause(true);
+        self.skydive.record_emergency_stop(reason);
+        skydive_overlay::set_user_override_armed(false);
+        skydive_overlay::show_banner(
+            "Skydive 已紧急暂停",
+            reason,
+            SkydiveVisualStyle::Danger,
+            2400,
+        );
+        let cfg = app
+            .try_state::<WiseDb>()
+            .and_then(|db| load_config(&db).ok())
+            .unwrap_or_default();
+        self.skydive.emit_state(app, &cfg, true);
+        let _ = app.emit(
+            SKYDIVE_EMERGENCY_STOP_EVENT,
+            json!({ "reason": reason, "timestampMs": unix_now_ms() }),
+        );
     }
 
     pub fn snapshot(&self, db: &WiseDb) -> ComputerUseGatewayStatus {
@@ -164,6 +245,9 @@ impl ComputerUseGatewayState {
                 shutdown_tx: Some(tx),
             });
         }
+
+        // Install global macOS Double-Esc emergency stop & physical user input override monitors.
+        self.ensure_global_guards_installed(app);
 
         tauri::async_runtime::spawn(async move {
             let server = axum::serve(listener, router).with_graceful_shutdown(async move {
@@ -412,7 +496,7 @@ async fn handle_tool_call(
             .unwrap_or(false),
         _ => false,
     };
-    let execute = execute_tool(&db, tool_name, args, header_session);
+    let execute = execute_tool(app, &db, &gateway_state, tool_name, args, header_session);
     if is_mutating_call {
         match gateway_state.control.run(execute).await {
             Ok(result) => result,
@@ -424,7 +508,9 @@ async fn handle_tool_call(
 }
 
 async fn execute_tool(
+    app: &AppHandle,
     db: &WiseDb,
+    gateway_state: &ComputerUseGatewayState,
     tool_name: &str,
     args: Value,
     header_session: Option<String>,
@@ -436,8 +522,17 @@ async fn execute_tool(
                 if req.session.is_none() {
                     req.session = header_session;
                 }
+                let is_readonly_win = req
+                    .action
+                    .as_deref()
+                    .map(|a| a.eq_ignore_ascii_case("list_windows") || a.eq_ignore_ascii_case("list_apps"))
+                    .unwrap_or(true);
                 if let Err(err) = guard_protected_app(&config, req.app.as_deref(), req.bundle_id.as_deref()) {
                     Err(err)
+                } else if !is_readonly_win
+                    && skydive::guard_private_scope_request(&config, req.app.as_deref(), req.bundle_id.as_deref(), req.pid).is_err()
+                {
+                    skydive::guard_private_scope_request(&config, req.app.as_deref(), req.bundle_id.as_deref(), req.pid).map(|_| Value::Null)
                 } else {
                     desktop_windows(&req).await
                 }
@@ -449,7 +544,56 @@ async fn execute_tool(
                 if req.session.is_none() {
                     req.session = header_session;
                 }
-                desktop_inspect(&config, &req).await
+                if let Err(err) = skydive::guard_private_scope_request(&config, req.app.as_deref(), None, req.pid) {
+                    Err(err)
+                } else {
+                    if config.skydive_enabled {
+                        gateway_state.skydive.begin_activity(
+                            SkydivePhase::Observing,
+                            req.app.clone(),
+                            req.window_title.clone(),
+                            req.pid,
+                            req.window_id,
+                            Some("正在读取窗口结构…".to_string()),
+                            0,
+                            0,
+                        );
+                        gateway_state.skydive.emit_state(app, &config, gateway_state.is_paused());
+                    }
+                    let started = std::time::Instant::now();
+                    let res = desktop_inspect(&config, &req).await;
+                    if config.skydive_enabled {
+                        if let Ok(ref val) = res {
+                            let pid = val.get("pid").and_then(Value::as_i64).or(req.pid);
+                            let wid = val.get("windowId").or_else(|| val.get("window_id")).and_then(Value::as_i64).or(req.window_id);
+                            if let (Some(p), Some(w)) = (pid, wid) {
+                                if let Some((wx, wy, ww, wh)) = skydive_overlay::query_window_screen_bounds(p, w) {
+                                    let badge = skydive::badge_for_window(
+                                        config.skydive_execution_mode,
+                                        req.app.as_deref(),
+                                        config.skydive_private_scope_app.as_deref(),
+                                    );
+                                    skydive_overlay::highlight_window_rect(wx, wy, ww, wh, SkydiveVisualStyle::Observing, &badge, 1800);
+                                }
+                            }
+                        }
+                        gateway_state.skydive.push_event(SkydiveActionEvent {
+                            id: uuid::Uuid::new_v4().simple().to_string(),
+                            timestamp_ms: unix_now_ms(),
+                            verb: "inspect".to_string(),
+                            label: format!("观察「{}」", req.app.as_deref().unwrap_or("窗口")),
+                            app: req.app.clone(),
+                            route_tier: "AX".to_string(),
+                            status: if res.is_ok() { "ok" } else { "error" }.to_string(),
+                            duration_ms: Some(started.elapsed().as_millis() as u64),
+                            x: None,
+                            y: None,
+                        });
+                        gateway_state.skydive.finish_activity(gateway_state.is_paused());
+                        gateway_state.skydive.emit_state(app, &config, gateway_state.is_paused());
+                    }
+                    res
+                }
             }
             Err(e) => Err(format!("desktop_inspect 参数无效：{e}")),
         },
@@ -458,22 +602,301 @@ async fn execute_tool(
                 if req.session.is_none() {
                     req.session = header_session;
                 }
-                execute_act_batch(db, &config, req)
-                    .await
-                    .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
+                let app_hint_owned: Option<String> = req
+                    .app
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(str::to_string)
+                    .or_else(|| {
+                        let b = req.app_bundle_id.trim();
+                        if b.is_empty() { None } else { Some(b.to_string()) }
+                    });
+                let app_hint = app_hint_owned.as_deref();
+                if let Err(err) = skydive::guard_private_scope_request(
+                    &config,
+                    req.app.as_deref(),
+                    if req.app_bundle_id.trim().is_empty() { None } else { Some(req.app_bundle_id.as_str()) },
+                    req.pid,
+                ) {
+                    Err(err)
+                } else {
+                    if config.skydive_enabled {
+                        let _ = crate::computer_use::skydive_window::ensure_and_show_companion(app, false);
+                    }
+                    // Pre-resolve target window when interactive safety is active so `elementToken`-only
+                    // clicks are resolved to their real button labels before popping the confirmation card.
+                    let pre_resolved_win = if config.skydive_execution_mode != SkydiveExecutionMode::DryRun
+                        && config.safety_guard_enabled
+                        && config.skydive_interactive_safety
+                        && !req.confirm_high_risk
+                    {
+                        resolve_target_window(
+                            req.pid,
+                            req.window_id,
+                            app_hint,
+                            req.window.as_deref(),
+                            false,
+                            req.session.as_deref(),
+                        )
+                        .await
+                        .ok()
+                    } else {
+                        None
+                    };
+                    // Interactive high-risk confirmation gate (Freefall / Skydive safety card).
+                    // Skipped in Dry-Run mode so users can safely preview which steps are flagged as high-risk.
+                    let mut interactive_denied: Option<String> = None;
+                    if config.skydive_execution_mode != SkydiveExecutionMode::DryRun
+                        && config.safety_guard_enabled
+                        && config.skydive_interactive_safety
+                        && !req.confirm_high_risk
+                    {
+                        for (idx, step) in req.steps.iter().enumerate() {
+                            let resolved_anchor_name = pre_resolved_win
+                                .and_then(|(p, w)| {
+                                    extract_step_element_token(step).and_then(|tok| {
+                                        lookup_element_anchor(req.session.as_deref(), p, w, tok)
+                                    })
+                                })
+                                .and_then(|a| a.name);
+                            if let Some(reason) = skydive::detect_interactive_high_risk_with_anchor(
+                                step,
+                                resolved_anchor_name.as_deref(),
+                            ) {
+                                let (_, _, raw_label, _, _) = skydive::describe_step_visual(step);
+                                let label = resolved_anchor_name
+                                    .as_deref()
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                    .map(|n| format!("操作「{n}」"))
+                                    .unwrap_or(raw_label);
+                                let (confirm_pid, confirm_wid) = pre_resolved_win
+                                    .map(|(p, w)| (Some(p), Some(w)))
+                                    .unwrap_or((req.pid, req.window_id));
+                                let confirm_res = skydive::request_interactive_confirmation(
+                                    app,
+                                    &gateway_state.skydive,
+                                    &config,
+                                    app_hint.map(str::to_string),
+                                    req.window.clone(),
+                                    confirm_pid,
+                                    confirm_wid,
+                                    idx,
+                                    label,
+                                    reason.clone(),
+                                )
+                                .await;
+                                match confirm_res {
+                                    Ok(true) => {
+                                        req.confirm_high_risk = true;
+                                        break;
+                                    }
+                                    Err(interrupted_err) => {
+                                        interactive_denied = Some(interrupted_err);
+                                        break;
+                                    }
+                                    Ok(false) => {
+                                        gateway_state.skydive.push_event(SkydiveActionEvent {
+                                            id: uuid::Uuid::new_v4().simple().to_string(),
+                                            timestamp_ms: unix_now_ms(),
+                                            verb: "safety_denied".to_string(),
+                                            label: format!("已拦截：{reason}"),
+                                            app: app_hint.map(str::to_string),
+                                            route_tier: "GUARD".to_string(),
+                                            status: "denied".to_string(),
+                                            duration_ms: Some(0),
+                                            x: None,
+                                            y: None,
+                                        });
+                                        gateway_state.skydive.emit_state(app, &config, gateway_state.is_paused());
+                                        interactive_denied = Some(format!(
+                                            "[SAFETY_GUARD_USER_DENIED] 用户在 Skydive 安全确认卡片中拦截了高风险操作：{reason}"
+                                        ));
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if let Some(denied_err) = interactive_denied {
+                        Err(denied_err)
+                    } else if config.skydive_execution_mode == SkydiveExecutionMode::DryRun {
+                        if let Err(err) = guard_batch_safety(&config, &req) {
+                            Err(err)
+                        } else {
+                            match resolve_target_window(
+                                req.pid,
+                                req.window_id,
+                                app_hint,
+                                req.window.as_deref(),
+                                false,
+                                req.session.as_deref(),
+                            )
+                            .await
+                            {
+                                Ok(win) => {
+                                    if let Err(err) = skydive::guard_private_scope_pid(&config, win.0) {
+                                        Err(err)
+                                    } else {
+                                        skydive::execute_dry_run_batch(
+                                            app,
+                                            &gateway_state.skydive,
+                                            &config,
+                                            &req,
+                                            win,
+                                        )
+                                        .await
+                                        .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
+                                    }
+                                }
+                                Err(e) => Err(e),
+                            }
+                        }
+                    } else {
+                        let mut effective_config = config.clone();
+                        let _override_guard = if config.skydive_execution_mode == SkydiveExecutionMode::Drive {
+                            effective_config.allow_foreground_fallback = true;
+                            if config.skydive_user_override_on_input {
+                                skydive_overlay::set_user_override_armed(true);
+                            }
+                            Some(UserOverrideArmGuard)
+                        } else {
+                            None
+                        };
+
+                        // Pacing delay for Skydive Drive/Deliberate visual legibility.
+                        let pace_ms = config.skydive_action_speed.step_delay_ms();
+                        if pace_ms > 0 && req.delay_ms.is_none() && req.steps.len() > 1 {
+                            req.delay_ms = Some(pace_ms);
+                        }
+
+                        let live_observer = if config.skydive_enabled {
+                            Some(LiveStepObserver {
+                                app: app.clone(),
+                                runtime: gateway_state.skydive.clone(),
+                                config: effective_config.clone(),
+                                app_name: app_hint.map(str::to_string),
+                                window_title: req.window.clone(),
+                                session: req.session.clone(),
+                                total_steps: req.steps.len(),
+                            })
+                        } else {
+                            None
+                        };
+
+                        let started = std::time::Instant::now();
+                        let batch_res = skydive::with_live_step_observer(
+                            live_observer,
+                            execute_act_batch(db, &effective_config, req),
+                        )
+                        .await;
+
+                        if config.skydive_enabled {
+                            let elapsed = started.elapsed().as_millis() as u64;
+                            match &batch_res {
+                                Ok(report) => {
+                                    if let (Some(pid), Some(wid)) = (report.resolved_pid, report.resolved_window_id) {
+                                        if let Some((wx, wy, ww, wh)) = skydive_overlay::query_window_screen_bounds(pid, wid) {
+                                            let finish_style = if report.ok {
+                                                SkydiveVisualStyle::Success
+                                            } else {
+                                                SkydiveVisualStyle::Danger
+                                            };
+                                            let finish_badge = if report.ok {
+                                                format!("Skydive · 已完成 ({}/{})", report.completed_steps, report.total_steps)
+                                            } else {
+                                                "Skydive · 动作未全部完成".to_string()
+                                            };
+                                            skydive_overlay::highlight_window_rect(wx, wy, ww, wh, finish_style, &finish_badge, 950);
+                                        }
+                                    }
+                                }
+                                Err(err) => {
+                                    gateway_state.skydive.push_event(SkydiveActionEvent {
+                                        id: uuid::Uuid::new_v4().simple().to_string(),
+                                        timestamp_ms: unix_now_ms(),
+                                        verb: "batch_error".to_string(),
+                                        label: err.chars().take(64).collect(),
+                                        app: app_hint.map(str::to_string),
+                                        route_tier: "ERROR".to_string(),
+                                        status: "error".to_string(),
+                                        duration_ms: Some(elapsed),
+                                        x: None,
+                                        y: None,
+                                    });
+                                }
+                            }
+                            gateway_state.skydive.finish_activity(gateway_state.is_paused());
+                            gateway_state.skydive.emit_state(app, &config, gateway_state.is_paused());
+                        }
+
+                        batch_res.and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string()))
+                    }
+                }
             }
             Err(e) => Err(format!("desktop_act_batch 参数无效：{e}")),
         },
-        "desktop_run_workflow" => match serde_json::from_value::<super::workflow::Workflow>(args) {
-            Ok(flow) => super::workflow::run(db, &config, flow, header_session.as_deref(), || super::control::check().is_err()).await,
+        "desktop_run_workflow" => {
+            let stage_total = args
+                .get("stages")
+                .and_then(Value::as_array)
+                .map(|a| a.len())
+                .unwrap_or(1);
+            match serde_json::from_value::<super::workflow::Workflow>(args) {
+                Ok(flow) => {
+                    if config.skydive_enabled {
+                    let _ = crate::computer_use::skydive_window::ensure_and_show_companion(app, false);
+                    gateway_state.skydive.begin_activity(
+                        SkydivePhase::Acting,
+                        Some("跨窗口工作流".to_string()),
+                        None,
+                        None,
+                        None,
+                        Some(format!("正在执行 {stage_total} 阶段跨窗口工作流…")),
+                        1,
+                        stage_total,
+                    );
+                    gateway_state.skydive.emit_state(app, &config, gateway_state.is_paused());
+                }
+                let started = std::time::Instant::now();
+                let res = super::workflow::run(db, &config, flow, header_session.as_deref(), || super::control::check().is_err()).await;
+                if config.skydive_enabled {
+                    gateway_state.skydive.push_event(SkydiveActionEvent {
+                        id: uuid::Uuid::new_v4().simple().to_string(),
+                        timestamp_ms: unix_now_ms(),
+                        verb: "workflow".to_string(),
+                        label: format!("跨窗口工作流（{stage_total} 阶段）"),
+                        app: Some("跨窗口工作流".to_string()),
+                        route_tier: "WORKFLOW".to_string(),
+                        status: if res.is_ok() { "ok" } else { "error" }.to_string(),
+                        duration_ms: Some(started.elapsed().as_millis() as u64),
+                        x: None,
+                        y: None,
+                    });
+                    gateway_state.skydive.finish_activity(gateway_state.is_paused());
+                    gateway_state.skydive.emit_state(app, &config, gateway_state.is_paused());
+                }
+                res
+            }
             Err(e) => Err(format!("desktop_run_workflow 参数无效：{e}")),
+        }
         },
         "desktop_run_script" => match serde_json::from_value::<RunScriptRequest>(args) {
             Ok(mut req) => {
                 if req.session.is_none() {
                     req.session = header_session;
                 }
-                desktop_run_script(db, &config, &req).await
+                if let Err(err) = skydive::guard_private_scope_request(
+                    &config,
+                    req.app.as_deref(),
+                    if req.app_bundle_id.trim().is_empty() { None } else { Some(req.app_bundle_id.as_str()) },
+                    req.pid,
+                ) {
+                    Err(err)
+                } else {
+                    desktop_run_script(db, &config, &req).await
+                }
             }
             Err(e) => Err(format!("desktop_run_script 参数无效：{e}")),
         },
@@ -482,7 +905,11 @@ async fn execute_tool(
                 if req.session.is_none() {
                     req.session = header_session;
                 }
-                desktop_zoom(&req).await
+                if let Err(err) = skydive::guard_private_scope_request(&config, req.app.as_deref(), None, req.pid) {
+                    Err(err)
+                } else {
+                    desktop_zoom(&req).await
+                }
             }
             Err(e) => Err(format!("desktop_zoom 参数无效：{e}")),
         },
@@ -500,16 +927,26 @@ async fn execute_tool(
                 if req.session.is_none() {
                     req.session = header_session;
                 }
-                desktop_verify(&req).await
+                if let Err(err) = skydive::guard_private_scope_request(&config, req.app.as_deref(), None, req.pid) {
+                    Err(err)
+                } else {
+                    desktop_verify(&req).await
+                }
             }
             Err(e) => Err(format!("desktop_verify 参数无效：{e}")),
         },
         "desktop_locate_many" => {
-            match serde_json::from_value(args) {
-                Ok(request) => super::executor::desktop_locate_many(
-                    &config, &request, header_session.as_deref()
-                ).await,
-                Err(e) => Err(format!("批量定位参数错误：{e}")),
+            let req_app = args.get("app").and_then(Value::as_str);
+            let req_pid = args.get("pid").and_then(Value::as_i64);
+            if let Err(err) = skydive::guard_private_scope_request(&config, req_app, None, req_pid) {
+                Err(err)
+            } else {
+                match serde_json::from_value(args) {
+                    Ok(request) => super::executor::desktop_locate_many(
+                        &config, &request, header_session.as_deref()
+                    ).await,
+                    Err(e) => Err(format!("批量定位参数错误：{e}")),
+                }
             }
         }
         "desktop_locate_visual" => {
@@ -525,7 +962,7 @@ async fn execute_tool(
                         .get("windowId")
                         .or_else(|| args.get("window_id"))
                         .and_then(Value::as_i64);
-                    let app = args.get("app").and_then(Value::as_str);
+                    let app_hint = args.get("app").and_then(Value::as_str);
                     let window_title = args
                         .get("windowTitle")
                         .or_else(|| args.get("window_title"))
@@ -534,21 +971,81 @@ async fn execute_tool(
                         .get("nth")
                         .and_then(Value::as_u64)
                         .map(|n| n as usize);
-                    locate_visual_in_window(
-                        &config,
-                        pid,
-                        window_id,
-                        app,
-                        window_title,
-                        t,
-                        nth,
-                        header_session.as_deref(),
-                        args.get("includeScreenshot")
-                            .or_else(|| args.get("include_screenshot"))
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false),
-                    )
-                    .await
+                    if let Err(err) = skydive::guard_private_scope_request(&config, app_hint, None, pid) {
+                        Err(err)
+                    } else {
+                        let res = locate_visual_in_window(
+                            &config,
+                            pid,
+                            window_id,
+                            app_hint,
+                            window_title,
+                            t,
+                            nth,
+                            header_session.as_deref(),
+                            args.get("includeScreenshot")
+                                .or_else(|| args.get("include_screenshot"))
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false),
+                        )
+                        .await;
+                        if config.skydive_enabled {
+                            if let Ok(ref val) = res {
+                                let res_pid = val.get("pid").and_then(Value::as_i64).or(pid);
+                                let res_wid = val
+                                    .get("windowId")
+                                    .or_else(|| val.get("window_id"))
+                                    .and_then(Value::as_i64)
+                                    .or(window_id);
+                                if let (Some(p), Some(w), Some(x), Some(y)) = (
+                                    res_pid,
+                                    res_wid,
+                                    val.get("x").and_then(Value::as_f64),
+                                    val.get("y").and_then(Value::as_f64),
+                                ) {
+                                    let dummy_step = super::executor::BatchStep::Click {
+                                        element_token: None,
+                                        role: None,
+                                        name: Some(t.to_string()),
+                                        nth: None,
+                                        x: Some(x.round() as i64),
+                                        y: Some(y.round() as i64),
+                                        from_zoom: false,
+                                        capture_id: None,
+                                        button: None,
+                                        clicks: None,
+                                        ax_action: None,
+                                        modifiers: vec![],
+                                        delivery_mode: None,
+                                        fallback_visual_target: None,
+                                        timeout_ms: None,
+                                        expect_change: false,
+                                    };
+                                    let bounds = skydive_overlay::query_window_screen_bounds(p, w);
+                                    let proj = super::executor::project_step_visual_target(
+                                        header_session.as_deref(),
+                                        p,
+                                        w,
+                                        &dummy_step,
+                                        bounds,
+                                    );
+                                    if let Some((sx, sy)) = proj.screen_pt {
+                                        skydive_overlay::show_action_indicator(
+                                            sx,
+                                            sy,
+                                            None,
+                                            None,
+                                            skydive_overlay::SkydiveActionKind::Inspect,
+                                            SkydiveVisualStyle::Observing,
+                                            &format!("视觉锁定「{t}」"),
+                                            1600,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        res
+                    }
                 }
                 None => Err("desktop_locate_visual 缺少 target 描述".to_string()),
             }
@@ -621,6 +1118,10 @@ async fn execute_tool(
                 (_, None) => Err("缺少 instructionsMarkdown".to_string()),
             }
         }
+        "desktop_annotate" => match serde_json::from_value::<AnnotateRequest>(args) {
+            Ok(req) => skydive::handle_desktop_annotate(app, &gateway_state.skydive, &config, req),
+            Err(e) => Err(format!("desktop_annotate 参数无效：{e}")),
+        },
         other => return Err((-32602, format!("未知工具：{other}"))),
     };
 
@@ -992,6 +1493,40 @@ pub fn mcp_tool_definitions_with_options(include_visual_grounding: bool) -> Valu
                 }
             }
         }),
+        json!({
+            "name": "desktop_annotate",
+            "description": "Skydive On-Screen Annotations. Draw non-blocking spotlight circles, highlight rectangles, pointing arrows, or instructional callout cards directly over macOS windows (invisible to screen capture) to guide the user visually, or clear them.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["draw", "clear"], "default": "draw" },
+                    "pid": { "type": "integer", "description": "Optional target process PID for window-relative coordinates." },
+                    "windowId": { "type": "integer", "description": "Optional target window ID for window-relative coordinates." },
+                    "annotations": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": ["x", "y"],
+                            "properties": {
+                                "id": { "type": "string" },
+                                "shape": { "type": "string", "enum": ["circle", "rect", "arrow", "callout"] },
+                                "x": { "type": "number" },
+                                "y": { "type": "number" },
+                                "width": { "type": "number" },
+                                "height": { "type": "number" },
+                                "toX": { "type": "number" },
+                                "toY": { "type": "number" },
+                                "color": { "type": "string", "enum": ["orange", "cyan", "violet", "amber", "red", "green"] },
+                                "title": { "type": "string" },
+                                "body": { "type": "string" },
+                                "ttlMs": { "type": "integer" },
+                                "spotlight": { "type": "boolean", "description": "When true, gently dims the rest of the screen with a cutout around this annotation." }
+                            }
+                        }
+                    }
+                }
+            }
+        }),
     ]);
     Value::Array(tools)
 }
@@ -1023,6 +1558,7 @@ mod tests {
                 "desktop_locate_many",
                 "desktop_list_skills",
                 "desktop_record_skill",
+                "desktop_annotate",
             ]
         );
 

@@ -10,6 +10,78 @@ import type { ClaudeMcpItem, ClaudeMcpStatusResponse } from "../types";
 
 export type ComputerUseMode = "hybrid" | "cua_only";
 export type GroundingProvider = "disabled" | "openai_compat" | "anthropic";
+export type SkydiveExecutionMode = "background" | "drive" | "dry_run";
+export type SkydiveActionSpeed = "instant" | "normal" | "deliberate";
+export type SkydivePhase =
+  | "idle"
+  | "observing"
+  | "acting"
+  | "dry_run"
+  | "awaiting_confirmation"
+  | "paused"
+  | "emergency_stopped";
+
+export interface SkydiveActionEvent {
+  id: string;
+  timestampMs: number;
+  verb: string;
+  label: string;
+  app: string | null;
+  routeTier: string;
+  status: string;
+  durationMs: number | null;
+  x: number | null;
+  y: number | null;
+}
+
+export interface SkydiveConfirmationPrompt {
+  id: string;
+  app: string | null;
+  windowTitle: string | null;
+  stepIndex: number;
+  actionSummary: string;
+  reason: string;
+  createdAtMs: number;
+  expiresAtMs: number;
+}
+
+export interface SkydiveRuntimeSnapshot {
+  phase: SkydivePhase;
+  executionMode: SkydiveExecutionMode;
+  actionSpeed: SkydiveActionSpeed;
+  privateScopeApp: string | null;
+  activeApp: string | null;
+  activeWindowTitle: string | null;
+  activePid: number | null;
+  activeWindowId: number | null;
+  currentActionLabel: string | null;
+  stepIndex: number;
+  stepTotal: number;
+  recentEvents: SkydiveActionEvent[];
+  pendingConfirmation: SkydiveConfirmationPrompt | null;
+  emergencyStopCount: number;
+  lastEmergencyStopMs: number | null;
+  companionVisible: boolean;
+  paused: boolean;
+}
+
+export const SKYDIVE_STATE_EVENT = "computer-use-skydive-state";
+export const SKYDIVE_EMERGENCY_STOP_EVENT = "computer-use-emergency-stop";
+export const COMPUTER_USE_CONFIG_CHANGED_EVENT = "computer-use-config-changed";
+
+export function parseComputerUseConfig(payload: unknown): ComputerUseConfig | null {
+  if (!payload || typeof payload !== "object") return null;
+  const raw = payload as Partial<ComputerUseConfig>;
+  if (typeof raw.mode !== "string") return null;
+  return {
+    ...DEFAULT_COMPUTER_USE_CONFIG,
+    ...raw,
+    grounding: {
+      ...DEFAULT_COMPUTER_USE_CONFIG.grounding,
+      ...(raw.grounding && typeof raw.grounding === "object" ? raw.grounding : {}),
+    },
+  };
+}
 
 export interface VisualGroundingConfig {
   userConfigured?: boolean;
@@ -33,6 +105,13 @@ export interface ComputerUseConfig {
   allowForegroundFallback: boolean;
   safetyGuardEnabled: boolean;
   protectedApps: string[];
+  skydiveEnabled: boolean;
+  skydiveExecutionMode: SkydiveExecutionMode;
+  skydiveActionSpeed: SkydiveActionSpeed;
+  skydiveInteractiveSafety: boolean;
+  skydiveDoubleEscStop: boolean;
+  skydiveUserOverrideOnInput: boolean;
+  skydivePrivateScopeApp: string | null;
   grounding: VisualGroundingConfig;
 }
 
@@ -102,6 +181,13 @@ export const DEFAULT_COMPUTER_USE_CONFIG: ComputerUseConfig = {
   allowForegroundFallback: false,
   safetyGuardEnabled: true,
   protectedApps: [],
+  skydiveEnabled: true,
+  skydiveExecutionMode: "background",
+  skydiveActionSpeed: "normal",
+  skydiveInteractiveSafety: true,
+  skydiveDoubleEscStop: true,
+  skydiveUserOverrideOnInput: true,
+  skydivePrivateScopeApp: null,
   grounding: {
     provider: "disabled",
     baseUrl: "",
@@ -366,4 +452,121 @@ export async function registerHybridComputerUseMcp(url: string, authToken: strin
     headers: [`Authorization: Bearer ${authToken.trim()}`],
     envPairs: null,
   });
+}
+
+export const DEFAULT_SKYDIVE_SNAPSHOT: SkydiveRuntimeSnapshot = {
+  phase: "idle",
+  executionMode: "background",
+  actionSpeed: "normal",
+  privateScopeApp: null,
+  activeApp: null,
+  activeWindowTitle: null,
+  activePid: null,
+  activeWindowId: null,
+  currentActionLabel: null,
+  stepIndex: 0,
+  stepTotal: 0,
+  recentEvents: [],
+  pendingConfirmation: null,
+  emergencyStopCount: 0,
+  lastEmergencyStopMs: null,
+  companionVisible: false,
+  paused: false,
+};
+
+export function parseSkydiveSnapshot(payload: unknown): SkydiveRuntimeSnapshot | null {
+  if (!payload || typeof payload !== "object") return null;
+  const raw = payload as Partial<SkydiveRuntimeSnapshot>;
+  if (typeof raw.phase !== "string") return null;
+  return {
+    ...DEFAULT_SKYDIVE_SNAPSHOT,
+    ...raw,
+    recentEvents: Array.isArray(raw.recentEvents) ? raw.recentEvents : [],
+    pendingConfirmation:
+      raw.pendingConfirmation && typeof raw.pendingConfirmation === "object"
+        ? raw.pendingConfirmation
+        : null,
+  };
+}
+
+export async function getSkydiveSnapshot(): Promise<SkydiveRuntimeSnapshot> {
+  if (!isTauri()) return DEFAULT_SKYDIVE_SNAPSHOT;
+  const raw = await invoke<unknown>("computer_use_skydive_snapshot");
+  return parseSkydiveSnapshot(raw) ?? DEFAULT_SKYDIVE_SNAPSHOT;
+}
+
+export async function showSkydiveCompanion(focus = false): Promise<void> {
+  if (!isTauri()) return;
+  return invoke("computer_use_skydive_show_companion", { focus });
+}
+
+export async function hideSkydiveCompanion(): Promise<void> {
+  if (!isTauri()) return;
+  return invoke("computer_use_skydive_hide_companion");
+}
+
+export async function setSkydiveCompanionHeight(height: number): Promise<void> {
+  if (!isTauri()) return;
+  return invoke("computer_use_skydive_set_companion_height", { height });
+}
+
+export async function saveSkydiveCompanionPosition(x: number, y: number): Promise<void> {
+  if (!isTauri()) return;
+  return invoke("computer_use_skydive_save_companion_position", { x, y });
+}
+
+export async function resolveSkydiveConfirmation(
+  confirmationId: string,
+  approved: boolean,
+): Promise<boolean> {
+  if (!isTauri()) return false;
+  return invoke<boolean>("computer_use_skydive_resolve_confirmation", {
+    confirmationId,
+    approved,
+  });
+}
+
+export async function triggerSkydiveEmergencyStop(reason?: string): Promise<void> {
+  if (!isTauri()) return;
+  return invoke("computer_use_skydive_emergency_stop", { reason: reason ?? null });
+}
+
+export async function clearSkydiveEvents(): Promise<void> {
+  if (!isTauri()) return;
+  return invoke("computer_use_skydive_clear_events");
+}
+
+export async function clearSkydiveAnnotations(): Promise<void> {
+  if (!isTauri()) return;
+  return invoke("computer_use_skydive_clear_annotations");
+}
+
+export async function runSkydiveVisualDemo(): Promise<void> {
+  if (!isTauri()) return;
+  return invoke("computer_use_skydive_run_demo");
+}
+
+export interface RunningDesktopApp {
+  name: string;
+  bundleId: string;
+  pid: number;
+}
+
+export async function listSkydiveRunningApps(): Promise<RunningDesktopApp[]> {
+  if (!isTauri()) return [];
+  return invoke<RunningDesktopApp[]>("computer_use_skydive_list_running_apps");
+}
+
+export async function resetSkydiveCompanionPosition(): Promise<void> {
+  if (!isTauri()) return;
+  return invoke("computer_use_skydive_reset_position");
+}
+
+export async function pingSkydiveScreenPoint(
+  x: number,
+  y: number,
+  label?: string | null,
+): Promise<void> {
+  if (!isTauri()) return;
+  return invoke("computer_use_skydive_ping_point", { x, y, label: label ?? null });
 }

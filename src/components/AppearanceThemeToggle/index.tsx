@@ -1,12 +1,39 @@
 import { useState } from "react";
-import { Dropdown } from "antd";
+import { Dropdown, type MenuProps } from "antd";
 import { HoverHint } from "../shared/HoverHint";
-import { WISE_THEME_MODES, WISE_THEME_MODE_LABELS, isWiseThemeMode } from "../../constants/appTheme";
-import { setAppThemeMode, toggleAppTheme, useAppTheme } from "../../stores/appThemeStore";
+import {
+  WISE_THEME_MODES,
+  WISE_THEME_MODE_LABELS,
+  WISE_THEME_SKINS,
+  WISE_THEME_SKIN_META,
+  isWiseThemeMode,
+  isWiseThemeSkin,
+  type WiseThemeSkin,
+} from "../../constants/appTheme";
+import { setAppThemeMode, setAppThemeSkin, toggleAppTheme, useAppTheme } from "../../stores/appThemeStore";
 
 /**
- * 顶栏外观切换。沿用顶栏既有约定：左键直接切浅/深，右键选具体模式（含跟随系统）。
+ * 顶栏外观切换。沿用顶栏既有约定：左键直接切浅/深，右键选明暗模式或四季电影皮肤。
  */
+
+export function ThemeSkinMenuLabel({ skin, dark }: { skin: WiseThemeSkin; dark: boolean }) {
+  const meta = WISE_THEME_SKIN_META[skin];
+  const swatches = dark ? meta.darkSwatches : meta.swatches;
+  return (
+    <span className="wise-theme-skin-menu-item">
+      <span className="wise-theme-skin-dots" aria-hidden="true">
+        {swatches.map((color, index) => (
+          <span
+            key={`${skin}-${index}`}
+            className="wise-theme-skin-dot"
+            style={{ backgroundColor: color }}
+          />
+        ))}
+      </span>
+      <span>{meta.label}</span>
+    </span>
+  );
+}
 
 export function IconSun() {
   return (
@@ -39,13 +66,36 @@ function IconMoon() {
 }
 
 export function AppearanceThemeToggle() {
-  const { mode, dark } = useAppTheme();
+  const { mode, skin, dark } = useAppTheme();
   const [menuOpen, setMenuOpen] = useState(false);
 
+  const skinSuffix = skin === "default" ? "" : ` / ${WISE_THEME_SKIN_META[skin].shortLabel}`;
   const hint =
     mode === "system"
-      ? `外观：跟随系统（当前${dark ? "深色" : "浅色"}）· 左键切换 · 右键选择`
-      : `外观：${WISE_THEME_MODE_LABELS[mode]} · 左键切换 · 右键选择`;
+      ? `外观：跟随系统（当前${dark ? "深色" : "浅色"}）${skinSuffix} · 左键切浅深 · 右键选皮肤`
+      : `外观：${WISE_THEME_MODE_LABELS[mode]}${skinSuffix} · 左键切浅深 · 右键选皮肤`;
+
+  const menuItems: MenuProps["items"] = [
+    {
+      type: "group",
+      key: "mode-group",
+      label: "明暗模式",
+      children: WISE_THEME_MODES.map((value) => ({
+        key: `mode:${value}`,
+        label: WISE_THEME_MODE_LABELS[value],
+      })),
+    },
+    { type: "divider" },
+    {
+      type: "group",
+      key: "skin-group",
+      label: "电影皮肤",
+      children: WISE_THEME_SKINS.map((value) => ({
+        key: `skin:${value}`,
+        label: <ThemeSkinMenuLabel skin={value} dark={dark} />,
+      })),
+    },
+  ];
 
   return (
     <Dropdown
@@ -54,13 +104,16 @@ export function AppearanceThemeToggle() {
       open={menuOpen}
       onOpenChange={setMenuOpen}
       menu={{
-        selectedKeys: [mode],
-        items: WISE_THEME_MODES.map((value) => ({
-          key: value,
-          label: WISE_THEME_MODE_LABELS[value],
-        })),
+        selectedKeys: [`mode:${mode}`, `skin:${skin}`],
+        items: menuItems,
         onClick: ({ key }) => {
-          if (isWiseThemeMode(key)) setAppThemeMode(key);
+          if (key.startsWith("mode:")) {
+            const nextMode = key.slice(5);
+            if (isWiseThemeMode(nextMode)) setAppThemeMode(nextMode);
+          } else if (key.startsWith("skin:")) {
+            const nextSkin = key.slice(5);
+            if (isWiseThemeSkin(nextSkin)) setAppThemeSkin(nextSkin);
+          }
           setMenuOpen(false);
         },
       }}

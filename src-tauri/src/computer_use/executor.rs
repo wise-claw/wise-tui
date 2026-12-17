@@ -474,6 +474,129 @@ pub fn remember_snapshot_element_anchors(
     count
 }
 
+#[derive(Debug, Clone, Default)]
+pub(super) struct ProjectedStepVisual {
+    pub screen_pt: Option<(f64, f64)>,
+    pub screen_from: Option<(f64, f64)>,
+    pub resolved_label: Option<String>,
+}
+
+/// Projects screenshot-pixel / zoom-crop / `ElementAnchor` coordinates into exact macOS logical
+/// screen coordinates so the Skydive overlay pointer & ripples land pixel-exact on Retina displays.
+pub(super) fn project_step_visual_target(
+    session: Option<&str>,
+    pid: i64,
+    window_id: i64,
+    step: &BatchStep,
+    window_bounds: Option<(f64, f64, f64, f64)>,
+) -> ProjectedStepVisual {
+    let (capture_size, zoom, anchor) = {
+        let mut cache = window_cache();
+        let state = cache.get(&(effective_session(session), pid, window_id));
+        let cs = state.as_ref().and_then(|s| s.capture_size);
+        let zm = state.as_ref().and_then(|s| s.zoom);
+        let anc = extract_step_element_token(step)
+            .and_then(|tok| state.as_ref().and_then(|s| s.anchors.get(tok).cloned()));
+        (cs, zm, anc)
+    };
+
+    let to_screen = |px: f64, py: f64, from_zoom: bool| -> (f64, f64) {
+        let (img_x, img_y) = if from_zoom {
+            if let Some(z) = zoom {
+                if let Ok((zx, zy)) = z.project(px.round() as i64, py.round() as i64) {
+                    (zx as f64, zy as f64)
+                } else {
+                    (px, py)
+                }
+            } else {
+                (px, py)
+            }
+        } else {
+            (px, py)
+        };
+        let (lx, ly) = if let Some(cs) = capture_size {
+            if cs.image[0] > 0 && cs.image[1] > 0 {
+                (
+                    img_x * cs.logical[0] / f64::from(cs.image[0]),
+                    img_y * cs.logical[1] / f64::from(cs.image[1]),
+                )
+            } else {
+                (img_x, img_y)
+            }
+        } else {
+            (img_x, img_y)
+        };
+        match window_bounds {
+            Some((wx, wy, _, _)) => (wx + lx, wy + ly),
+            None => (lx, ly),
+        }
+    };
+
+    let (raw_pt, raw_from, from_zoom) = match step {
+        BatchStep::Click { x, y, from_zoom, .. }
+        | BatchStep::DoubleClick { x, y, from_zoom, .. }
+        | BatchStep::TripleClick { x, y, from_zoom, .. }
+        | BatchStep::RightClick { x, y, from_zoom, .. }
+        | BatchStep::Type { x, y, from_zoom, .. }
+        | BatchStep::Paste { x, y, from_zoom, .. } => {
+            (x.zip(*y).map(|(a, b)| (a as f64, b as f64)), None, *from_zoom)
+        }
+        BatchStep::Press { x, y, .. }
+        | BatchStep::Hotkey { x, y, .. }
+        | BatchStep::Scroll { x, y, .. } => {
+            (x.zip(*y).map(|(a, b)| (a as f64, b as f64)), None, false)
+        }
+        BatchStep::Drag {
+            from_x,
+            from_y,
+            to_x,
+            to_y,
+            from_zoom,
+            ..
+        } => (Some((*to_x, *to_y)), Some((*from_x, *from_y)), *from_zoom),
+        _ => (None, None, false),
+    };
+
+    let screen_pt = raw_pt
+        .map(|(px, py)| to_screen(px, py, from_zoom))
+        .or_else(|| {
+            anchor.as_ref().and_then(|a| {
+                a.x.zip(a.y).map(|(ax, ay)| {
+                    // ElementAnchor coordinates from AX tree are already window-local logical points.
+                    match window_bounds {
+                        Some((wx, wy, _, _)) => (wx + ax as f64, wy + ay as f64),
+                        None => (ax as f64, ay as f64),
+                    }
+                })
+            })
+        });
+    let screen_from = raw_from.map(|(fx, fy)| to_screen(fx, fy, from_zoom));
+
+    let resolved_label = anchor.and_then(|a| a.name).and_then(|name| {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let verb = match step {
+            BatchStep::Click { .. } => "点击",
+            BatchStep::DoubleClick { .. } => "双击",
+            BatchStep::TripleClick { .. } => "三击",
+            BatchStep::RightClick { .. } => "右键",
+            BatchStep::Type { .. } => "输入到",
+            BatchStep::Paste { .. } => "粘贴到",
+            BatchStep::SetValue { .. } => "设置",
+            _ => return None,
+        };
+        Some(format!("{verb}「{trimmed}」"))
+    });
+
+    ProjectedStepVisual {
+        screen_pt,
+        screen_from,
+        resolved_label,
+    }
+}
+
 pub fn lookup_element_anchor(
     session: Option<&str>,
     pid: i64,
@@ -5058,13 +5181,24 @@ pub async fn execute_act_batch(
         .unwrap_or(config.allow_foreground_fallback);
 
     let mut cursor = 0usize;
+    let mut emitted_outcome_count = 0usize;
+    let flush_live_outcomes = |emitted: &mut usize, outcomes: &[BatchStepOutcome], window: Option<(i64, i64)>| {
+        for outcome in &outcomes[*emitted..] {
+            if let Some(step) = req.steps.get(outcome.index) {
+                super::skydive::notify_live_step_outcome(step, outcome, window);
+            }
+        }
+        *emitted = outcomes.len();
+    };
     while cursor < total_steps {
+        flush_live_outcomes(&mut emitted_outcome_count, &outcomes, resolved_window);
         if let Err(err) = super::control::check() {
             last_error = Some(err);
             break;
         }
         if can_compile_into_run_steps(&req.steps[cursor]) {
             let seg_start = cursor;
+            super::skydive::notify_live_step_start(seg_start, &req.steps[seg_start], resolved_window);
             let expect_change = requires_change(&req.steps[cursor]);
             // type + Return emits two driver steps. Never split that source action.
             let mut emitted = 0;
@@ -5475,6 +5609,7 @@ pub async fn execute_act_batch(
             }
         } else {
             let step = &req.steps[cursor];
+            super::skydive::notify_live_step_start(cursor, step, resolved_window);
             let step_started = Instant::now();
             match step {
                 BatchStep::SetChecked(_) | BatchStep::ScrollTo(_) => {
@@ -5972,9 +6107,11 @@ pub async fn execute_act_batch(
                 }
                 _ => unreachable!(),
             }
+            flush_live_outcomes(&mut emitted_outcome_count, &outcomes, resolved_window);
             cursor += 1;
         }
     }
+    flush_live_outcomes(&mut emitted_outcome_count, &outcomes, resolved_window);
 
     // Restore only if the clipboard still contains our last write.
     super::control::clipboard_cleanup(async {
@@ -7270,5 +7407,50 @@ mod tests {
         assert_eq!(payload["steps"][1]["timeout_ms"], 0);
         assert_eq!(payload["steps"][2]["timeout_ms"], 10000);
         assert!(payload["steps"][3].get("timeout_ms").is_none());
+    }
+
+    #[test]
+    fn project_step_visual_target_scales_retina_pixels_and_resolves_element_anchors() {
+        let sess = Some("proj-test-session");
+        let (pid, wid) = (7711, 8822);
+        {
+            let mut cache = window_cache();
+            let state = cache.get_or_insert((effective_session(sess), pid, wid));
+            state.capture_size = Some(CaptureSize {
+                image: [1280, 800],
+                logical: [640.0, 400.0],
+                native: [1280.0, 800.0],
+            });
+            state.anchors.insert(
+                "s1:7".to_string(),
+                ElementAnchor {
+                    role: Some("button".to_string()),
+                    name: Some("导出报告".to_string()),
+                    x: Some(210),
+                    y: Some(150),
+                },
+            );
+        }
+        let win_bounds = Some((100.0, 50.0, 640.0, 400.0));
+        // 1. Screenshot pixel (640, 400) on 1280x800 image scales to logical (320, 200) -> screen (420, 250)
+        let pixel_click: BatchStep = serde_json::from_value(json!({
+            "action": "click",
+            "x": 640,
+            "y": 400
+        }))
+        .unwrap();
+        let projected_px = project_step_visual_target(sess, pid, wid, &pixel_click, win_bounds);
+        assert_eq!(projected_px.screen_pt, Some((420.0, 250.0)));
+
+        // 2. Token-only click resolves both anchor screen coords (310, 200) and Chinese label.
+        let tok_click: BatchStep = serde_json::from_value(json!({
+            "action": "click",
+            "elementToken": "s1:7"
+        }))
+        .unwrap();
+        let projected_tok = project_step_visual_target(sess, pid, wid, &tok_click, win_bounds);
+        assert_eq!(projected_tok.screen_pt, Some((310.0, 200.0)));
+        assert_eq!(projected_tok.resolved_label.as_deref(), Some("点击「导出报告」"));
+        invalidate_window_cache_for_session(sess);
     }
 }

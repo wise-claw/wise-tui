@@ -2,6 +2,11 @@
 
 use crate::computer_use::gateway::ComputerUseGatewayState;
 use crate::computer_use::mcp_client::warm_cua_mcp_persistent;
+use crate::computer_use::skydive::{
+    self, SkydiveRuntimeSnapshot, COMPUTER_USE_CONFIG_CHANGED_EVENT,
+};
+use crate::computer_use::skydive_overlay::{self, SkydiveVisualStyle};
+use crate::computer_use::skydive_window;
 use crate::computer_use::store::{
     delete_skill, distill_trajectory_to_skill, list_distillation_candidates, list_skills,
     list_trajectories, load_config, save_config, set_skill_status, sync_router_skill_with_config,
@@ -12,7 +17,7 @@ use crate::computer_use::{
 };
 use crate::cua_driver::{ensure_cua_daemon_running, resolve_cua_driver_executable_cached};
 use crate::wise_db::WiseDb;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 
 #[tauri::command]
 pub fn computer_use_get_config(db: State<'_, WiseDb>) -> Result<ComputerUseConfig, String> {
@@ -21,11 +26,18 @@ pub fn computer_use_get_config(db: State<'_, WiseDb>) -> Result<ComputerUseConfi
 
 #[tauri::command]
 pub fn computer_use_save_config(
+    app: AppHandle,
     db: State<'_, WiseDb>,
+    gateway: State<'_, ComputerUseGatewayState>,
     config: ComputerUseConfig,
 ) -> Result<ComputerUseConfig, String> {
     let saved = save_config(&db, config)?;
     let _ = sync_router_skill_with_config(&saved);
+    if !saved.skydive_enabled {
+        skydive_overlay::hide_overlay();
+    }
+    let _ = app.emit(COMPUTER_USE_CONFIG_CHANGED_EVENT, &saved);
+    gateway.skydive.emit_state(&app, &saved, gateway.is_paused());
     Ok(saved)
 }
 
@@ -83,11 +95,23 @@ pub fn computer_use_gateway_stop(
 
 #[tauri::command]
 pub fn computer_use_set_paused(
+    app: AppHandle,
     db: State<'_, WiseDb>,
     gateway: State<'_, ComputerUseGatewayState>,
     paused: bool,
 ) -> Result<ComputerUseGatewayStatus, String> {
+    let was_paused = gateway.is_paused();
     gateway.set_paused(paused);
+    let cfg = load_config(&db).unwrap_or_default();
+    if was_paused && !paused && cfg.skydive_enabled {
+        skydive_overlay::show_banner(
+            "Skydive 已恢复",
+            "桌面操控已重新就绪",
+            SkydiveVisualStyle::Success,
+            1200,
+        );
+    }
+    gateway.skydive.emit_state(&app, &cfg, paused);
     Ok(gateway.snapshot(&db))
 }
 
@@ -143,4 +167,125 @@ pub fn computer_use_distill_trajectory(
     skill_name: Option<String>,
 ) -> Result<ComputerUseSkillRecord, String> {
     distill_trajectory_to_skill(&db, &trajectory_id, skill_name.as_deref())
+}
+
+#[tauri::command]
+pub fn computer_use_skydive_snapshot(
+    db: State<'_, WiseDb>,
+    gateway: State<'_, ComputerUseGatewayState>,
+) -> Result<SkydiveRuntimeSnapshot, String> {
+    let cfg = load_config(&db).unwrap_or_default();
+    Ok(gateway.skydive.snapshot(&cfg, gateway.is_paused()))
+}
+
+#[tauri::command]
+pub fn computer_use_skydive_show_companion(
+    app: AppHandle,
+    focus: Option<bool>,
+) -> Result<(), String> {
+    skydive_window::ensure_and_show_companion(&app, focus.unwrap_or(false))
+}
+
+#[tauri::command]
+pub fn computer_use_skydive_hide_companion(app: AppHandle) -> Result<(), String> {
+    skydive_overlay::hide_overlay();
+    skydive_window::hide_companion(&app)
+}
+
+#[tauri::command]
+pub fn computer_use_skydive_set_companion_height(
+    app: AppHandle,
+    height: f64,
+) -> Result<(), String> {
+    skydive_window::set_companion_height(&app, height)
+}
+
+#[tauri::command]
+pub fn computer_use_skydive_save_companion_position(
+    app: AppHandle,
+    db: State<'_, WiseDb>,
+    x: i32,
+    y: i32,
+) -> Result<(), String> {
+    skydive_window::save_companion_position(&app, &db, x, y)
+}
+
+#[tauri::command]
+pub fn computer_use_skydive_reset_position(
+    app: AppHandle,
+    db: State<'_, WiseDb>,
+) -> Result<(), String> {
+    skydive_window::reset_companion_position(&app, &db)
+}
+
+#[tauri::command]
+pub fn computer_use_skydive_ping_point(x: f64, y: f64, label: Option<String>) -> Result<(), String> {
+    skydive::ping_screen_point(x, y, label.as_deref().unwrap_or(""));
+    Ok(())
+}
+
+#[tauri::command]
+pub fn computer_use_skydive_resolve_confirmation(
+    app: AppHandle,
+    db: State<'_, WiseDb>,
+    gateway: State<'_, ComputerUseGatewayState>,
+    confirmation_id: String,
+    approved: bool,
+) -> Result<bool, String> {
+    let resolved = gateway.skydive.resolve_confirmation(&confirmation_id, approved);
+    let cfg = load_config(&db).unwrap_or_default();
+    gateway.skydive.emit_state(&app, &cfg, gateway.is_paused());
+    Ok(resolved)
+}
+
+#[tauri::command]
+pub fn computer_use_skydive_emergency_stop(
+    app: AppHandle,
+    gateway: State<'_, ComputerUseGatewayState>,
+    reason: Option<String>,
+) -> Result<(), String> {
+    let msg = reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("已从 Skydive 面板手动急停");
+    gateway.trigger_emergency_stop(&app, msg);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn computer_use_skydive_clear_events(
+    app: AppHandle,
+    db: State<'_, WiseDb>,
+    gateway: State<'_, ComputerUseGatewayState>,
+) -> Result<(), String> {
+    gateway.skydive.clear_events();
+    let cfg = load_config(&db).unwrap_or_default();
+    gateway.skydive.emit_state(&app, &cfg, gateway.is_paused());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn computer_use_skydive_clear_annotations() -> Result<(), String> {
+    skydive_overlay::clear_annotations();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn computer_use_skydive_run_demo(
+    app: AppHandle,
+    db: State<'_, WiseDb>,
+    gateway: State<'_, ComputerUseGatewayState>,
+) -> Result<(), String> {
+    gateway.ensure_global_guards_installed(&app);
+    if gateway.is_paused() {
+        gateway.set_paused(false);
+    }
+    let cfg = load_config(&db).unwrap_or_default();
+    skydive::run_visual_demo(&app, &gateway.skydive, &cfg, || gateway.is_paused()).await
+}
+
+#[tauri::command]
+pub fn computer_use_skydive_list_running_apps() -> Vec<skydive_overlay::RunningDesktopApp> {
+    skydive_overlay::list_running_desktop_apps()
 }

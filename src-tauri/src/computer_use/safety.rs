@@ -116,6 +116,7 @@ pub fn guard_protected_app(
 /// An app hint can be absent or stale. Check the actual owner of the resolved
 /// window before capture or input, including after window recovery.
 pub(super) fn guard_resolved_process(config: &ComputerUseConfig, pid: i64) -> Result<(), String> {
+    crate::computer_use::skydive::guard_private_scope_pid(config, pid)?;
     if !config.safety_guard_enabled {
         return Ok(());
     }
@@ -123,11 +124,17 @@ pub(super) fn guard_resolved_process(config: &ComputerUseConfig, pid: i64) -> Re
     {
         use objc2_app_kit::NSRunningApplication;
         let pid = i32::try_from(pid).ok().filter(|p| *p > 0).ok_or("桌面目标进程无效")?;
-        if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
-            let name = app.localizedName().map(|s| s.to_string());
-            let bundle = app.bundleIdentifier().map(|s| s.to_string());
-            guard_protected_app(config, name.as_deref(), bundle.as_deref())?;
+        let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+            .ok_or("桌面目标进程已退出或不可访问，已停止操作")?;
+        let name = app.localizedName().map(|s| s.to_string());
+        let bundle = app.bundleIdentifier().map(|s| s.to_string());
+        // A live process with neither identity is unsafe to classify. Keep the
+        // protected-app guard fail-closed instead of treating an unknown owner
+        // as an ordinary application.
+        if name.is_none() && bundle.is_none() {
+            return Err("无法确认桌面目标应用身份，已停止操作".into());
         }
+        guard_protected_app(config, name.as_deref(), bundle.as_deref())?;
     }
     #[cfg(not(target_os = "macos"))]
     let _ = pid;
@@ -383,6 +390,13 @@ mod tests {
         assert!(guard_protected_app(&cfg, Some("1Password"), None).is_err());
         assert!(guard_protected_app(&cfg, None, Some("com.apple.keychainaccess")).is_err());
         assert!(guard_protected_app(&cfg, Some("Finder"), Some("com.apple.finder")).is_ok());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn resolved_process_guard_fails_closed_for_missing_processes() {
+        let cfg = sample_config();
+        assert!(guard_resolved_process(&cfg, i64::from(i32::MAX)).is_err());
     }
 
     #[test]

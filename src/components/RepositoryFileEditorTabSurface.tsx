@@ -19,6 +19,7 @@ import {
 } from "../services/monacoTypeScriptEnvironment";
 import { installMonacoTrackpadSelectionGuard } from "../utils/monacoTrackpadSelectionGuard";
 import { ensureWiseMonacoThemes, wiseMonacoThemeName } from "../utils/monacoTheme";
+import { useAppTheme } from "../stores/appThemeStore";
 import { ensureWiseMonacoVueLanguage } from "../utils/monacoVueLanguage";
 import { isFrontendSupportedPath } from "../utils/frontendCodeAnalysis";
 import {
@@ -354,6 +355,7 @@ function RepositoryFileEditorTabSurface({
   onDiffNavigationStateChange,
   onDiffNavigationHandleChange,
 }: RepositoryFileEditorTabSurfaceProps) {
+  const { skin } = useAppTheme();
   const viewStateKey = fileEditorViewStateKey({
     paneIndex,
     rootPath: tab.rootPath,
@@ -1468,7 +1470,7 @@ function RepositoryFileEditorTabSurface({
                   handleMonacoMount(editor, monaco);
                 }}
                 onChange={(value) => onTabContentChange(tab.relativePath, value ?? "")}
-                theme={wiseMonacoThemeName(dark)}
+                theme={wiseMonacoThemeName(dark, skin)}
                 options={editorOptions}
                 loading={
                   <div className="app-file-editor-loading">

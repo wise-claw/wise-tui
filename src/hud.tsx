@@ -34,6 +34,7 @@ import {
 } from "./utils/wiseHudSnapshot";
 import "./components/ClaudeSessions/index.css";
 import "./hud.css";
+import "./styles/seasonalSkins.css";
 
 ensureTauriEventUnlistenPatched();
 listenForScreenshotOcrStatus();
@@ -41,13 +42,13 @@ bootstrapAppTheme();
 startSystemThemeWatch();
 
 function HudThemeRoot({ children }: { children: ReactNode }) {
-  const { dark } = useAppTheme();
+  const { dark, skin } = useAppTheme();
   const themeConfig = useMemo(
     () => ({
-      ...buildAppThemeConfig(dark),
+      ...buildAppThemeConfig(dark, skin),
       cssVar: { prefix: "ant" },
     }),
-    [dark],
+    [dark, skin],
   );
   return (
     <ConfigProvider locale={zhCN} theme={themeConfig}>

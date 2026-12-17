@@ -156,3 +156,51 @@ describe("visual grounding settings", () => {
     expect(() => computerUse.prepareGroundingConfig({ ...local, model: " " })).toThrow();
   });
 });
+
+describe("skydive defaults and snapshot parsing", () => {
+  test("exposes safe Skydive defaults", () => {
+    expect(computerUse.DEFAULT_COMPUTER_USE_CONFIG.skydiveEnabled).toBe(true);
+    expect(computerUse.DEFAULT_COMPUTER_USE_CONFIG.skydiveExecutionMode).toBe("background");
+    expect(computerUse.DEFAULT_COMPUTER_USE_CONFIG.skydiveActionSpeed).toBe("normal");
+    expect(computerUse.DEFAULT_COMPUTER_USE_CONFIG.skydiveInteractiveSafety).toBe(true);
+    expect(computerUse.DEFAULT_COMPUTER_USE_CONFIG.skydiveDoubleEscStop).toBe(true);
+    expect(computerUse.DEFAULT_COMPUTER_USE_CONFIG.skydiveUserOverrideOnInput).toBe(true);
+    expect(computerUse.DEFAULT_COMPUTER_USE_CONFIG.skydivePrivateScopeApp).toBeNull();
+  });
+
+  test("rejects malformed snapshots and normalizes partial valid payloads", () => {
+    expect(computerUse.parseSkydiveSnapshot(null)).toBeNull();
+    expect(computerUse.parseSkydiveSnapshot("invalid")).toBeNull();
+    expect(computerUse.parseSkydiveSnapshot({})).toBeNull();
+
+    const parsed = computerUse.parseSkydiveSnapshot({
+      phase: "acting",
+      activeApp: "Safari",
+      stepIndex: 2,
+      stepTotal: 4,
+      recentEvents: "not-an-array",
+    });
+    expect(parsed).not.toBeNull();
+    expect(parsed?.phase).toBe("acting");
+    expect(parsed?.activeApp).toBe("Safari");
+    expect(parsed?.stepIndex).toBe(2);
+    expect(parsed?.recentEvents).toEqual([]);
+    expect(parsed?.pendingConfirmation).toBeNull();
+  });
+});
+
+describe("cross-window computer-use config parsing", () => {
+  test("validates untrusted config sync payloads and fills defaults", () => {
+    expect(computerUse.parseComputerUseConfig(null)).toBeNull();
+    expect(computerUse.parseComputerUseConfig({})).toBeNull();
+    const cfg = computerUse.parseComputerUseConfig({
+      mode: "hybrid",
+      skydiveExecutionMode: "dry_run",
+      skydivePrivateScopeApp: "Safari",
+    });
+    expect(cfg).not.toBeNull();
+    expect(cfg?.skydiveExecutionMode).toBe("dry_run");
+    expect(cfg?.skydivePrivateScopeApp).toBe("Safari");
+    expect(cfg?.grounding.provider).toBe("disabled");
+  });
+});

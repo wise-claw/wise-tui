@@ -1,6 +1,14 @@
 import type { SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
-import { WISE_THEME_MODES, WISE_THEME_MODE_LABELS, isWiseThemeMode } from "../../constants/appTheme";
-import { setAppThemeMode, useAppTheme } from "../../stores/appThemeStore";
+import {
+  WISE_THEME_MODES,
+  WISE_THEME_MODE_LABELS,
+  WISE_THEME_SKINS,
+  WISE_THEME_SKIN_META,
+  isWiseThemeMode,
+  isWiseThemeSkin,
+} from "../../constants/appTheme";
+import { setAppThemeMode, setAppThemeSkin, useAppTheme } from "../../stores/appThemeStore";
+import { ThemeSkinMenuLabel } from "../AppearanceThemeToggle";
 import { PageMonitorTopbarTrigger } from "../ChromeDevtoolsMonitor";
 import { BrowserAutomationTopbarTrigger } from "../BrowserAutomation/BrowserAutomationTopbarTrigger";
 import { ComputerUseSettingsTrigger } from "../ComputerUseMcpSection/ComputerUseSettingsTrigger";
@@ -78,7 +86,7 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
   onToggleTerminal,
   floatingSessionEnabled = false,
 }: ClaudeChatSessionTopbarOverflowProps) {
-  const { mode: themeMode } = useAppTheme();
+  const { mode: themeMode, skin: themeSkin, dark: themeDark } = useAppTheme();
   const floatingSessionOpen = useFloatingSessionOpen();
   const [menuOpen, setMenuOpen] = useState(false);
   const [shortcutsGuideOpen, setShortcutsGuideOpen] = useState(false);
@@ -120,9 +128,15 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
     if (browserToolsEnabled) items.push({ key: "browserAutomation", label: "浏览器设置" });
     items.push({ key: "computerUse", label: "桌面控制设置" });
     items.push({ key: "shortcutsGuide", label: "快捷键指引" });
-    if (themeEnabled) items.push({ key: "theme", label: `主题 · ${WISE_THEME_MODE_LABELS[themeMode]}` });
+    if (themeEnabled) {
+      const themeSummary =
+        themeSkin === "default"
+          ? WISE_THEME_MODE_LABELS[themeMode]
+          : `${WISE_THEME_MODE_LABELS[themeMode]} / ${WISE_THEME_SKIN_META[themeSkin].shortLabel}`;
+      items.push({ key: "theme", label: `主题 · ${themeSummary}` });
+    }
     return items;
-  }, [themeEnabled, themeMode, browserToolsEnabled, onChangePaneCount, onToggleTerminal, paneChangeInFlight, paneCount, terminalActive, filesOpenOnRight, savingAttachmentPlacement, openWebPageFile, floatingSessionEnabled, floatingSessionOpen]);
+  }, [themeEnabled, themeMode, themeSkin, browserToolsEnabled, onChangePaneCount, onToggleTerminal, paneChangeInFlight, paneCount, terminalActive, filesOpenOnRight, savingAttachmentPlacement, openWebPageFile, floatingSessionEnabled, floatingSessionOpen]);
 
   const handlePanelOpenChange = useCallback((panel: SessionTopbarOverflowPanel, open: boolean) => {
     setActivePanel((current) => open ? panel : current === panel ? null : current);
@@ -152,17 +166,34 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
       key: item.key,
       icon: topbarOverflowMenuIcon(item.key),
       label: <span className="app-topbar-overflow-menu-label">{item.label}</span>,
-      children: WISE_THEME_MODES.map((mode) => ({
-        key: `theme:${mode}`,
-        label: WISE_THEME_MODE_LABELS[mode],
-      })),
+      children: [
+        {
+          type: "group",
+          key: "theme-mode-group",
+          label: "明暗模式",
+          children: WISE_THEME_MODES.map((mode) => ({
+            key: `theme:${mode}`,
+            label: WISE_THEME_MODE_LABELS[mode],
+          })),
+        },
+        { type: "divider" },
+        {
+          type: "group",
+          key: "theme-skin-group",
+          label: "电影皮肤",
+          children: WISE_THEME_SKINS.map((skin) => ({
+            key: `themeSkin:${skin}`,
+            label: <ThemeSkinMenuLabel skin={skin} dark={themeDark} />,
+          })),
+        },
+      ],
     } : {
       key: item.key,
       icon: topbarOverflowMenuIcon(item.key),
       label: <span className="app-topbar-overflow-menu-label">{item.label}</span>,
       disabled: item.disabled,
     });
-  }, [overflowItems, paneChangeInFlight, paneCount]);
+  }, [overflowItems, paneChangeInFlight, paneCount, themeDark]);
 
   if ((!repositoryPath.trim() && !onChangePaneCount && !onToggleTerminal && !browserToolsEnabled && !themeEnabled && !floatingSessionEnabled) || overflowItems.length === 0) {
     return null;
@@ -175,6 +206,7 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
           items: menuItems,
           selectedKeys: [
             `theme:${themeMode}`,
+            `themeSkin:${themeSkin}`,
             `attachmentPlacement:${filesOpenOnRight ? "right" : "current"}`,
           ],
           className: "app-topbar-overflow-menu-inner",
@@ -183,6 +215,12 @@ export const ClaudeChatSessionTopbarOverflow = memo(function ClaudeChatSessionTo
             if (key.startsWith("theme:")) {
               const mode = key.slice(6);
               if (isWiseThemeMode(mode)) setAppThemeMode(mode);
+              setMenuOpen(false);
+              return;
+            }
+            if (key.startsWith("themeSkin:")) {
+              const skin = key.slice(10);
+              if (isWiseThemeSkin(skin)) setAppThemeSkin(skin);
               setMenuOpen(false);
               return;
             }

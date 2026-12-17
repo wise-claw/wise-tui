@@ -29,6 +29,7 @@ import {
   wiseHudActivateAssistant,
   wiseHudToggleRepositoryRun,
 } from "../../services/wiseHud";
+import { showSkydiveCompanion } from "../../services/computerUse";
 import { openInFinder } from "../../services/repository";
 import { tryOpenWorkspaceInDefaultTerminalWithConfiguredCommand } from "../../services/openWorkspaceWithTerminalPreference";
 import { openWorkspaceWithOpenAppTarget } from "../../services/openWorkspaceWithPreference";
@@ -117,11 +118,13 @@ const HudQuickActionPill = memo(function HudQuickActionPill({
 
 const HudWorkspaceQuickActionPill = memo(function HudWorkspaceQuickActionPill({
   label,
+  title,
   icon,
   disabled,
   onActivate,
 }: {
   label: string;
+  title?: string;
   icon: ReactNode;
   disabled?: boolean;
   onActivate: () => void;
@@ -129,7 +132,7 @@ const HudWorkspaceQuickActionPill = memo(function HudWorkspaceQuickActionPill({
   const click = usePointerClickAction(onActivate);
   return (
     <button
-      title={label}
+      title={title ?? label}
       type="button"
       className="app-session-quick-pill"
       disabled={disabled}
@@ -358,6 +361,18 @@ export function HudQuickActionsPicker({ snapshot, onOverlayWantedChange }: HudQu
                   }
                   disabled={!activeRepository}
                   onActivate={() => void activateWorkspaceAction("run")}
+                />
+                <HudWorkspaceQuickActionPill
+                  label="Skydive 浮窗"
+                  icon={<ThunderboltOutlined />}
+                  disabled={false}
+                  title="打开 Skydive 桌面协同浮窗"
+                  onActivate={() => {
+                    close();
+                    void showSkydiveCompanion(false).catch((err) =>
+                      message.error(err instanceof Error ? err.message : String(err)),
+                    );
+                  }}
                 />
                 {actionIds.map((id) => {
                   const meta = resolveSessionQuickActionMeta(id, catalog);

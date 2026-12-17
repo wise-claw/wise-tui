@@ -452,15 +452,15 @@ async fn probe_builtin(
     probe: &dyn Probe,
     env: &HashMap<String, String>,
 ) -> ProbeResult {
-    if command == "codex" {
-        return probe_codex_builtin(probe, env).await;
+    if command == "codex" || command == "agy" {
+        return probe_selected_builtin(command, probe, env).await;
     }
 
     let first = probe.probe(command, env).await;
     if first.ok {
         return first;
     }
-    if command == "dsh" || command == "agy" {
+    if command == "dsh" {
         return match probe.fallback_binary(command).await {
             Ok(path) => probe.probe(&path, env).await,
             Err(fallback_error) => ProbeResult {
@@ -517,16 +517,20 @@ async fn probe_builtin(
     }
 }
 
-async fn probe_codex_builtin(probe: &dyn Probe, env: &HashMap<String, String>) -> ProbeResult {
+async fn probe_selected_builtin(
+    command: &str,
+    probe: &dyn Probe,
+    env: &HashMap<String, String>,
+) -> ProbeResult {
     // Match session startup's resolver: a different PATH copy may have another version.
-    let selected = probe.fallback_binary("codex").await;
+    let selected = probe.fallback_binary(command).await;
     if let Ok(path) = &selected {
         let result = probe.probe(path, env).await;
         if result.ok {
             return result;
         }
     }
-    let first = probe.probe("codex", env).await;
+    let first = probe.probe(command, env).await;
     if first.ok {
         return first;
     }
@@ -1013,6 +1017,8 @@ struct BuiltinInstallSpec {
 const ANTIGRAVITY_INSTALL_SH_CMD: &str = "curl -fsSL https://antigravity.google/cli/install.sh | bash";
 #[cfg(windows)]
 const ANTIGRAVITY_INSTALL_PS1_CMD: &str = "irm https://antigravity.google/cli/install.ps1 | iex";
+const ANTIGRAVITY_UPDATER_MANIFEST_BASE_URL: &str =
+    "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests";
 const ANTIGRAVITY_GITHUB_LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/latest";
 
@@ -1199,11 +1205,102 @@ async fn run_agent_registry_npm_global_install(
 fn verify_builtin_install(agents: &[DetectedAgent], kind: &str) -> Result<(), String> {
     let available = agents.iter().any(|agent| agent.id() == kind && agent.is_available());
     if !available || installed_version_from_snapshot(agents, kind).is_none() {
+        if kind == "antigravity" {
+            return Err(
+                "Antigravity CLI 操作已完成，但 antigravity 的运行校验失败：未检测到可运行的 CLI 版本。请检查安装目录权限及 PATH，修复后点击刷新检测。"
+                    .to_string(),
+            );
+        }
         return Err(format!(
             "npm 已完成，但 {kind} 的运行校验失败：未检测到可运行的 CLI 版本。请检查 Node.js、安装目录权限及 PATH，修复后点击刷新检测。"
         ));
     }
     Ok(())
+}
+
+fn format_cli_output_lines(stdout: &str, stderr: &str) -> String {
+    let mut lines = Vec::new();
+    for raw in [stdout, stderr] {
+        for chunk in raw.split(|c| c == '\n' || c == '\r') {
+            let trimmed = chunk.trim();
+            if !trimmed.is_empty() {
+                lines.push(trimmed);
+            }
+        }
+    }
+    lines.join("\n")
+}
+
+/// Official `install.sh` / `install.ps1` exit 0 without upgrading when `agy` already exists;
+/// updates must invoke the installed CLI's native `<agy> update` command instead.
+fn run_antigravity_update_command(
+    binary: &Path,
+    home: &Path,
+    path_env: &str,
+) -> Result<std::process::Output, String> {
+    let mut cmd = Command::new(binary);
+    cmd.arg("update")
+        .env("PATH", path_env)
+        .env_remove("AGY_CLI_DISABLE_AUTO_UPDATE")
+        .stdin(std::process::Stdio::null());
+    #[cfg(not(windows))]
+    cmd.env("HOME", home);
+    #[cfg(windows)]
+    cmd.env("USERPROFILE", home);
+    cmd.output().map_err(|e| {
+        format!(
+            "执行 Antigravity CLI 原生更新（{} update）失败：{e}",
+            binary.display()
+        )
+    })
+}
+
+async fn run_antigravity_native_update(
+    detected_path: Option<String>,
+    registry: tauri::State<'_, AgentRegistry>,
+    db: tauri::State<'_, wise_db::WiseDb>,
+) -> Result<(Vec<DetectedAgent>, String), String> {
+    let home = dirs::home_dir().ok_or_else(|| "无法解析用户主目录".to_string())?;
+    let path_env = crate::antigravity_binary::antigravity_merged_path_env();
+
+    let output = tokio::task::spawn_blocking(move || {
+        let binary = crate::antigravity_binary::find_antigravity_binary().or_else(|err| {
+            detected_path
+                .map(|p| p.trim().to_string())
+                .filter(|p| !p.is_empty() && Path::new(p).is_file())
+                .ok_or(err)
+        })?;
+        run_antigravity_update_command(Path::new(&binary), &home, &path_env)
+    })
+    .await
+    .map_err(|e| format!("更新任务被中断: {e}"))??;
+
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+    let detail = format_cli_output_lines(&stdout, &stderr);
+    if !output.status.success() {
+        let lock_hint = if detail.contains("update.lock") {
+            "\n提示：若存在残留的更新锁文件，可清理 ~/.gemini/antigravity-cli/updater/update.lock 后重试。"
+        } else {
+            ""
+        };
+        return Err(if detail.is_empty() {
+            format!(
+                "Antigravity CLI 更新失败（退出码 {:?}）{lock_hint}",
+                output.status.code()
+            )
+        } else {
+            format!(
+                "Antigravity CLI 更新失败（退出码 {:?}）\n{detail}{lock_hint}",
+                output.status.code()
+            )
+        });
+    }
+
+    let probe = OsProbe;
+    let agents = registry.refresh_all(true, &db.0, &probe).await?;
+    verify_builtin_install(&agents, "antigravity")?;
+    Ok((agents, detail))
 }
 
 async fn run_antigravity_script_install(
@@ -1381,8 +1478,19 @@ pub async fn agent_registry_update_builtin(
 
     let previous = installed_version_from_snapshot(&snapshot, &normalized_kind);
     if normalized_kind == "antigravity" {
-        let agents = run_antigravity_script_install(registry, db).await?;
-        verify_builtin_update(&agents, &normalized_kind, previous.as_deref())?;
+        let detected_path = match agent {
+            DetectedAgent::Antigravity(a) => a.binary_path.clone(),
+            _ => None,
+        };
+        let (agents, update_detail) =
+            run_antigravity_native_update(detected_path, registry, db).await?;
+        if let Err(err) = verify_builtin_update(&agents, &normalized_kind, previous.as_deref()) {
+            return Err(if update_detail.is_empty() {
+                err
+            } else {
+                format!("{err}\n命令输出：\n{update_detail}")
+            });
+        }
         return Ok(agents);
     }
     if normalized_kind == "codex" {
@@ -1671,8 +1779,70 @@ async fn fetch_npm_latest(package: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// 查 Antigravity CLI GitHub Releases 最新版本 tag（去除前导 `v`）。
-async fn fetch_antigravity_latest() -> Option<String> {
+fn antigravity_manifest_platform() -> Option<&'static str> {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        Some("darwin_arm64")
+    }
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    {
+        Some("darwin_amd64")
+    }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    {
+        Some("windows_amd64")
+    }
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    {
+        Some("windows_arm64")
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        if cfg!(target_env = "musl") || Path::new("/lib/libc.musl-x86_64.so.1").is_file() {
+            Some("linux_amd64_musl")
+        } else {
+            Some("linux_amd64")
+        }
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        if cfg!(target_env = "musl") || Path::new("/lib/libc.musl-aarch64.so.1").is_file() {
+            Some("linux_arm64_musl")
+        } else {
+            Some("linux_arm64")
+        }
+    }
+    #[cfg(not(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "macos", target_arch = "x86_64"),
+        all(target_os = "windows", target_arch = "x86_64"),
+        all(target_os = "windows", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "aarch64"),
+    )))]
+    {
+        None
+    }
+}
+
+fn parse_version_field(body: &serde_json::Value, key: &str) -> Option<String> {
+    body.get(key)
+        .and_then(|v| v.as_str())
+        .map(|raw| raw.trim().trim_start_matches('v').to_string())
+        .filter(|v| !v.is_empty())
+}
+
+async fn fetch_antigravity_manifest_latest(platform: &str) -> Option<String> {
+    let url = format!("{ANTIGRAVITY_UPDATER_MANIFEST_BASE_URL}/{platform}.json");
+    let resp = npm_http_client().get(url).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body: serde_json::Value = resp.json().await.ok()?;
+    parse_version_field(&body, "version")
+}
+
+async fn fetch_antigravity_github_latest() -> Option<String> {
     let resp = npm_http_client()
         .get(ANTIGRAVITY_GITHUB_LATEST_RELEASE_URL)
         .header("Accept", "application/vnd.github+json")
@@ -1683,10 +1853,18 @@ async fn fetch_antigravity_latest() -> Option<String> {
         return None;
     }
     let body: serde_json::Value = resp.json().await.ok()?;
-    body.get("tag_name")
-        .and_then(|v| v.as_str())
-        .map(|tag| tag.trim().trim_start_matches('v').to_string())
-        .filter(|v| !v.is_empty())
+    parse_version_field(&body, "tag_name")
+}
+
+/// 优先查 Antigravity CLI 官方更新器同源平台 manifest（与 `agy update` 严格一致），
+/// 失败时再回退到 GitHub Releases 最新 tag。
+async fn fetch_antigravity_latest() -> Option<String> {
+    if let Some(platform) = antigravity_manifest_platform() {
+        if let Some(version) = fetch_antigravity_manifest_latest(platform).await {
+            return Some(version);
+        }
+    }
+    fetch_antigravity_github_latest().await
 }
 
 fn normalize_version_token(raw: &str) -> &str {
@@ -1708,7 +1886,18 @@ fn normalize_version_token(raw: &str) -> &str {
 }
 
 fn versions_differ(installed: &str, latest: &str) -> bool {
-    normalize_version_token(installed) != normalize_version_token(latest)
+    let installed_tok = normalize_version_token(installed);
+    let latest_tok = normalize_version_token(latest);
+    if installed_tok == latest_tok {
+        return false;
+    }
+    match (
+        semver::Version::parse(installed_tok),
+        semver::Version::parse(latest_tok),
+    ) {
+        (Ok(cur), Ok(target)) => target > cur,
+        _ => true,
+    }
 }
 
 /// 内部分发:cursor/custom 走 manual 分支,内置 kind 走 npm / GitHub Release 查询并写缓存。
@@ -2135,7 +2324,7 @@ mod tests {
                 Box::pin(async move { Ok(format!("/fallback/{command}")) })
             }
         }
-        for command in ["codex", "dsh"] {
+        for command in ["codex", "dsh", "agy"] {
             let result = probe_builtin(command, &FallbackProbe, &HashMap::new()).await;
             assert!(result.ok);
             assert_eq!(result.resolved_path, Some(format!("/fallback/{command}")));
@@ -2155,16 +2344,61 @@ mod tests {
             fn probe<'a>(&'a self, command: &'a str, _: &'a HashMap<String, String>) -> ProbeFuture<'a> {
                 Box::pin(async move { ProbeResult {
                     ok: true, error: None, resolved_path: Some(command.into()),
-                    version: Some(if command == "codex" { "path-version" } else { "session-version" }.into()),
+                    version: Some(if command == "codex" || command == "agy" { "path-version" } else { "session-version" }.into()),
                 } })
             }
-            fn fallback_binary<'a>(&'a self, _: &'a str) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>> {
-                Box::pin(async { Ok("/selected/codex".into()) })
+            fn fallback_binary<'a>(&'a self, command: &'a str) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>> {
+                let path = format!("/selected/{command}");
+                Box::pin(async move { Ok(path) })
             }
         }
-        let result = probe_builtin("codex", &MultipleInstalls, &HashMap::new()).await;
-        assert_eq!(result.resolved_path.as_deref(), Some("/selected/codex"));
-        assert_eq!(result.version.as_deref(), Some("session-version"));
+        let codex = probe_builtin("codex", &MultipleInstalls, &HashMap::new()).await;
+        assert_eq!(codex.resolved_path.as_deref(), Some("/selected/codex"));
+        assert_eq!(codex.version.as_deref(), Some("session-version"));
+
+        let agy = probe_builtin("agy", &MultipleInstalls, &HashMap::new()).await;
+        assert_eq!(agy.resolved_path.as_deref(), Some("/selected/agy"));
+        assert_eq!(agy.version.as_deref(), Some("session-version"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn antigravity_native_update_invokes_update_subcommand_and_clears_disable_env() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let fake_agy = dir.path().join("agy");
+        std::fs::write(
+            &fake_agy,
+            "#!/bin/sh\necho \"arg1=$1 disable=${AGY_CLI_DISABLE_AUTO_UPDATE:-unset}\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake_agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let output =
+            run_antigravity_update_command(&fake_agy, dir.path(), "/usr/bin:/bin").unwrap();
+        assert!(output.status.success());
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(stdout.trim(), "arg1=update disable=unset");
+    }
+
+    #[test]
+    fn antigravity_version_helpers_parse_manifest_and_compare_semver() {
+        let manifest = serde_json::json!({ "version": "1.5.32" });
+        assert_eq!(parse_version_field(&manifest, "version").as_deref(), Some("1.5.32"));
+        let release = serde_json::json!({ "tag_name": "v1.5.32" });
+        assert_eq!(parse_version_field(&release, "tag_name").as_deref(), Some("1.5.32"));
+
+        assert!(versions_differ("1.5.30", "1.5.32"));
+        assert!(!versions_differ("1.5.32", "1.5.32"));
+        assert!(!versions_differ("1.5.32", "1.5.30"));
+        assert!(versions_differ("0.2.2-rc.5", "0.3.0-rc.3"));
+        assert!(!versions_differ("codex-cli 0.178.0", "0.178.0"));
+        assert_eq!(
+            format_cli_output_lines("⟳ Checking...\r\n✓ Updated\r", ""),
+            "⟳ Checking...\n✓ Updated"
+        );
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        assert!(antigravity_manifest_platform().is_some());
     }
 
     #[tokio::test]

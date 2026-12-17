@@ -120,6 +120,7 @@ export default defineConfig(async () => ({
         mascot: resolve(root, "mascot.html"),
         hud: resolve(root, "hud.html"),
         island: resolve(root, "island.html"),
+        skydive: resolve(root, "skydive.html"),
       },
       output: {
         manualChunks(id) {

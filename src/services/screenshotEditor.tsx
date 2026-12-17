@@ -12,8 +12,8 @@ import { setScreenshotEditorOpen } from "../stores/screenshotEditorStore";
 import type { ScreenshotAnalysis } from "../utils/screenshotAnalysis";
 
 function ThemedScreenshotEditor(props: ComponentProps<typeof ScreenshotEditor>) {
-  const { dark } = useAppTheme();
-  return <ConfigProvider theme={{ ...buildAppThemeConfig(dark), cssVar: { prefix: "ant" } }}>
+  const { dark, skin } = useAppTheme();
+  return <ConfigProvider theme={{ ...buildAppThemeConfig(dark, skin), cssVar: { prefix: "ant" } }}>
     <AntdApp><ScreenshotEditor {...props} /></AntdApp>
   </ConfigProvider>;
 }

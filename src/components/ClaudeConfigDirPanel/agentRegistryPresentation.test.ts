@@ -116,9 +116,7 @@ describe("agent registry presentation helpers", () => {
     expect(getBuiltinInstallCommand("antigravity")).toBe(
       "curl -fsSL https://antigravity.google/cli/install.sh | bash",
     );
-    expect(getBuiltinUpdateCommand("antigravity")).toBe(
-      "curl -fsSL https://antigravity.google/cli/install.sh | bash",
-    );
+    expect(getBuiltinUpdateCommand("antigravity")).toBe("agy update");
     expect(getBuiltinUninstallCommand("antigravity")).toBe(
       "移除本机 Antigravity CLI（~/.local/bin/agy）",
     );

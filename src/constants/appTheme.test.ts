@@ -1,13 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
   WISE_THEME_MODE_STORAGE_KEY,
+  WISE_THEME_SKINS,
+  WISE_THEME_SKIN_META,
+  WISE_THEME_SKIN_STORAGE_KEY,
   isWiseThemeMode,
+  isWiseThemeSkin,
   nextThemeModeOnToggle,
   parseWiseThemeMode,
+  parseWiseThemeSkin,
   readSystemPrefersDark,
   readThemeModeFromStorage,
+  readThemeSkinFromStorage,
   resolveThemeDark,
   writeThemeModeToStorage,
+  writeThemeSkinToStorage,
 } from "./appTheme";
 
 function installWindowStub(options?: { prefersDark?: boolean; matchMediaThrows?: boolean }): Storage {
@@ -124,7 +131,44 @@ describe("without a window (SSR / worker)", () => {
 
   it("degrades to system mode and light appearance", () => {
     expect(readThemeModeFromStorage()).toBe("system");
+    expect(readThemeSkinFromStorage()).toBe("default");
     expect(readSystemPrefersDark()).toBe(false);
     expect(() => writeThemeModeToStorage("dark")).not.toThrow();
+    expect(() => writeThemeSkinToStorage("autumn")).not.toThrow();
+  });
+});
+
+describe("isWiseThemeSkin / parseWiseThemeSkin / seasonal skin storage", () => {
+  let storage: Storage;
+
+  beforeEach(() => {
+    storage = installWindowStub({ prefersDark: false });
+    storage.clear();
+  });
+
+  afterEach(() => {
+    Reflect.deleteProperty(globalThis, "window");
+  });
+
+  it("accepts default and all four seasonal skins with complete metadata", () => {
+    for (const skin of WISE_THEME_SKINS) {
+      expect(isWiseThemeSkin(skin)).toBe(true);
+      expect(WISE_THEME_SKIN_META[skin].label).toBeTruthy();
+      expect(WISE_THEME_SKIN_META[skin].filmStock).toBeTruthy();
+      expect(WISE_THEME_SKIN_META[skin].swatches.length).toBe(3);
+      expect(WISE_THEME_SKIN_META[skin].darkSwatches.length).toBe(3);
+    }
+    expect(isWiseThemeSkin("monsoon")).toBe(false);
+    expect(parseWiseThemeSkin("winter")).toBe("winter");
+    expect(parseWiseThemeSkin("unknown")).toBe("default");
+  });
+
+  it("round-trips and sanitizes stored skin values", () => {
+    expect(readThemeSkinFromStorage()).toBe("default");
+    writeThemeSkinToStorage("spring");
+    expect(storage.getItem(WISE_THEME_SKIN_STORAGE_KEY)).toBe("spring");
+    expect(readThemeSkinFromStorage()).toBe("spring");
+    storage.setItem(WISE_THEME_SKIN_STORAGE_KEY, "corrupt");
+    expect(readThemeSkinFromStorage()).toBe("default");
   });
 });

@@ -22,6 +22,13 @@ import {
   TERMINAL_THEME_MODE_LABELS,
   type TerminalThemeMode,
 } from "../../constants/terminalThemeMode";
+import {
+  WISE_THEME_MODES,
+  WISE_THEME_MODE_LABELS,
+  type WiseThemeMode,
+} from "../../constants/appTheme";
+import { setAppThemeMode, setAppThemeSkin, useAppTheme } from "../../stores/appThemeStore";
+import { SeasonalSkinPicker } from "./SeasonalSkinPicker";
 import { useClaudeConnectionModeSetting } from "../ClaudeConfigDirPanel/useClaudeConnectionModeSetting";
 import { DefaultConfigOptionPick } from "./DefaultConfigOptionPick";
 import { DefaultConfigRow } from "./DefaultConfigRow";
@@ -108,6 +115,7 @@ export function DefaultConfigPanel() {
   const defaultTerminalPreExec = useDefaultTerminalPreExecCommandSetting();
   const [terminalPreExecDraft, setTerminalPreExecDraft] = useState(defaultTerminalPreExec.command);
   const terminalThemeMode = useTerminalThemeModeSetting();
+  const appTheme = useAppTheme();
 
   useEffect(() => {
     setTerminalPreExecDraft(defaultTerminalPreExec.command);
@@ -1337,8 +1345,38 @@ export function DefaultConfigPanel() {
     {
       key: "chrome",
       title: "界面",
+      keywords: "外观 主题 皮肤 电影 春夏秋冬 樱雾 海盐 琥珀 雪夜 浅色 深色",
       content: (
         <>
+          <DefaultConfigRow
+            title="外观模式"
+            detail="切换浅色、深色或跟随系统，与春夏秋冬电影皮肤可自由组合"
+            control={
+              <DefaultConfigOptionPick<WiseThemeMode>
+                aria-label="应用外观模式"
+                value={appTheme.mode}
+                options={WISE_THEME_MODES.map((value) => ({
+                  label: WISE_THEME_MODE_LABELS[value],
+                  value,
+                }))}
+                onChange={(value) => {
+                  setAppThemeMode(value);
+                }}
+              />
+            }
+          />
+          <DefaultConfigRow
+            title="电影皮肤"
+            detail="春夏秋冬四套电影胶片调色，支持浅色与深色模式无缝切换"
+            layout="stack"
+            control={
+              <SeasonalSkinPicker
+                value={appTheme.skin}
+                dark={appTheme.dark}
+                onChange={setAppThemeSkin}
+              />
+            }
+          />
           <DefaultConfigRow
             title="顶栏"
             detail="主会话顶栏图标与按钮；隐藏后部分仍可从「更多」打开"
