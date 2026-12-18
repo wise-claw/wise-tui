@@ -3066,6 +3066,7 @@ html.app-host-macos-chrome .app-left-sidebar-topbar-mark {
 }
 
 .app-file-editor-md-preview {
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;

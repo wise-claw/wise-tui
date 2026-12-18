@@ -62,6 +62,12 @@ import type {
 } from "../utils/gitDiffNavigation";
 import { isCanvasDocumentPath } from "../utils/canvasArtifacts";
 import { DocumentCanvasPreview } from "./DocumentCanvasPreview";
+import {
+  MarkdownFindBar,
+  MarkdownFindFallbackOverlay,
+  useMarkdownDocumentFind,
+  type MarkdownFindTrigger,
+} from "./MarkdownFindBar";
 import { RepositoryMarkdownDocument } from "./RepositoryMarkdownDocument";
 import { HTML_CANVAS_PREVIEW_MAX_CHARS, isHtmlCanvasPath, isRepositoryCanvasPath } from "../utils/repositoryCanvas";
 import { RepositoryCanvasPreview } from "./RepositoryCanvasPreview";
@@ -132,6 +138,8 @@ export interface RepositoryFileEditorTabSurfaceProps {
   onDiffNavigationStateChange?: (relativePath: string, state: GitDiffNavigationState) => void;
   /** 注册/注销 Git diff 变更块跳转控制器。 */
   onDiffNavigationHandleChange?: (relativePath: string, handle: GitDiffNavigationHandle | null) => void;
+  /** 外部（标签栏搜索按钮 / ⌘F）触发 Markdown 预览内容搜索的信号。 */
+  mdFindTrigger?: MarkdownFindTrigger | null;
 }
 
 /**
@@ -162,7 +170,8 @@ export function repositoryFileEditorTabSurfacePropsEqual(
     prev.onNavigateImageTab !== next.onNavigateImageTab ||
     prev.onOpenRepositoryFile !== next.onOpenRepositoryFile ||
     prev.onDiffNavigationStateChange !== next.onDiffNavigationStateChange ||
-    prev.onDiffNavigationHandleChange !== next.onDiffNavigationHandleChange
+    prev.onDiffNavigationHandleChange !== next.onDiffNavigationHandleChange ||
+    prev.mdFindTrigger !== next.mdFindTrigger
   ) {
     return false;
   }
@@ -354,6 +363,7 @@ function RepositoryFileEditorTabSurface({
   onOpenRepositoryFile,
   onDiffNavigationStateChange,
   onDiffNavigationHandleChange,
+  mdFindTrigger,
 }: RepositoryFileEditorTabSurfaceProps) {
   const { skin } = useAppTheme();
   const viewStateKey = fileEditorViewStateKey({
@@ -366,6 +376,7 @@ function RepositoryFileEditorTabSurface({
 
   const monacoRef = useRef<typeof Monaco | null>(null);
   const editorRef = useRef<MonacoEditorNamespace.IStandaloneCodeEditor | null>(null);
+  const mdPreviewHostRef = useRef<HTMLDivElement | null>(null);
   const mdPreviewRef = useRef<HTMLDivElement | null>(null);
   const lastAppliedFocusRef = useRef<string | null>(
     getFileEditorTabViewState(viewStateKey)?.monaco?.lastAppliedFocusKey ?? null,
@@ -442,12 +453,22 @@ function RepositoryFileEditorTabSurface({
     const target = event.target;
     if (
       target instanceof Element &&
-      target.closest("a, button, input, textarea, select, [contenteditable='true'], [contenteditable='']")
+      target.closest("a, button, input, textarea, select, .app-md-find-bar, [contenteditable='true'], [contenteditable='']")
     ) {
       return;
     }
     mdPreviewRef.current?.focus({ preventScroll: true });
   }, []);
+
+  const mdPreviewFind = useMarkdownDocumentFind({
+    contentRootRef: mdPreviewRef,
+    scrollContainerRef: mdPreviewRef,
+    scopeRef: mdPreviewHostRef,
+    returnFocusRef: mdPreviewRef,
+    enabled: mdPreview && isActive,
+    contentKey: `${tab.relativePath}\0${tab.content}`,
+    trigger: mdPreview && isActive ? mdFindTrigger : null,
+  });
 
   const [monacoSurfaceReady, setMonacoSurfaceReady] = useState(true);
   const [monacoEditorSurface, setMonacoEditorSurface] = useState<{
@@ -1397,6 +1418,7 @@ function RepositoryFileEditorTabSurface({
                 root={tab.rootPath || repositoryPath || undefined}
                 onNavigateToFile={onNavigateToFile}
                 viewStateKey={viewStateKey}
+                findTrigger={isActive ? mdFindTrigger : null}
               />
             )
             : (
@@ -1411,22 +1433,26 @@ function RepositoryFileEditorTabSurface({
               />
             )) : null
         ) : mdPreview && isActive ? (
-          <div
-            title={`${tab.relativePath} 预览`}
-            ref={mdPreviewRef}
-            className="app-file-editor-md-preview"
-            tabIndex={-1}
-            role="document"
-            aria-label={`${tab.relativePath} 预览`}
-            onMouseDown={handleMdPreviewMouseDown}
-          >
-            <RepositoryMarkdownDocument
-              source={tab.content}
-              path={tab.relativePath}
-              rootPath={tab.rootPath || repositoryPath || undefined}
-              onNavigateToFile={onNavigateToFile}
-              activeSessionId={activeSessionId}
-            />
+          <div ref={mdPreviewHostRef} className="app-file-editor-md-preview-host">
+            <MarkdownFindBar controller={mdPreviewFind} />
+            <div
+              title={`${tab.relativePath} 预览`}
+              ref={mdPreviewRef}
+              className="app-file-editor-md-preview"
+              tabIndex={-1}
+              role="document"
+              aria-label={`${tab.relativePath} 预览`}
+              onMouseDown={handleMdPreviewMouseDown}
+            >
+              <MarkdownFindFallbackOverlay rects={mdPreviewFind.fallbackRects} />
+              <RepositoryMarkdownDocument
+                source={tab.content}
+                path={tab.relativePath}
+                rootPath={tab.rootPath || repositoryPath || undefined}
+                onNavigateToFile={onNavigateToFile}
+                activeSessionId={activeSessionId}
+              />
+            </div>
           </div>
         ) : everActivated ? (
           !monacoSurfaceReady ? (

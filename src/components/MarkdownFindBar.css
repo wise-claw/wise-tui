@@ -1,0 +1,180 @@
+/* Markdown 文档内容搜索：原生 CSS Custom Highlight API 高亮 + 顶部悬浮搜索栏 */
+
+::highlight(wise-md-find) {
+  background-color: rgba(250, 173, 20, 0.34);
+  color: inherit;
+}
+
+::highlight(wise-md-find-active) {
+  background-color: rgba(250, 140, 22, 0.82);
+  color: #ffffff;
+}
+
+:root[data-theme="dark"]::highlight(wise-md-find) {
+  background-color: rgba(250, 173, 20, 0.28);
+  color: inherit;
+}
+
+:root[data-theme="dark"]::highlight(wise-md-find-active) {
+  background-color: rgba(250, 140, 22, 0.78);
+  color: #ffffff;
+}
+
+.app-md-find-bar {
+  position: absolute;
+  top: 10px;
+  right: 16px;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 32px);
+  padding: 4px 6px 4px 8px;
+  box-sizing: border-box;
+  border: 1px solid var(--ant-color-border, #d9d9d9);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--wise-surface-elevated, var(--ant-color-bg-elevated, #fff)) 96%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  box-shadow: var(--wise-elevation-3, 0 6px 18px rgba(0, 0, 0, 0.12));
+  color: var(--ant-color-text);
+  font-size: 12px;
+}
+
+.app-md-find-bar--empty {
+  border-color: color-mix(in srgb, var(--ant-color-error, #ff4d4f) 55%, var(--ant-color-border, #d9d9d9));
+}
+
+.app-md-find-bar__input-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.app-md-find-bar__icon {
+  color: var(--ant-color-text-tertiary);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.app-md-find-bar__input {
+  width: 170px;
+  min-width: 88px;
+  max-width: 240px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ant-color-text);
+  font-size: 12.5px;
+  line-height: 24px;
+}
+
+.app-md-find-bar__input::placeholder {
+  color: var(--ant-color-text-quaternary, var(--ant-color-text-tertiary));
+}
+
+.app-md-find-bar__count {
+  flex-shrink: 0;
+  padding: 0 2px;
+  color: var(--ant-color-text-tertiary);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.app-md-find-bar__count--empty {
+  color: var(--ant-color-error, #ff4d4f);
+}
+
+.app-md-find-bar__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.app-md-find-bar__divider {
+  width: 1px;
+  height: 14px;
+  margin: 0 2px;
+  background: var(--ant-color-border-secondary);
+}
+
+.app-md-find-bar__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ant-color-text-secondary);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color var(--wise-motion-fast, 120ms) var(--wise-ease-out, ease-out),
+    color var(--wise-motion-fast, 120ms) var(--wise-ease-out, ease-out),
+    border-color var(--wise-motion-fast, 120ms) var(--wise-ease-out, ease-out);
+}
+
+.app-md-find-bar__btn:hover:not(:disabled) {
+  background: var(--wise-row-hover-bg, var(--ant-color-fill-tertiary));
+  color: var(--ant-color-text);
+}
+
+.app-md-find-bar__btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.app-md-find-bar__btn--toggle {
+  font-weight: 600;
+  font-size: 11.5px;
+  letter-spacing: -0.02em;
+}
+
+.app-md-find-bar__btn--active {
+  background: color-mix(in srgb, var(--ant-color-primary, #1677ff) 14%, transparent);
+  border-color: color-mix(in srgb, var(--ant-color-primary, #1677ff) 42%, transparent);
+  color: var(--ant-color-primary, #1677ff);
+}
+
+.app-md-find-bar__btn--active:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ant-color-primary, #1677ff) 20%, transparent);
+  color: var(--ant-color-primary, #1677ff);
+}
+
+/* 降级高亮覆盖层（仅在运行环境不支持 CSS.highlights 时挂载） */
+.app-md-find-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.app-md-find-overlay__rect {
+  position: absolute;
+  border-radius: 2px;
+  background: rgba(250, 173, 20, 0.34);
+}
+
+.app-md-find-overlay__rect--active {
+  background: rgba(250, 140, 22, 0.62);
+  outline: 1px solid rgba(250, 140, 22, 0.9);
+}
+
+.app-file-editor-md-preview-host {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type MutableRefObject, type ReactNode } from "react";
 import { Button, Select, Spin } from "antd";
 import { ReloadOutlined, ExpandOutlined, CompressOutlined } from "@ant-design/icons";
 import { buildRepositoryCanvasDocument, isHtmlCanvasPath, repositoryCanvasKeydownFromMessage } from "../utils/repositoryCanvas";
@@ -16,6 +16,13 @@ export function RepositoryCanvasPreview({
   root,
   children,
   toolbarStart,
+  toolbarActionsStart,
+  overlay,
+  viewportOverlay,
+  sectionRefExternal,
+  viewportRefExternal,
+  documentRefExternal,
+  onRevisionChange,
   viewStateKey,
   chromeMode = "toolbar",
   showExpand = true,
@@ -25,6 +32,16 @@ export function RepositoryCanvasPreview({
   root?: string;
   children?: ReactNode;
   toolbarStart?: ReactNode;
+  /** 独立顶栏右侧操作区前置扩展（如文档搜索按钮）。 */
+  toolbarActionsStart?: ReactNode;
+  /** 挂在画布根容器内的悬浮叠层（如文档查找栏）。 */
+  overlay?: ReactNode;
+  /** 挂在滚动视口内的叠层（如降级高亮层）。 */
+  viewportOverlay?: ReactNode;
+  sectionRefExternal?: MutableRefObject<HTMLElement | null>;
+  viewportRefExternal?: MutableRefObject<HTMLDivElement | null>;
+  documentRefExternal?: MutableRefObject<HTMLDivElement | null>;
+  onRevisionChange?: (revision: number) => void;
   /** 文件编辑器标签页的持久化键；传入时在切离/重挂后恢复滚动位置与缩放倍率。 */
   viewStateKey?: string;
   /**
@@ -42,7 +59,34 @@ export function RepositoryCanvasPreview({
   const sectionRef = useRef<HTMLElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const setSectionNode = useCallback(
+    (node: HTMLElement | null) => {
+      sectionRef.current = node;
+      if (sectionRefExternal) sectionRefExternal.current = node;
+    },
+    [sectionRefExternal],
+  );
+  const setViewportNode = useCallback(
+    (node: HTMLDivElement | null) => {
+      viewportRef.current = node;
+      if (viewportRefExternal) viewportRefExternal.current = node;
+    },
+    [viewportRefExternal],
+  );
+  const setDocumentNode = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (documentRefExternal) documentRefExternal.current = node;
+    },
+    [documentRefExternal],
+  );
   const [revision, setRevision] = useState(0);
+  const bumpRevision = useCallback(() => {
+    setRevision((value) => {
+      const next = value + 1;
+      onRevisionChange?.(next);
+      return next;
+    });
+  }, [onRevisionChange]);
   const [zoom, setZoomState] = useState(() =>
     viewStateKey ? (getFileEditorTabViewState(viewStateKey)?.canvasZoom ?? 100) : 100,
   );
@@ -98,7 +142,11 @@ export function RepositoryCanvasPreview({
   useEffect(() => {
     if (!expanded) return;
     const close = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { event.stopPropagation(); setExpanded(false); }
+      if (event.key !== "Escape") return;
+      // 查找栏打开时由查找栏优先消费 Esc，不直接收起展开画布。
+      if (sectionRef.current?.querySelector(".app-md-find-bar")) return;
+      event.stopPropagation();
+      setExpanded(false);
     };
     window.addEventListener("keydown", close, true);
     return () => window.removeEventListener("keydown", close, true);
@@ -126,7 +174,7 @@ export function RepositoryCanvasPreview({
     const target = event.target;
     if (
       target instanceof Element &&
-      target.closest("a, button, input, textarea, select, iframe, .ant-select, [contenteditable='true'], [contenteditable='']")
+      target.closest("a, button, input, textarea, select, iframe, .ant-select, .app-md-find-bar, [contenteditable='true'], [contenteditable='']")
     ) {
       return;
     }
@@ -140,7 +188,7 @@ export function RepositoryCanvasPreview({
   const isFloatingChrome = chromeMode === "floating";
   return (
     <section
-      ref={sectionRef}
+      ref={setSectionNode}
       tabIndex={-1}
       onMouseDown={handleMouseDown}
       className={`app-canvas${isFloatingChrome ? " app-canvas--floating-chrome" : ""}${expanded ? " app-canvas--expanded" : ""}`}
@@ -150,8 +198,9 @@ export function RepositoryCanvasPreview({
         <div className="app-canvas__toolbar">
           {toolbarStart}
           <div className="app-canvas__actions">
+            {toolbarActionsStart}
             <Select size="small" aria-label="画布缩放" value={zoom} onChange={handleZoomChange} options={zoomOptions} />
-            <Button title={`刷新${surfaceLabel}`} size="small" icon={<ReloadOutlined />} onClick={() => setRevision((value) => value + 1)}>刷新{surfaceLabel}</Button>
+            <Button title={`刷新${surfaceLabel}`} size="small" icon={<ReloadOutlined />} onClick={bumpRevision}>刷新{surfaceLabel}</Button>
             {showExpand ? (
               <Button title={expanded ? "收起画布（Esc）" : "展开画布"} size="small" icon={expanded ? <CompressOutlined /> : <ExpandOutlined />}
                 onClick={() => setExpanded((value) => !value)}>{expanded ? "收起画布" : "展开画布"}</Button>
@@ -159,8 +208,10 @@ export function RepositoryCanvasPreview({
           </div>
         </div>
       ) : null}
-      <div ref={viewportRef} className="app-canvas__viewport" aria-busy={loading}>
-        {isDocument ? <div key={revision} className="app-canvas__document" style={{ width: `${10000 / zoom}%`, zoom: zoom / 100 }}>{children}</div> : loading ? <div className="app-canvas__loading"><Spin size="small" /> 正在加载{surfaceLabel}资源…</div> : (
+      {overlay}
+      <div ref={setViewportNode} className="app-canvas__viewport" aria-busy={loading}>
+        {viewportOverlay}
+        {isDocument ? <div key={revision} ref={setDocumentNode} className="app-canvas__document" style={{ width: `${10000 / zoom}%`, zoom: zoom / 100 }}>{children}</div> : loading ? <div className="app-canvas__loading"><Spin size="small" /> 正在加载{surfaceLabel}资源…</div> : (
           <iframe key={revision} ref={iframeRef} title={`${path} ${surfaceLabel}`} sandbox="allow-scripts" referrerPolicy="no-referrer"
             srcDoc={document}
             style={{ width: `${10000 / zoom}%`, height: `${10000 / zoom}%`, zoom: zoom / 100 }} />
@@ -185,7 +236,7 @@ export function RepositoryCanvasPreview({
             title={`刷新${surfaceLabel}`}
             aria-label={`刷新${surfaceLabel}`}
             icon={<ReloadOutlined />}
-            onClick={() => setRevision((value) => value + 1)}
+            onClick={bumpRevision}
           />
           {showExpand ? (
             <Button

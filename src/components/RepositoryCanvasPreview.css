@@ -1,4 +1,4 @@
-.app-canvas { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.app-canvas { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
 .app-canvas--floating-chrome { position: relative; }
 /* 程序化聚焦以承接 ⌘W/⌘S/⌥L；不显示焦点环（画布本身已是阅读面） */
 .app-canvas:focus { outline: none; }
@@ -16,6 +16,7 @@
   border-bottom: 1px solid var(--ant-color-border-secondary);
 }
 .app-canvas__viewport {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow: auto;

@@ -25,6 +25,7 @@ import {
   MoreOutlined,
   PlayCircleOutlined,
   SaveOutlined,
+  SearchOutlined,
 } from "@ant-design/icons";
 import { Button, Dropdown, message, Spin, type MenuProps } from "antd";
 import { applyStarterPromptToComposer } from "../constants/workflowUiEvents";
@@ -39,6 +40,8 @@ import {
   MONACO_LARGE_FILE_CHAR_THRESHOLD,
   resolveFileEditorKeepAliveLimit,
 } from "../utils/monacoLargeFile";
+import { isCanvasDocumentPath } from "../utils/canvasArtifacts";
+import type { MarkdownFindTrigger } from "./MarkdownFindBar";
 import {
   HTML_CANVAS_PREVIEW_MAX_CHARS,
   isHtmlCanvasPath,
@@ -118,6 +121,12 @@ function fileEditorOpenWebShortcutLabel(): string {
   return typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform)
     ? "⌥W"
     : "Alt+W";
+}
+
+function fileEditorFindShortcutLabel(): string {
+  return typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform)
+    ? "⌘F"
+    : "Ctrl+F";
 }
 
 const MODAL_OR_DRAWER_OPEN_SELECTOR =
@@ -307,6 +316,44 @@ export function RepositoryFileEditorPanel({
     },
     [canvasViewStateKeyFor],
   );
+  const [mdFindTrigger, setMdFindTrigger] = useState<{
+    path: string;
+    trigger: MarkdownFindTrigger;
+  } | null>(null);
+  const triggerActiveMdFind = useCallback(
+    (mode: "open" | "toggle") => {
+      if (!activeTab) return;
+      const targetPath = activeTab.relativePath;
+      setMdFindTrigger((prev) => ({
+        path: targetPath,
+        trigger: { nonce: (prev?.trigger.nonce ?? 0) + 1, mode },
+      }));
+    },
+    [activeTab],
+  );
+  const isActiveMdPreview = useMemo(() => {
+    if (
+      !activeTab
+      || activeTab.loading
+      || activeTab.diffOriginal !== undefined
+      || activeTab.documentPreview
+      || activeTab.imagePreview
+      || activeTab.webPreview
+      || activeTab.branchCompare
+    ) {
+      return false;
+    }
+    const contentLength = activeTab.content.length;
+    if (isCanvasDocumentPath(activeTab.relativePath)) {
+      return resolveTabCanvasRequested(activeTab) && contentLength < MONACO_LARGE_FILE_CHAR_THRESHOLD;
+    }
+    if (activeTab.relativePath.endsWith(".md") || activeTab.relativePath.endsWith(".mdx")) {
+      const mdPreviewRequested = mdPreviewByPath[`${activeTab.rootPath}::${activeTab.relativePath}`] ?? false;
+      return mdPreviewRequested && contentLength < MONACO_LARGE_FILE_CHAR_THRESHOLD;
+    }
+    return false;
+  }, [activeTab, mdPreviewByPath, resolveTabCanvasRequested]);
+  const findShortcutLabel = fileEditorFindShortcutLabel();
   const activeTabViewModeToggle = useMemo(() => {
     if (
       !activeTab
@@ -322,6 +369,7 @@ export function RepositoryFileEditorPanel({
     const contentLength = activeTab.content.length;
     if (isRepositoryCanvasPath(activeTab.relativePath)) {
       const isHtml = isHtmlCanvasPath(activeTab.relativePath);
+      const isMdCanvas = isCanvasDocumentPath(activeTab.relativePath);
       const canvasBlocked =
         contentLength >= (isHtml ? HTML_CANVAS_PREVIEW_MAX_CHARS : MONACO_LARGE_FILE_CHAR_THRESHOLD);
       const canvasActive = resolveTabCanvasRequested(activeTab) && !canvasBlocked;
@@ -334,22 +382,35 @@ export function RepositoryFileEditorPanel({
             ? "切换到页面预览（沙箱内运行，隔离于应用）"
             : "切换到画布阅读模式";
       return (
-        <HoverHint title={hintTitle}>
-          <Button
-            type="text"
-            size="small"
-            className="app-file-editor-mode-switch-btn"
-            icon={canvasActive ? <EditOutlined /> : <EyeOutlined />}
-            disabled={!canvasActive && canvasBlocked}
-            aria-label={hintTitle}
-            onClick={() => {
-              if (!canvasActive && canvasBlocked) return;
-              setTabCanvasRequested(activeTab, !canvasActive);
-            }}
-          >
-            {targetLabel}
-          </Button>
-        </HoverHint>
+        <>
+          {isMdCanvas && canvasActive ? (
+            <HoverHint title={`搜索文档内容（${findShortcutLabel}）`}>
+              <Button
+                type="text"
+                size="small"
+                icon={<SearchOutlined />}
+                aria-label="搜索文档内容"
+                onClick={() => triggerActiveMdFind("toggle")}
+              />
+            </HoverHint>
+          ) : null}
+          <HoverHint title={hintTitle}>
+            <Button
+              type="text"
+              size="small"
+              className="app-file-editor-mode-switch-btn"
+              icon={canvasActive ? <EditOutlined /> : <EyeOutlined />}
+              disabled={!canvasActive && canvasBlocked}
+              aria-label={hintTitle}
+              onClick={() => {
+                if (!canvasActive && canvasBlocked) return;
+                setTabCanvasRequested(activeTab, !canvasActive);
+              }}
+            >
+              {targetLabel}
+            </Button>
+          </HoverHint>
+        </>
       );
     }
     if (activeTab.relativePath.endsWith(".md") || activeTab.relativePath.endsWith(".mdx")) {
@@ -364,6 +425,17 @@ export function RepositoryFileEditorPanel({
           : "切换到 Markdown 预览";
       return (
         <>
+          {mdActive ? (
+            <HoverHint title={`搜索文档内容（${findShortcutLabel}）`}>
+              <Button
+                type="text"
+                size="small"
+                icon={<SearchOutlined />}
+                aria-label="搜索文档内容"
+                onClick={() => triggerActiveMdFind("toggle")}
+              />
+            </HoverHint>
+          ) : null}
           <HoverHint title={hintTitle}>
             <Button
               type="text"
@@ -403,7 +475,7 @@ export function RepositoryFileEditorPanel({
       );
     }
     return null;
-  }, [activeSessionId, activeTab, mdPreviewByPath, onMdPreviewTabChange, resolveTabCanvasRequested, setTabCanvasRequested]);
+  }, [activeSessionId, activeTab, findShortcutLabel, mdPreviewByPath, onMdPreviewTabChange, resolveTabCanvasRequested, setTabCanvasRequested, triggerActiveMdFind]);
   const activeHtmlBrowserUrl = useMemo(() => {
     if (!activeTab || activeTab.loading || activeTab.imagePreview || activeTab.webPreview || activeTab.branchCompare || !onOpenWebPage) return null;
     if (!isHtmlCanvasPath(activeTab.relativePath)) return null;
@@ -481,9 +553,9 @@ export function RepositoryFileEditorPanel({
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       if (isEscapeOwnedByNestedLayer(event.target)) return;
-      // 画布自身的「展开」是更内层叠层：Esc 先收画布，第二次才退全屏。
-      // （两者都挂在 window 捕获阶段，stopPropagation 拦不住同节点监听器，这里显式让位。）
-      if (panelRef.current?.querySelector(".app-canvas--expanded")) return;
+      // 画布自身的「展开」与 Markdown 查找栏是更内层叠层：Esc 优先关闭它们，再按才退全屏。
+      // （都挂在 window 捕获阶段，stopPropagation 拦不住同节点监听器，这里显式让位。）
+      if (panelRef.current?.querySelector(".app-canvas--expanded, .app-md-find-bar")) return;
       // 阻止冒泡：全局 Esc 还会触发会话取消等语义，退全屏时不能连带。
       event.preventDefault();
       event.stopPropagation();
@@ -659,6 +731,30 @@ export function RepositoryFileEditorPanel({
     window.addEventListener("keydown", handleCloseTabShortcut, { capture: true });
     return () => window.removeEventListener("keydown", handleCloseTabShortcut, { capture: true });
   }, [activePath, onCloseTab, tabs.length]);
+
+  // ⌘F / Ctrl+F：当前标签为 Markdown 预览且焦点在文件面板内时打开文档内查找栏；源码模式仍交由 Monaco 处理。
+  useEffect(() => {
+    if (!isActiveMdPreview) return;
+    const handleMdFindShortcut = (event: KeyboardEvent) => {
+      const mod = event.metaKey || event.ctrlKey;
+      if (!mod || event.shiftKey || event.altKey || event.isComposing || event.defaultPrevented) {
+        return;
+      }
+      if (event.key !== "f" && event.key !== "F" && event.code !== "KeyF") {
+        return;
+      }
+      if (isKeyShortcutCaptureListening()) return;
+      const panel = panelRef.current;
+      if (!panel || !isKeyboardEventInsidePanel(panel, event)) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      triggerActiveMdFind("open");
+    };
+    window.addEventListener("keydown", handleMdFindShortcut, { capture: true });
+    return () => window.removeEventListener("keydown", handleMdFindShortcut, { capture: true });
+  }, [isActiveMdPreview, triggerActiveMdFind]);
 
   // ⌘⇧V / Ctrl+Shift+V：焦点在文件编辑器内时，在 Markdown / HTML / 画布的「预览 ↔ 源码编辑」间快速切换。
   useEffect(() => {
@@ -1273,6 +1369,7 @@ export function RepositoryFileEditorPanel({
               onOpenRepositoryFile={onOpenRepositoryFile}
               onDiffNavigationStateChange={handleDiffNavigationStateChange}
               onDiffNavigationHandleChange={handleDiffNavigationHandleChange}
+              mdFindTrigger={mdFindTrigger && mdFindTrigger.path === tab.relativePath ? mdFindTrigger.trigger : null}
             />
           ))}
       </div>
