@@ -40,15 +40,12 @@ export function WindowChromeDragUnderlay({ className }: { className: string }) {
     const isRapidSecondPress = event.detail >= 2;
     const startClientX = event.clientX;
     const startClientY = event.clientY;
-    const startWinX = window.screenX;
-    const startWinY = window.screenY;
     let dragRequested = !isRapidSecondPress;
-    let retriedOnMove = false;
 
     const beginDrag = () => {
       stopSelectionRef.current?.();
       stopSelectionRef.current = suppressTextSelectionUntilMouseUp();
-      // 先发 start_overlay_window_drag，确保在 LeftMouseDown / LeftMouseDragged 期间第一时间到达主线程。
+      // 先发 start_overlay_window_drag，确保在 LeftMouseDown 期间第一时间到达主线程。
       void startOverlayWindowDrag();
       void setOverlayDragCursor("grabbing");
     };
@@ -66,30 +63,21 @@ export function WindowChromeDragUnderlay({ className }: { className: string }) {
         finishDrag();
         return;
       }
+      if (dragRequested) return;
       const movedPx = Math.hypot(
         moveEvent.clientX - startClientX,
         moveEvent.clientY - startClientY,
       );
-      if (!dragRequested) {
-        // 连续第二次点击（如刚点完聚焦又立刻拖）：未移动时保留双击最大化，移动 >= 4px 立即转为拖动。
-        if (movedPx >= 4) {
-          dragRequested = true;
-          beginDrag();
-        }
-        return;
-      }
-      // 首次 mousedown IPC 若与窗口激活竞态导致未接管，移动 >= 6px 且窗口未动时补发一次接管。
-      if (
-        !retriedOnMove &&
-        movedPx >= 6 &&
-        window.screenX === startWinX &&
-        window.screenY === startWinY
-      ) {
-        retriedOnMove = true;
-        void startOverlayWindowDrag();
+      // 连续第二次点击（如刚点完聚焦又立刻拖）：未移动时保留双击最大化，移动 >= 4px 立即转为拖动。
+      if (movedPx >= 4) {
+        dragRequested = true;
+        window.removeEventListener("mousemove", onWindowMouseMove, true);
+        beginDrag();
       }
     };
-    window.addEventListener("mousemove", onWindowMouseMove, true);
+    if (isRapidSecondPress) {
+      window.addEventListener("mousemove", onWindowMouseMove, true);
+    }
     window.addEventListener("mouseup", finishDrag, true);
     window.addEventListener("blur", finishDrag);
     stopDragWatchRef.current = () => {

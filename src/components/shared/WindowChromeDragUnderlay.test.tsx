@@ -110,3 +110,24 @@ test("连续第二次按下后若发生移动（>=4px）会立即转为拖动窗
 
   expect(invoked.some((item) => item.cmd === "start_overlay_window_drag")).toBe(true);
 });
+
+test("单次按下并拖动过程中不会重复派发 start_overlay_window_drag", async () => {
+  await act(async () => {
+    root.render(<WindowChromeDragUnderlay className="test-drag-underlay" />);
+  });
+  const el = container.querySelector<HTMLDivElement>(".test-drag-underlay")!;
+
+  await act(async () => {
+    el.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, button: 0, detail: 1, clientX: 100, clientY: 16 }),
+    );
+    window.dispatchEvent(
+      new MouseEvent("mousemove", { bubbles: true, buttons: 1, clientX: 120, clientY: 16 }),
+    );
+    window.dispatchEvent(
+      new MouseEvent("mousemove", { bubbles: true, buttons: 1, clientX: 160, clientY: 20 }),
+    );
+  });
+
+  expect(invoked.filter((item) => item.cmd === "start_overlay_window_drag")).toHaveLength(1);
+});

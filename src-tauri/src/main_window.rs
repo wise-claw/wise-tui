@@ -20,20 +20,50 @@ pub fn is_primary_main_workspace_window_label(label: &str) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-struct ManualOverlayDragState {
-    win: tauri::Window,
-    start_mouse_screen: (f64, f64),
-    start_window_origin: (f64, f64),
-    did_move_manually: bool,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OverlayDragPhase {
+    /// 已向 WindowServer 提交 `performWindowDragWithEvent:`，等待确认是否已由系统接管。
+    /// 在此阶段绝不调用 `setFrameOrigin:`，避免与 WindowServer 竞态抢位置导致抖动。
+    AwaitingNativeTakeover {
+        started_at: std::time::Instant,
+        drag_events_seen: u8,
+    },
+    /// 已确认 WindowServer 正在拖动窗口，本轮按下不再介入。
+    NativeActive,
+    /// 已确认 WindowServer 未接管，由主线程平滑接管 `setFrameOrigin:` 并消费拖动事件。
+    ManualActive,
 }
+
+#[cfg(target_os = "macos")]
+struct OverlayDragSession {
+    win: tauri::Window,
+    window_number: isize,
+    event_number: Option<isize>,
+    phase: OverlayDragPhase,
+    /// 调用 `performWindowDragWithEvent:` 之后的窗口原点，用于探测 WindowServer 是否已开始移动窗口。
+    initial_window_origin: (f64, f64),
+    /// 调用 `performWindowDragWithEvent:` 之后的鼠标屏幕坐标，用于判断用户是否持续拖动但窗口未动。
+    post_call_mouse_screen: (f64, f64),
+    /// 手动兜底拖动时使用的锚点（优先与 LeftMouseDown 抓取点对齐，避免偏离光标）。
+    anchor_window_origin: (f64, f64),
+    anchor_mouse_screen: (f64, f64),
+    last_requested_origin: Option<(f64, f64)>,
+    last_observed_origin: (f64, f64),
+}
+
+#[cfg(target_os = "macos")]
+static OVERLAY_DRAG_CURSOR_MODE: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(0);
 
 #[cfg(target_os = "macos")]
 thread_local! {
     static LAST_LEFT_MOUSE_DOWN: std::cell::RefCell<
         Option<objc2::rc::Retained<objc2_app_kit::NSEvent>>,
     > = const { std::cell::RefCell::new(None) };
-    static MANUAL_OVERLAY_DRAG: std::cell::RefCell<Option<ManualOverlayDragState>> =
+    static OVERLAY_DRAG_SESSION: std::cell::RefCell<Option<OverlayDragSession>> =
         const { std::cell::RefCell::new(None) };
+    static APPLYING_MANUAL_OVERLAY_MOVE: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -43,33 +73,136 @@ fn compute_manual_drag_origin(
     current_mouse: (f64, f64),
 ) -> (f64, f64) {
     (
-        start_origin.0 + (current_mouse.0 - start_mouse.0),
-        start_origin.1 + (current_mouse.1 - start_mouse.1),
+        (start_origin.0 + (current_mouse.0 - start_mouse.0)).round(),
+        (start_origin.1 + (current_mouse.1 - start_mouse.1)).round(),
     )
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn has_origin_moved(a: (f64, f64), b: (f64, f64), threshold: f64) -> bool {
+    (a.0 - b.0).abs() >= threshold || (a.1 - b.1).abs() >= threshold
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn should_promote_to_manual_drag(
+    elapsed_ms: u64,
+    drag_events_seen: u8,
+    cursor_travel_pt: f64,
+) -> bool {
+    cursor_travel_pt >= 3.0 && (elapsed_ms >= 45 || drag_events_seen >= 4)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn resolve_manual_drag_anchor(
+    pre_frame_origin: (f64, f64),
+    post_frame_origin: (f64, f64),
+    post_mouse_screen: (f64, f64),
+    left_down_screen: Option<(f64, f64)>,
+) -> ((f64, f64), (f64, f64)) {
+    const MAX_GRAB_DRIFT_PT: f64 = 120.0;
+    if let Some(down_screen) = left_down_screen {
+        let drift = (post_mouse_screen.0 - down_screen.0)
+            .hypot(post_mouse_screen.1 - down_screen.1);
+        if drift <= MAX_GRAB_DRIFT_PT {
+            return (pre_frame_origin, down_screen);
+        }
+    }
+    (post_frame_origin, post_mouse_screen)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn is_same_drag_session(
+    active: Option<(isize, Option<isize>)>,
+    window_number: isize,
+    event_number: Option<isize>,
+) -> bool {
+    let Some((active_win, active_event)) = active else {
+        return false;
+    };
+    if active_win != window_number {
+        return false;
+    }
+    match (active_event, event_number) {
+        (Some(a), Some(b)) => a == b,
+        _ => true,
+    }
+}
+
 #[cfg(target_os = "macos")]
-fn clear_manual_overlay_drag_macos(lock_window: bool) {
-    let prev = MANUAL_OVERLAY_DRAG.with(|slot| slot.borrow_mut().take());
-    if lock_window {
-        if let Some(state) = prev {
-            if let Ok(ptr) = state.win.ns_window() {
-                if !ptr.is_null() {
-                    unsafe {
-                        let obj = ptr as *const objc2::runtime::AnyObject;
-                        let _: () = objc2::msg_send![obj, setMovable: false];
-                        let _: () = objc2::msg_send![obj, setMovableByWindowBackground: false];
-                    }
-                }
+fn lock_overlay_window_movable_macos(win: &tauri::Window) {
+    if let Ok(ptr) = win.ns_window() {
+        if !ptr.is_null() {
+            unsafe {
+                let obj = ptr as *const objc2::runtime::AnyObject;
+                let _: () = objc2::msg_send![obj, setMovable: false];
+                let _: () = objc2::msg_send![obj, setMovableByWindowBackground: false];
             }
         }
     }
 }
 
+#[cfg(target_os = "macos")]
+fn clear_overlay_drag_session_macos(lock_window: bool) {
+    let prev = OVERLAY_DRAG_SESSION.with(|slot| slot.borrow_mut().take());
+    if lock_window {
+        if let Some(state) = prev {
+            lock_overlay_window_movable_macos(&state.win);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn is_native_overlay_drag_active_macos() -> bool {
+    OVERLAY_DRAG_SESSION.with(|slot| {
+        slot.try_borrow()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(|s| s.phase == OverlayDragPhase::NativeActive))
+            .unwrap_or(false)
+    })
+}
+
+/// 当窗口收到系统 `WindowEvent::Moved`（且并非我们手动 `setFrameOrigin:` 触发）时，
+/// 说明 macOS WindowServer 正在原生拖动窗口，立即将本轮拖动标记为 `NativeActive`，
+/// 彻底杜绝手动兜底与 WindowServer 竞态抢位置导致的抖动。
+#[cfg(target_os = "macos")]
+pub fn notify_overlay_window_moved(win: &tauri::Window) {
+    let mark_native = |window_number: isize| {
+        if APPLYING_MANUAL_OVERLAY_MOVE.with(|flag| flag.get()) {
+            return;
+        }
+        OVERLAY_DRAG_SESSION.with(|slot| {
+            if let Ok(mut guard) = slot.try_borrow_mut() {
+                if let Some(state) = guard.as_mut() {
+                    if state.window_number == window_number {
+                        state.phase = OverlayDragPhase::NativeActive;
+                    }
+                }
+            }
+        });
+    };
+
+    if objc2::MainThreadMarker::new().is_some() {
+        if let Ok(ptr) = win.ns_window() {
+            if !ptr.is_null() {
+                let window_number: isize = unsafe {
+                    let obj = ptr as *const objc2::runtime::AnyObject;
+                    objc2::msg_send![obj, windowNumber]
+                };
+                mark_native(window_number);
+            }
+        }
+    } else {
+        let win = win.clone();
+        let _ = win.clone().run_on_main_thread(move || {
+            notify_overlay_window_moved(&win);
+        });
+    }
+}
+
 /// 在主线程捕获真实的 `LeftMouseDown` / `LeftMouseDragged` / `LeftMouseUp` 事件：
 /// 1) 保留原始 `LeftMouseDown` 供 `performWindowDragWithEvent:` 优先走系统 WindowServer 原生拖动；
-/// 2) 当异步 IPC 晚到或未聚焦首击导致 `performWindowDragWithEvent:` 静默未接管时，
-///    由 `LeftMouseDragged` 立即接管并直接驱动 `setFrameOrigin:`，确保顶栏拖动始终灵敏不失灵。
+/// 2) 仅在确认 WindowServer 未接管（经过短宽限窗口且窗口原点纹丝不动）时，才平滑切换到手动 `setFrameOrigin:`
+///    并消费 `LeftMouseDragged` 事件，既保证不失灵又彻底避免与 WindowServer / WebView 竞态抖动。
 #[cfg(target_os = "macos")]
 fn ensure_overlay_drag_event_monitor_macos() {
     use std::ptr::NonNull;
@@ -92,54 +225,139 @@ fn ensure_overlay_drag_event_monitor_macos() {
                 LAST_LEFT_MOUSE_DOWN.with(|slot| {
                     *slot.borrow_mut() = Some(retained);
                 });
-                clear_manual_overlay_drag_macos(false);
+                clear_overlay_drag_session_macos(false);
             }
             NSEventType::LeftMouseDragged => {
                 if NSEvent::pressedMouseButtons() & 1 == 0 {
-                    clear_manual_overlay_drag_macos(true);
-                } else {
-                    let mut should_disarm = false;
-                    MANUAL_OVERLAY_DRAG.with(|slot| {
-                        let mut guard = slot.borrow_mut();
-                        let Some(state) = guard.as_mut() else {
-                            return;
-                        };
-                        let Ok(ptr) = state.win.ns_window() else {
-                            should_disarm = true;
-                            return;
-                        };
-                        if ptr.is_null() {
-                            should_disarm = true;
-                            return;
-                        }
-                        unsafe {
-                            let ns_window = ptr as *const objc2::runtime::AnyObject;
-                            let frame: NSRect = objc2::msg_send![ns_window, frame];
-                            // 若 WindowServer 已异步移动窗口，立即退出手动兜底，避免与系统拖动冲突。
-                            if !state.did_move_manually
-                                && ((frame.origin.x - state.start_window_origin.0).abs() >= 1.0
-                                    || (frame.origin.y - state.start_window_origin.1).abs() >= 1.0)
-                            {
-                                should_disarm = true;
-                                return;
+                    clear_overlay_drag_session_macos(true);
+                    return event.as_ptr();
+                }
+
+                // 在持有 RefCell 借用期间只做状态决策，不调用 setFrameOrigin:，
+                // 避免触发 windowDidMove: 回调重入导致借用冲突。
+                enum DragAction {
+                    PassThrough,
+                    ConsumeNoMove,
+                    ApplyManualMove {
+                        ns_window: *const objc2::runtime::AnyObject,
+                        next_origin: (f64, f64),
+                    },
+                    ClearAndPassThrough,
+                }
+
+                let action = OVERLAY_DRAG_SESSION.with(|slot| {
+                    let mut guard = slot.borrow_mut();
+                    let Some(state) = guard.as_mut() else {
+                        return DragAction::PassThrough;
+                    };
+                    if state.phase == OverlayDragPhase::NativeActive {
+                        return DragAction::PassThrough;
+                    }
+                    let Ok(ptr) = state.win.ns_window() else {
+                        return DragAction::ClearAndPassThrough;
+                    };
+                    if ptr.is_null() {
+                        return DragAction::ClearAndPassThrough;
+                    }
+                    let ns_window = ptr as *const objc2::runtime::AnyObject;
+                    let frame: NSRect = unsafe { objc2::msg_send![ns_window, frame] };
+                    let current_origin = (frame.origin.x, frame.origin.y);
+                    let screen = NSEvent::mouseLocation();
+                    let current_mouse = (screen.x, screen.y);
+
+                    match state.phase {
+                        OverlayDragPhase::NativeActive => DragAction::PassThrough,
+                        OverlayDragPhase::AwaitingNativeTakeover {
+                            started_at,
+                            ref mut drag_events_seen,
+                        } => {
+                            // 若 WindowServer 已移动窗口，立即转入 NativeActive，绝不介入。
+                            if has_origin_moved(current_origin, state.initial_window_origin, 0.5) {
+                                state.phase = OverlayDragPhase::NativeActive;
+                                return DragAction::PassThrough;
                             }
-                            let screen = NSEvent::mouseLocation();
-                            let (next_x, next_y) = compute_manual_drag_origin(
-                                state.start_window_origin,
-                                state.start_mouse_screen,
-                                (screen.x, screen.y),
+                            *drag_events_seen = drag_events_seen.saturating_add(1);
+                            let elapsed_ms = started_at.elapsed().as_millis() as u64;
+                            let travel = (current_mouse.0 - state.post_call_mouse_screen.0)
+                                .hypot(current_mouse.1 - state.post_call_mouse_screen.1);
+                            if !should_promote_to_manual_drag(
+                                elapsed_ms,
+                                *drag_events_seen,
+                                travel,
+                            ) {
+                                return DragAction::PassThrough;
+                            }
+                            state.phase = OverlayDragPhase::ManualActive;
+                            state.last_observed_origin = current_origin;
+                            let next_origin = compute_manual_drag_origin(
+                                state.anchor_window_origin,
+                                state.anchor_mouse_screen,
+                                current_mouse,
                             );
-                            if (next_x - frame.origin.x).abs() >= 0.5
-                                || (next_y - frame.origin.y).abs() >= 0.5
-                            {
-                                let origin = NSPoint { x: next_x, y: next_y };
-                                let _: () = objc2::msg_send![ns_window, setFrameOrigin: origin];
-                                state.did_move_manually = true;
+                            if state.last_requested_origin == Some(next_origin) {
+                                return DragAction::ConsumeNoMove;
+                            }
+                            state.last_requested_origin = Some(next_origin);
+                            DragAction::ApplyManualMove {
+                                ns_window,
+                                next_origin,
                             }
                         }
-                    });
-                    if should_disarm {
-                        clear_manual_overlay_drag_macos(false);
+                        OverlayDragPhase::ManualActive => {
+                            // 若外部（WindowServer）意外接管并移动了窗口，立即让权。
+                            if has_origin_moved(current_origin, state.last_observed_origin, 2.0) {
+                                state.phase = OverlayDragPhase::NativeActive;
+                                return DragAction::PassThrough;
+                            }
+                            let next_origin = compute_manual_drag_origin(
+                                state.anchor_window_origin,
+                                state.anchor_mouse_screen,
+                                current_mouse,
+                            );
+                            if state.last_requested_origin == Some(next_origin) {
+                                return DragAction::ConsumeNoMove;
+                            }
+                            state.last_requested_origin = Some(next_origin);
+                            DragAction::ApplyManualMove {
+                                ns_window,
+                                next_origin,
+                            }
+                        }
+                    }
+                });
+
+                match action {
+                    DragAction::PassThrough => {}
+                    DragAction::ClearAndPassThrough => {
+                        clear_overlay_drag_session_macos(false);
+                    }
+                    DragAction::ConsumeNoMove => {
+                        return std::ptr::null_mut();
+                    }
+                    DragAction::ApplyManualMove {
+                        ns_window,
+                        next_origin,
+                    } => {
+                        APPLYING_MANUAL_OVERLAY_MOVE.with(|flag| flag.set(true));
+                        let actual_origin = unsafe {
+                            let origin = NSPoint {
+                                x: next_origin.0,
+                                y: next_origin.1,
+                            };
+                            let _: () = objc2::msg_send![ns_window, setFrameOrigin: origin];
+                            let after: NSRect = objc2::msg_send![ns_window, frame];
+                            (after.origin.x, after.origin.y)
+                        };
+                        APPLYING_MANUAL_OVERLAY_MOVE.with(|flag| flag.set(false));
+                        OVERLAY_DRAG_SESSION.with(|slot| {
+                            if let Ok(mut guard) = slot.try_borrow_mut() {
+                                if let Some(state) = guard.as_mut() {
+                                    state.last_observed_origin = actual_origin;
+                                }
+                            }
+                        });
+                        // 手动拖动期间消费 LeftMouseDragged，避免 WebView 收到错位坐标并反复触发 mousemove/IPC。
+                        return std::ptr::null_mut();
                     }
                 }
             }
@@ -147,7 +365,10 @@ fn ensure_overlay_drag_event_monitor_macos() {
                 LAST_LEFT_MOUSE_DOWN.with(|slot| {
                     *slot.borrow_mut() = None;
                 });
-                clear_manual_overlay_drag_macos(true);
+                clear_overlay_drag_session_macos(true);
+                if OVERLAY_DRAG_CURSOR_MODE.load(Ordering::Relaxed) == 2 {
+                    OVERLAY_DRAG_CURSOR_MODE.store(0, Ordering::Relaxed);
+                }
             }
             _ => {}
         }
@@ -188,24 +409,14 @@ pub fn disable_native_overlay_titlebar_drag(win: &tauri::Window) {
         if NSEvent::pressedMouseButtons() & 1 != 0 {
             return;
         }
-        let Ok(ptr) = win.ns_window() else {
-            return;
-        };
-        if ptr.is_null() {
-            return;
-        }
-        unsafe {
-            let obj = ptr as *const objc2::runtime::AnyObject;
-            let _: () = objc2::msg_send![obj, setMovable: false];
-            let _: () = objc2::msg_send![obj, setMovableByWindowBackground: false];
-        }
+        lock_overlay_window_movable_macos(&win);
     });
 }
 
 /// Overlay 顶栏在 `LeftMouseDown` 后调用 `performWindowDragWithEvent:`。
-/// macOS 26/27 AppKit 要求 `isMovable == true` 且优先传入真实的 `LeftMouseDown` 事件；
-/// 先复用 `NSApp.currentEvent` 或主线程监听器缓存的真实 `LeftMouseDown`（仅校验坐标在窗口范围内，
-/// 允许按下后立即快速拖动导致的位移），仅在拿不到有效真实事件时才退回合成修正事件。
+/// macOS 26/27 AppKit 要求 `isMovable == true` 且传入真实的 `LeftMouseDown` 事件；
+/// 先去重同一轮按下的重复 IPC，优先复用真实 `LeftMouseDown` 交给 WindowServer 原生拖动，
+/// 仅在宽限窗口后确认 WindowServer 未接管时才由主线程兜底，杜绝双路径同时拖动导致的抖动。
 #[cfg(target_os = "macos")]
 fn perform_overlay_chrome_drag(
     win: &tauri::Window,
@@ -213,18 +424,13 @@ fn perform_overlay_chrome_drag(
     event: Option<&objc2_app_kit::NSEvent>,
     cached_left_down: Option<&objc2_app_kit::NSEvent>,
 ) {
-    use objc2::runtime::AnyObject;
     use objc2_app_kit::{NSEvent, NSEventType};
-    use objc2_foundation::{NSPoint, NSRect};
+    use objc2_foundation::NSRect;
 
     unsafe {
-        clear_manual_overlay_drag_macos(false);
-        // 必须在 performWindowDragWithEvent: 前恢复 movable=true，否则 macOS AppKit 会拒绝拖动窗口。
-        let _: () = objc2::msg_send![ns_window, setMovable: true];
-
         let target_window_number: isize = objc2::msg_send![ns_window, windowNumber];
-        let frame: NSRect = objc2::msg_send![ns_window, frame];
-        let start_mouse = NSEvent::mouseLocation();
+        let pre_frame: NSRect = objc2::msg_send![ns_window, frame];
+        let pre_origin = (pre_frame.origin.x, pre_frame.origin.y);
 
         let is_valid_left_down = |candidate: &NSEvent| -> bool {
             if candidate.r#type() != NSEventType::LeftMouseDown {
@@ -234,76 +440,93 @@ fn perform_overlay_chrome_drag(
                 return false;
             }
             let loc = candidate.locationInWindow();
-            is_point_within_window_bounds(loc.x, loc.y, frame.size.width, frame.size.height)
-        };
-        let is_valid_left_dragged = |candidate: &NSEvent| -> bool {
-            candidate.r#type() == NSEventType::LeftMouseDragged
-                && candidate.windowNumber() == target_window_number
+            is_point_within_window_bounds(loc.x, loc.y, pre_frame.size.width, pre_frame.size.height)
         };
 
-        let direct_event = event
+        let direct_left_down = event
             .filter(|current| is_valid_left_down(current))
-            .or_else(|| cached_left_down.filter(|cached| is_valid_left_down(cached)))
-            .or_else(|| event.filter(|current| is_valid_left_dragged(current)));
+            .or_else(|| cached_left_down.filter(|cached| is_valid_left_down(cached)));
 
-        if let Some(current) = direct_event {
-            let _: () = objc2::msg_send![ns_window, performWindowDragWithEvent: current];
-        } else {
-            let grab: NSPoint = objc2::msg_send![ns_window, convertPointFromScreen: start_mouse];
-            let source_event = cached_left_down
-                .filter(|cached| cached.windowNumber() == target_window_number)
-                .or(event);
-            let flags = source_event
-                .map(|current| current.modifierFlags())
-                .unwrap_or(objc2_app_kit::NSEventModifierFlags::empty());
-            let timestamp = source_event.map(|current| current.timestamp()).unwrap_or(0.0);
-            let event_number = source_event
-                .filter(|current| {
-                    matches!(
-                        current.r#type(),
-                        NSEventType::LeftMouseDown
-                            | NSEventType::LeftMouseDragged
-                            | NSEventType::LeftMouseUp
-                    )
-                })
-                .map(|current| current.eventNumber())
-                .unwrap_or(0isize);
-            let corrected: *mut AnyObject = objc2::msg_send![
-                objc2::class!(NSEvent),
-                mouseEventWithType: 1usize,
-                location: grab,
-                modifierFlags: flags,
-                timestamp: timestamp,
-                windowNumber: target_window_number,
-                context: std::ptr::null::<AnyObject>(),
-                eventNumber: event_number,
-                clickCount: 1isize,
-                pressure: 1.0f32
-            ];
-            if !corrected.is_null() {
-                let _: () = objc2::msg_send![ns_window, performWindowDragWithEvent: corrected];
-            } else if let Some(current) = event {
-                let _: () = objc2::msg_send![ns_window, performWindowDragWithEvent: current];
-            }
+        let event_number = direct_left_down
+            .map(|ev| ev.eventNumber())
+            .or_else(|| {
+                event
+                    .filter(|current| {
+                        current.windowNumber() == target_window_number
+                            && matches!(
+                                current.r#type(),
+                                NSEventType::LeftMouseDown | NSEventType::LeftMouseDragged
+                            )
+                    })
+                    .map(|current| current.eventNumber())
+            });
+
+        // 同一轮鼠标按下的重复 IPC 直接忽略，避免拖动中途二次触发 performWindowDragWithEvent: 或重置锚点导致跳动。
+        let already_active = OVERLAY_DRAG_SESSION.with(|slot| {
+            let guard = slot.borrow();
+            let active = guard.as_ref().map(|s| (s.window_number, s.event_number));
+            is_same_drag_session(active, target_window_number, event_number)
+        });
+        if already_active {
+            return;
         }
 
-        // 若 performWindowDragWithEvent: 为同步模态循环且返回时鼠标已松开，立刻恢复锁定；
-        // 若返回时左键仍按下，则挂起主线程 LeftMouseDragged 兜底：若 WindowServer 未异步接管，
-        // 下一个鼠标移动事件会立刻通过 setFrameOrigin: 驱动窗口跟随，彻底避免失灵。
+        clear_overlay_drag_session_macos(false);
+        // 必须在 performWindowDragWithEvent: 前恢复 movable=true，否则 macOS AppKit 会拒绝拖动窗口。
+        let _: () = objc2::msg_send![ns_window, setMovable: true];
+
+        let left_down_screen = direct_left_down.map(|down| {
+            let loc = down.locationInWindow();
+            (pre_origin.0 + loc.x, pre_origin.1 + loc.y)
+        });
+
+        let invoked_native = if let Some(current) = direct_left_down {
+            let _: () = objc2::msg_send![ns_window, performWindowDragWithEvent: current];
+            true
+        } else {
+            false
+        };
+
+        // 若 performWindowDragWithEvent: 为同步模态循环且返回时鼠标已松开，立刻恢复锁定。
         if NSEvent::pressedMouseButtons() & 1 == 0 {
             let _: () = objc2::msg_send![ns_window, setMovable: false];
-        } else {
-            let post_frame: NSRect = objc2::msg_send![ns_window, frame];
-            let post_mouse = NSEvent::mouseLocation();
-            MANUAL_OVERLAY_DRAG.with(|slot| {
-                *slot.borrow_mut() = Some(ManualOverlayDragState {
-                    win: win.clone(),
-                    start_mouse_screen: (post_mouse.x, post_mouse.y),
-                    start_window_origin: (post_frame.origin.x, post_frame.origin.y),
-                    did_move_manually: false,
-                });
-            });
+            let _: () = objc2::msg_send![ns_window, setMovableByWindowBackground: false];
+            return;
         }
+
+        let post_frame: NSRect = objc2::msg_send![ns_window, frame];
+        let post_origin = (post_frame.origin.x, post_frame.origin.y);
+        let post_mouse_pt = NSEvent::mouseLocation();
+        let post_mouse = (post_mouse_pt.x, post_mouse_pt.y);
+
+        let phase = if !invoked_native {
+            OverlayDragPhase::ManualActive
+        } else if has_origin_moved(post_origin, pre_origin, 0.5) {
+            OverlayDragPhase::NativeActive
+        } else {
+            OverlayDragPhase::AwaitingNativeTakeover {
+                started_at: std::time::Instant::now(),
+                drag_events_seen: 0,
+            }
+        };
+
+        let (anchor_window_origin, anchor_mouse_screen) =
+            resolve_manual_drag_anchor(pre_origin, post_origin, post_mouse, left_down_screen);
+
+        OVERLAY_DRAG_SESSION.with(|slot| {
+            *slot.borrow_mut() = Some(OverlayDragSession {
+                win: win.clone(),
+                window_number: target_window_number,
+                event_number,
+                phase,
+                initial_window_origin: post_origin,
+                post_call_mouse_screen: post_mouse,
+                anchor_window_origin,
+                anchor_mouse_screen,
+                last_requested_origin: None,
+                last_observed_origin: post_origin,
+            });
+        });
     }
 }
 
@@ -334,9 +557,8 @@ fn start_overlay_window_drag_macos(win: &tauri::Window) {
 
 #[cfg(target_os = "macos")]
 fn set_overlay_drag_cursor_macos(kind: &str) {
-    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+    use std::sync::atomic::{AtomicBool, Ordering};
 
-    static MODE: AtomicU8 = AtomicU8::new(0);
     static MONITOR_INSTALLED: AtomicBool = AtomicBool::new(false);
 
     fn apply(mode: u8) {
@@ -359,7 +581,7 @@ fn set_overlay_drag_cursor_macos(kind: &str) {
         "reset" => 0,
         _ => 1,
     };
-    MODE.store(mode, Ordering::Relaxed);
+    OVERLAY_DRAG_CURSOR_MODE.store(mode, Ordering::Relaxed);
     apply(mode);
 
     if MONITOR_INSTALLED.swap(true, Ordering::Relaxed) {
@@ -367,10 +589,14 @@ fn set_overlay_drag_cursor_macos(kind: &str) {
     }
     use std::ptr::NonNull;
     use block2::RcBlock;
-    use objc2_app_kit::{NSEvent, NSEventMask};
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventType};
 
     let block = RcBlock::new(|event: NonNull<NSEvent>| -> *mut NSEvent {
-        let current = MODE.load(Ordering::Relaxed);
+        let ev = unsafe { event.as_ref() };
+        if ev.r#type() == NSEventType::LeftMouseDragged && is_native_overlay_drag_active_macos() {
+            return event.as_ptr();
+        }
+        let current = OVERLAY_DRAG_CURSOR_MODE.load(Ordering::Relaxed);
         if current != 0 {
             apply(current);
         }
@@ -413,7 +639,7 @@ pub fn end_overlay_window_drag(window: tauri::Window) -> Result<(), String> {
         let _ = window.run_on_main_thread(move || {
             use objc2_app_kit::NSEvent;
             if NSEvent::pressedMouseButtons() & 1 == 0 {
-                clear_manual_overlay_drag_macos(false);
+                clear_overlay_drag_session_macos(false);
             }
             disable_native_overlay_titlebar_drag(&win);
         });
@@ -927,5 +1153,51 @@ mod tests {
             compute_manual_drag_origin((100.0, 200.0), (500.0, 600.0), (545.0, 580.0)),
             (145.0, 180.0)
         );
+        // 子像素屏幕坐标对齐到整点，避免 setFrameOrigin: 产生 1pt 抖动。
+        assert_eq!(
+            compute_manual_drag_origin((100.0, 200.0), (500.2, 600.8), (545.6, 580.1)),
+            (145.0, 179.0)
+        );
+    }
+
+    #[test]
+    fn manual_fallback_waits_for_native_takeover_grace_window() {
+        assert!(!should_promote_to_manual_drag(10, 1, 8.0));
+        assert!(!should_promote_to_manual_drag(30, 3, 12.0));
+        assert!(!should_promote_to_manual_drag(60, 5, 1.5));
+        assert!(should_promote_to_manual_drag(45, 1, 3.0));
+        assert!(should_promote_to_manual_drag(16, 4, 4.0));
+    }
+
+    #[test]
+    fn manual_drag_anchor_prefers_valid_left_down_and_guards_large_drift() {
+        assert_eq!(
+            resolve_manual_drag_anchor(
+                (100.0, 200.0),
+                (100.0, 200.0),
+                (512.0, 604.0),
+                Some((500.0, 600.0)),
+            ),
+            ((100.0, 200.0), (500.0, 600.0))
+        );
+        assert_eq!(
+            resolve_manual_drag_anchor(
+                (100.0, 200.0),
+                (100.0, 200.0),
+                (900.0, 600.0),
+                Some((500.0, 600.0)),
+            ),
+            ((100.0, 200.0), (900.0, 600.0))
+        );
+    }
+
+    #[test]
+    fn deduplicates_same_drag_session_by_window_and_event_number() {
+        assert!(is_same_drag_session(Some((42, Some(7))), 42, Some(7)));
+        assert!(!is_same_drag_session(Some((42, Some(7))), 42, Some(8)));
+        assert!(!is_same_drag_session(Some((42, Some(7))), 99, Some(7)));
+        assert!(!is_same_drag_session(None, 42, Some(7)));
+        assert!(has_origin_moved((100.0, 200.0), (100.6, 200.0), 0.5));
+        assert!(!has_origin_moved((100.0, 200.0), (100.2, 200.1), 0.5));
     }
 }

@@ -364,6 +364,10 @@ pub fn run() {
                     let _ = in_app_shortcuts::sync_in_app_shortcuts_for_focus(window.app_handle());
                 }
                 if is_main_workspace {
+                    #[cfg(target_os = "macos")]
+                    if let tauri::WindowEvent::Moved(_) = event {
+                        main_window::notify_overlay_window_moved(window);
+                    }
                     if let tauri::WindowEvent::Resized(_) = event {
                         main_window::sync_fullscreen_focus_on_resized(window);
                     }
