@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import {
   readLeftBottomTabFromStorage,
+  readLeftFilesExplorerCollapsedFromStorage,
   writeLeftBottomTabToStorage,
+  writeLeftFilesExplorerCollapsedToStorage,
 } from "./sidebarStorage";
 
 function installLocalStorageMock(): void {
@@ -49,5 +51,25 @@ describe("sidebarStorage leftBottomTab", () => {
   test("falls back to files for invalid stored value", () => {
     localStorage.setItem("wise.leftPanel.bottomTab", "invalid");
     expect(readLeftBottomTabFromStorage()).toBe("files");
+  });
+});
+
+describe("sidebarStorage leftFilesExplorerCollapsed", () => {
+  beforeEach(() => {
+    installLocalStorageMock();
+  });
+
+  test("defaults to collapsed (hidden) when unset or only legacy key exists", () => {
+    expect(readLeftFilesExplorerCollapsedFromStorage()).toBe(true);
+    localStorage.setItem("wise.leftPanel.filesExplorerCollapsed", "0");
+    expect(readLeftFilesExplorerCollapsedFromStorage()).toBe(true);
+  });
+
+  test("persists explicit expanded and collapsed states", () => {
+    writeLeftFilesExplorerCollapsedToStorage(false);
+    expect(readLeftFilesExplorerCollapsedFromStorage()).toBe(false);
+
+    writeLeftFilesExplorerCollapsedToStorage(true);
+    expect(readLeftFilesExplorerCollapsedFromStorage()).toBe(true);
   });
 });

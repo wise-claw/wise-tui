@@ -9,6 +9,7 @@ pub(super) struct Controls<'a> {
     capture_error: Option<&'static str>,
     incomplete: bool,
     labels: std::collections::HashMap<String, Option<&'a Value>>,
+    normalized: std::collections::HashMap<String, Option<&'a Value>>,
     buttons: std::collections::HashMap<&'a str, Option<&'a Value>>,
     width: u32,
     height: u32,
@@ -29,6 +30,7 @@ impl<'a> Controls<'a> {
         let mut capture_error = (root["screenshot_frame_valid"] == false)
             .then_some("截图与窗口几何信息不一致，请重新检查窗口。");
         let mut labels = std::collections::HashMap::with_capacity(rows.len().min(LIMIT));
+        let mut normalized = std::collections::HashMap::with_capacity(rows.len().min(LIMIT));
         let mut buttons = std::collections::HashMap::new();
         for row in rows.iter().take(LIMIT) {
             if row["role"] == "AXSheet" || row["modal"] == true {
@@ -46,8 +48,12 @@ impl<'a> Controls<'a> {
                         .or_insert(Some(row));
                 }
             }
-            if let Some(label) = row["label"]
-                .as_str()
+            if let Some(label) = row
+                .get("label")
+                .or_else(|| row.get("title"))
+                .or_else(|| row.get("name"))
+                .or_else(|| row.get("description"))
+                .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
             {
@@ -57,6 +63,13 @@ impl<'a> Controls<'a> {
                     .entry(label.to_ascii_lowercase())
                     .and_modify(|hit| *hit = None)
                     .or_insert(Some(row));
+                let norm = super::executor::normalize_ocr_label(label);
+                if !norm.is_empty() {
+                    normalized
+                        .entry(norm)
+                        .and_modify(|hit| *hit = None)
+                        .or_insert(Some(row));
+                }
             }
         }
         Self {
@@ -64,6 +77,7 @@ impl<'a> Controls<'a> {
             incomplete,
             bounds: &root["window_bounds"],
             labels,
+            normalized,
             buttons,
             width,
             height,
@@ -92,10 +106,18 @@ impl<'a> Controls<'a> {
                     return Some(hit);
                 }
             }
-            if use_subrole && !self.buttons.is_empty() {
-                return self
-                    .buttons
-                    .get(super::symbols::window_subrole(&hint.to_ascii_lowercase())?);
+            if use_subrole {
+                let norm = super::executor::normalize_ocr_label(hint);
+                if !norm.is_empty() {
+                    if let Some(hit) = self.normalized.get(&norm) {
+                        return Some(hit);
+                    }
+                }
+                if !self.buttons.is_empty() {
+                    return self
+                        .buttons
+                        .get(super::symbols::window_subrole(&hint.to_ascii_lowercase())?);
+                }
             }
             None
         }) else {
@@ -110,18 +132,26 @@ impl<'a> Controls<'a> {
         {
             return Err("目标不可见、已禁用或受保护。");
         }
-        if !matches!(
-            hit["role"].as_str(),
+        let role_ok = match hit["role"].as_str() {
             Some(
                 "AXButton"
-                    | "AXLink"
-                    | "AXCheckBox"
-                    | "AXRadioButton"
-                    | "AXPopUpButton"
-                    | "AXMenuButton"
-                    | "AXSwitch"
-            )
-        ) {
+                | "AXLink"
+                | "AXCheckBox"
+                | "AXRadioButton"
+                | "AXPopUpButton"
+                | "AXMenuButton"
+                | "AXSwitch"
+                | "AXMenuItem"
+                | "AXTab"
+                | "AXComboBox"
+                | "AXDisclosureTriangle"
+                | "AXSlider"
+                | "AXIncrementor",
+            ) => true,
+            Some("AXTextField" | "AXTextArea") if use_subrole => true,
+            _ => false,
+        };
+        if !role_ok {
             return Ok(None);
         }
         if self.incomplete {
@@ -180,8 +210,15 @@ impl<'a> Controls<'a> {
         };
         let x = project("x", "w", w, width)?;
         let y = project("y", "h", h, height)?;
+        let matched_label = hit
+            .get("label")
+            .or_else(|| hit.get("title"))
+            .or_else(|| hit.get("name"))
+            .or_else(|| hit.get("description"))
+            .cloned()
+            .unwrap_or(Value::Null);
         let mut result = json!({"x":x,"y":y,"imageWidth":width,"imageHeight":height,
-        "role":hit["role"],"matchedText":hit["label"],"engine":"ax_frame",
+        "role":hit["role"],"matchedText":matched_label,"engine":"ax_frame",
         "requiresVerification":true});
         if let Some(token) = hit["element_token"].as_str().filter(|t| !t.is_empty()) {
             result["elementToken"] = json!(token);
@@ -317,5 +354,23 @@ mod tests {
             .push(sample()["elements"][0].clone());
         check(&snap);
         assert!(locate(&sample(), "定位", 1000, 1000).is_none());
+    }
+
+    #[test]
+    fn resolves_normalized_punctuation_and_extended_interactive_roles() {
+        let snap = json!({
+            "window_bounds": {"x": 0, "y": 0, "width": 1000, "height": 500},
+            "elements": [
+                {"role": "AXMenuItem", "title": "Save As…", "enabled": true, "element_token": "s:1", "frame": {"x": 20, "y": 20, "w": 80, "h": 24}},
+                {"role": "AXTab", "name": "常规", "enabled": true, "element_token": "s:2", "frame": {"x": 120, "y": 20, "w": 60, "h": 24}},
+                {"role": "AXTextField", "label": "搜索：", "enabled": true, "element_token": "s:3", "frame": {"x": 220, "y": 20, "w": 160, "h": 24}}
+            ]
+        });
+        let controls = Controls::new(&snap, 1000, 500);
+        assert_eq!(controls.resolve("Save As").unwrap().unwrap()["elementToken"], "s:1");
+        assert!(controls.literal("Save As").unwrap().is_none());
+        assert_eq!(controls.resolve("常规").unwrap().unwrap()["elementToken"], "s:2");
+        assert_eq!(controls.resolve("搜索").unwrap().unwrap()["elementToken"], "s:3");
+        assert!(controls.literal("搜索：").unwrap().is_none());
     }
 }

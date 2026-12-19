@@ -564,8 +564,17 @@ async fn execute_tool(
                     let res = desktop_inspect(&config, &req).await;
                     if config.skydive_enabled {
                         if let Ok(ref val) = res {
-                            let pid = val.get("pid").and_then(Value::as_i64).or(req.pid);
-                            let wid = val.get("windowId").or_else(|| val.get("window_id")).and_then(Value::as_i64).or(req.window_id);
+                            let pid = val
+                                .get("resolvedPid")
+                                .or_else(|| val.get("pid"))
+                                .and_then(Value::as_i64)
+                                .or(req.pid);
+                            let wid = val
+                                .get("resolvedWindowId")
+                                .or_else(|| val.get("windowId"))
+                                .or_else(|| val.get("window_id"))
+                                .and_then(Value::as_i64)
+                                .or(req.window_id);
                             if let (Some(p), Some(w)) = (pid, wid) {
                                 if let Some((wx, wy, ww, wh)) = skydive_overlay::query_window_screen_bounds(p, w) {
                                     let badge = skydive::badge_for_window(
@@ -623,14 +632,19 @@ async fn execute_tool(
                     if config.skydive_enabled {
                         let _ = crate::computer_use::skydive_window::ensure_and_show_companion(app, false);
                     }
-                    // Pre-resolve target window when interactive safety is active so `elementToken`-only
-                    // clicks are resolved to their real button labels before popping the confirmation card.
-                    let pre_resolved_win = if config.skydive_execution_mode != SkydiveExecutionMode::DryRun
+                    // Only pre-resolve target window when interactive safety actually needs
+                    // anchor-label resolution or a high-risk confirmation prompt.
+                    let needs_interactive_check = config.skydive_execution_mode != SkydiveExecutionMode::DryRun
                         && config.safety_guard_enabled
                         && config.skydive_interactive_safety
                         && !req.confirm_high_risk
-                    {
-                        resolve_target_window(
+                        && req.steps.iter().any(|step| {
+                            extract_step_element_token(step).is_some()
+                                || skydive::detect_interactive_high_risk_with_anchor(step, None)
+                                    .is_some()
+                        });
+                    let pre_resolved_win = if needs_interactive_check {
+                        let resolved = resolve_target_window(
                             req.pid,
                             req.window_id,
                             app_hint,
@@ -639,18 +653,23 @@ async fn execute_tool(
                             req.session.as_deref(),
                         )
                         .await
-                        .ok()
+                        .ok();
+                        if let Some((p, w)) = resolved {
+                            if req.pid.is_none() {
+                                req.pid = Some(p);
+                            }
+                            if req.window_id.is_none() {
+                                req.window_id = Some(w);
+                            }
+                        }
+                        resolved
                     } else {
                         None
                     };
                     // Interactive high-risk confirmation gate (Freefall / Skydive safety card).
                     // Skipped in Dry-Run mode so users can safely preview which steps are flagged as high-risk.
                     let mut interactive_denied: Option<String> = None;
-                    if config.skydive_execution_mode != SkydiveExecutionMode::DryRun
-                        && config.safety_guard_enabled
-                        && config.skydive_interactive_safety
-                        && !req.confirm_high_risk
-                    {
+                    if needs_interactive_check {
                         for (idx, step) in req.steps.iter().enumerate() {
                             let resolved_anchor_name = pre_resolved_win
                                 .and_then(|(p, w)| {
@@ -765,8 +784,9 @@ async fn execute_tool(
                             None
                         };
 
-                        // Pacing delay for Skydive Drive/Deliberate visual legibility.
-                        let pace_ms = config.skydive_action_speed.step_delay_ms();
+                        // Apply visual pacing only in Drive/Deliberate modes so silent Background
+                        // batches execute at full speed and stay on the native macOS AX fast path.
+                        let pace_ms = config.effective_step_delay_ms();
                         if pace_ms > 0 && req.delay_ms.is_none() && req.steps.len() > 1 {
                             req.delay_ms = Some(pace_ms);
                         }
@@ -991,9 +1011,14 @@ async fn execute_tool(
                         .await;
                         if config.skydive_enabled {
                             if let Ok(ref val) = res {
-                                let res_pid = val.get("pid").and_then(Value::as_i64).or(pid);
+                                let res_pid = val
+                                    .get("resolvedPid")
+                                    .or_else(|| val.get("pid"))
+                                    .and_then(Value::as_i64)
+                                    .or(pid);
                                 let res_wid = val
-                                    .get("windowId")
+                                    .get("resolvedWindowId")
+                                    .or_else(|| val.get("windowId"))
                                     .or_else(|| val.get("window_id"))
                                     .and_then(Value::as_i64)
                                     .or(window_id);

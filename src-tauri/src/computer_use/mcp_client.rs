@@ -352,7 +352,7 @@ pub(super) fn replay_safe(tool: &str) -> bool {
 fn motion_profile(session: &str) -> Value {
     json!({
         "session": session, "style": "adaptive", "timing": "fixed",
-        "glide_duration_ms": 105, "dwell_after_click_ms": 12,
+        "glide_duration_ms": 45, "dwell_after_click_ms": 0,
         "effects": {"trail":"off", "glow":"off", "squish":"off"}
     })
 }

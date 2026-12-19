@@ -3508,27 +3508,78 @@ async fn locate_visual_target(
         Ok(value)
     };
     let local_only = config.grounding.provider == GroundingProvider::Disabled;
-    if use_ax && cid.is_some() {
+    let check_excluded = use_ax && cid.is_some();
+    let mut needs_excluded_check = false;
+    if check_excluded {
         let controls = super::semantic_point::Controls::new(&snap, width, height);
         let point = if for_click { controls.literal(target) } else { controls.resolve(target) }?;
-        #[cfg(target_os = "macos")]
-        if config.native_ax_actions && point.is_none()
-            && super::native_ax::excluded((resolved_pid, resolved_wid), &[target]).await != 0
-        {
-            return Err("原生控件已禁用、受保护或被对话框遮挡。".into());
-        }
-        if let Some(mut point) = point.filter(|_| !for_click) {
-            point["captureId"] = json!(cid);
-            point["resolvedPid"] = json!(resolved_pid);
-            point["resolvedWindowId"] = json!(resolved_wid);
-            return reply(point);
+        if let Some(mut point) = point {
+            if !for_click {
+                point["captureId"] = json!(cid);
+                point["resolvedPid"] = json!(resolved_pid);
+                point["resolvedWindowId"] = json!(resolved_wid);
+                return reply(point);
+            }
+        } else {
+            needs_excluded_check = true;
         }
     }
+    let try_symbol = !for_click && nth.is_none() && cid.is_some();
+    let has_symbol_alias = try_symbol && super::symbols::symbol_name(target).is_some();
+    let proposals = !for_click && local_only && nth.is_none();
+    let will_run_local_ocr =
+        (local_only || (config.auto_visual_regions_on_empty_ax && simple_label))
+            && !target.trim().starts_with("symbol:");
+    let run_excluded = async {
+        #[cfg(target_os = "macos")]
+        if needs_excluded_check && config.native_ax_actions {
+            return super::native_ax::excluded((resolved_pid, resolved_wid), &[target]).await != 0;
+        }
+        false
+    };
+
+    // Overlap the bounded live AX exclusion check with local symbol matching or OCR
+    // (mirroring desktop_locate_many), while still rejecting excluded controls first.
+    let mut precomputed_ocr: Option<Result<Value, String>> = None;
+    let mut symbol_hit: Option<Value> = None;
+    let target_slice = [target];
+    if has_symbol_alias {
+        let (excluded, mut points) = tokio::join!(
+            run_excluded,
+            super::symbols::locate(img_b64, width, height, &target_slice),
+        );
+        if excluded {
+            return Err("原生控件已禁用、受保护或被对话框遮挡。".into());
+        }
+        symbol_hit = points.pop().flatten();
+    } else if will_run_local_ocr {
+        let ocr_fut = async {
+            if proposals {
+                super::vision_ocr::locate_text(img_b64, width, height, &target_slice).await
+            } else {
+                recognize_text_regions_from_base64(
+                    img_b64,
+                    width,
+                    height,
+                    1024,
+                    if for_click { 0.0 } else { 0.25 },
+                )
+                .await
+            }
+        };
+        let (excluded, ocr_res) = tokio::join!(run_excluded, ocr_fut);
+        if excluded {
+            return Err("原生控件已禁用、受保护或被对话框遮挡。".into());
+        }
+        precomputed_ocr = Some(ocr_res);
+    } else if run_excluded.await {
+        return Err("原生控件已禁用、受保护或被对话框遮挡。".into());
+    }
+
     // Never send a shape prediction through visual_click. If multiple
     // symbols fit, return no match and let the caller inspect the frame.
-    if !for_click && nth.is_none() && cid.is_some() {
-        let mut points = super::symbols::locate(img_b64, width, height, &[target]).await;
-        if let Some(Some(mut point)) = points.pop() {
+    if try_symbol {
+        if let Some(mut point) = symbol_hit {
             point["captureId"] = json!(cid);
             point["resolvedPid"] = json!(resolved_pid);
             point["resolvedWindowId"] = json!(resolved_wid);
@@ -3545,12 +3596,22 @@ async fn locate_visual_target(
             Ok(match_visual_region_center_nth(regions, target, match_index))
         }
     };
-    if local_only || (config.auto_visual_regions_on_empty_ax && simple_label) {
-        let proposals = !for_click && local_only && nth.is_none();
-        let regions = if proposals {
-            super::vision_ocr::locate_text(img_b64, width, height, &[target]).await
-        } else {
-            recognize_text_regions_from_base64(img_b64, width, height, 1024, if for_click { 0.0 } else { 0.25 }).await
+    if will_run_local_ocr {
+        let regions = match precomputed_ocr {
+            Some(res) => res,
+            None if proposals => {
+                super::vision_ocr::locate_text(img_b64, width, height, &[target]).await
+            }
+            None => {
+                recognize_text_regions_from_base64(
+                    img_b64,
+                    width,
+                    height,
+                    1024,
+                    if for_click { 0.0 } else { 0.25 },
+                )
+                .await
+            }
         };
         if let Ok(regions) = regions {
             let found = if proposals {
@@ -5130,7 +5191,11 @@ pub async fn execute_act_batch(
     }
 
     let interruptible = super::control::current().is_some();
-    if interruptible && req.steps.len() > 1 {
+    #[cfg(target_os = "macos")]
+    let preflight_all = interruptible || allow_native;
+    #[cfg(not(target_os = "macos"))]
+    let preflight_all = interruptible;
+    if preflight_all && req.steps.len() > 1 {
         // Preflight across dispatch boundaries so invalid suffixes and
         // repeated single-use captures cannot commit a partial prefix.
         let refs: Vec<_> = req.steps.iter().enumerate()
@@ -5195,6 +5260,45 @@ pub async fn execute_act_batch(
         if let Err(err) = super::control::check() {
             last_error = Some(err);
             break;
+        }
+        #[cfg(target_os = "macos")]
+        if allow_native && matches!(req.steps[cursor], BatchStep::SetValue { .. }) {
+            if let Some(window) = resolved_window {
+                super::skydive::notify_live_step_start(cursor, &req.steps[cursor], resolved_window);
+                let batch_started = Instant::now();
+                if let Some((completed, error)) =
+                    super::native_ax::perform_fields(window, &req.steps[cursor..]).await
+                {
+                    if completed > 0 {
+                        retire_window_pixels(window.0, window.1);
+                        final_state = None;
+                    }
+                    let elapsed = batch_started.elapsed().as_millis() as u64;
+                    let consumed = completed + usize::from(error.is_some());
+                    for offset in 0..consumed {
+                        let idx = cursor + offset;
+                        let step = &req.steps[idx];
+                        let ok = offset < completed;
+                        outcomes.push(BatchStepOutcome {
+                            index: idx,
+                            action: step_action_label(step).to_string(),
+                            ok,
+                            duration_ms: if offset == 0 { elapsed } else { 0 },
+                            route_tier: "R3-AX".into(),
+                            state_changed: None,
+                            retried_with_visual: false,
+                            auto_healed: false,
+                            detail: if ok { None } else { error.clone() },
+                        });
+                    }
+                    cursor += completed;
+                    if let Some(reason) = error {
+                        last_error = Some(reason);
+                        break;
+                    }
+                    continue;
+                }
+            }
         }
         if can_compile_into_run_steps(&req.steps[cursor]) {
             let seg_start = cursor;

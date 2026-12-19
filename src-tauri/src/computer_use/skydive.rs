@@ -53,10 +53,10 @@ pub(super) fn notify_live_step_start(
         return;
     }
     let (pid, wid) = resolved_window.unzip();
-    let (_kind, _verb, raw_label, _, _) = describe_step_visual(step);
-    let projected = resolved_window.and_then(|(p, w)| {
-        let bounds = skydive_overlay::query_window_screen_bounds(p, w);
-        Some(project_step_visual_target(obs.session.as_deref(), p, w, step, bounds))
+    let (kind, _verb, raw_label, _, _) = describe_step_visual(step);
+    let bounds = resolved_window.and_then(|(p, w)| skydive_overlay::query_window_screen_bounds(p, w));
+    let projected = resolved_window.map(|(p, w)| {
+        project_step_visual_target(obs.session.as_deref(), p, w, step, bounds)
     });
     let label = projected
         .as_ref()
@@ -69,18 +69,19 @@ pub(super) fn notify_live_step_start(
         obs.window_title.clone(),
         pid,
         wid,
-        Some(label),
+        Some(label.clone()),
         step_idx + 1,
         obs.total_steps,
     );
-    if let Some((p, w)) = resolved_window {
-        visualize_window_and_step(
+    if resolved_window.is_some() {
+        visualize_step_with_projection(
             &obs.config,
-            obs.session.as_deref(),
-            p,
-            w,
             obs.app_name.as_deref(),
             step,
+            kind,
+            label,
+            bounds,
+            projected.as_ref(),
             None,
         );
     }
@@ -98,11 +99,16 @@ pub(super) fn notify_live_step_outcome(
     if !obs.config.skydive_enabled {
         return;
     }
-    let (_kind, verb, raw_label, _, _) = describe_step_visual(step);
-    let projected = resolved_window.and_then(|(p, w)| {
-        let bounds = skydive_overlay::query_window_screen_bounds(p, w);
-        Some(project_step_visual_target(obs.session.as_deref(), p, w, step, bounds))
-    });
+    let (_kind, verb, raw_label, raw_pt, _) = describe_step_visual(step);
+    let has_token = crate::computer_use::executor::extract_step_element_token(step).is_some();
+    let projected = if raw_pt.is_some() || has_token {
+        resolved_window.map(|(p, w)| {
+            let bounds = skydive_overlay::query_window_screen_bounds(p, w);
+            project_step_visual_target(obs.session.as_deref(), p, w, step, bounds)
+        })
+    } else {
+        None
+    };
     let label = projected
         .as_ref()
         .and_then(|p| p.resolved_label.clone())
@@ -832,19 +838,16 @@ pub fn detect_interactive_high_risk_with_anchor(
 
 /// Visualizes a target window and step on the native Skydive overlay using exact
 /// `CaptureSize` / `ZoomProjection` / `ElementAnchor` logical screen projection.
-pub fn visualize_window_and_step(
+fn visualize_step_with_projection(
     config: &ComputerUseConfig,
-    session: Option<&str>,
-    pid: i64,
-    window_id: i64,
     app_name: Option<&str>,
     step: &BatchStep,
+    kind: SkydiveActionKind,
+    effective_label: String,
+    bounds: Option<(f64, f64, f64, f64)>,
+    projected: Option<&crate::computer_use::executor::ProjectedStepVisual>,
     override_style: Option<SkydiveVisualStyle>,
 ) -> Option<(f64, f64)> {
-    if !config.skydive_enabled {
-        return None;
-    }
-    let bounds = skydive_overlay::query_window_screen_bounds(pid, window_id);
     let style = override_style.unwrap_or_else(|| style_for_mode(config.skydive_execution_mode));
     let badge = badge_for_window(
         config.skydive_execution_mode,
@@ -855,18 +858,15 @@ pub fn visualize_window_and_step(
         skydive_overlay::highlight_window_rect(wx, wy, ww, wh, style, &badge, 2600);
     }
 
-    let (kind, _verb, raw_label, _, _) = describe_step_visual(step);
-    let projected = project_step_visual_target(session, pid, window_id, step, bounds);
-    let effective_label = projected.resolved_label.unwrap_or(raw_label);
     let label = if config.skydive_execution_mode == SkydiveExecutionMode::DryRun {
         format!("预演: {effective_label}")
     } else {
         effective_label
     };
     let screen_pt = projected
-        .screen_pt
+        .and_then(|p| p.screen_pt)
         .or_else(|| bounds.map(|(wx, wy, ww, wh)| (wx + ww * 0.5, wy + wh * 0.42)));
-    let screen_from = projected.screen_from;
+    let screen_from = projected.and_then(|p| p.screen_from);
     if let Some((sx, sy)) = screen_pt {
         skydive_overlay::show_action_indicator(sx, sy, screen_from, None, kind, style, &label, 2200);
     }
@@ -888,6 +888,34 @@ pub fn visualize_window_and_step(
         _ => {}
     }
     screen_pt
+}
+
+pub fn visualize_window_and_step(
+    config: &ComputerUseConfig,
+    session: Option<&str>,
+    pid: i64,
+    window_id: i64,
+    app_name: Option<&str>,
+    step: &BatchStep,
+    override_style: Option<SkydiveVisualStyle>,
+) -> Option<(f64, f64)> {
+    if !config.skydive_enabled {
+        return None;
+    }
+    let bounds = skydive_overlay::query_window_screen_bounds(pid, window_id);
+    let (kind, _verb, raw_label, _, _) = describe_step_visual(step);
+    let projected = project_step_visual_target(session, pid, window_id, step, bounds);
+    let effective_label = projected.resolved_label.clone().unwrap_or(raw_label);
+    visualize_step_with_projection(
+        config,
+        app_name,
+        step,
+        kind,
+        effective_label,
+        bounds,
+        Some(&projected),
+        override_style,
+    )
 }
 
 /// Executes a `desktop_act_batch` in Dry-Run mode: animates every step on the Skydive overlay

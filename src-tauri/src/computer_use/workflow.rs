@@ -348,21 +348,35 @@ pub(super) async fn run(
         super::native_ax::warm();
     }
     // Reject a bad later address or protected app before writing the prefix.
+    // Group by distinct PID and verify all target processes in parallel.
+    let mut windows_by_pid: std::collections::BTreeMap<i64, Vec<i64>> =
+        std::collections::BTreeMap::new();
     for &(pid, wid) in &windows {
         if paused() {
             return Err("[COMPUTER_USE_PAUSED] 已暂停".into());
         }
         guard_resolved_process(config, pid)?;
+        windows_by_pid.entry(pid).or_default().push(wid);
+    }
+    let paused_ref = &paused;
+    let preflight_checks = windows_by_pid.into_iter().map(|(pid, wids)| async move {
+        if paused_ref() {
+            return Err("[COMPUTER_USE_PAUSED] 已暂停".into());
+        }
         let list =
             call_cua_tool_with_session("list_windows", &json!({"pid":pid}), session, 5).await?;
         let rows = super::executor::extract_windows_array(&list);
-        if !rows
-            .iter()
-            .any(|w| w["pid"] == pid && w["window_id"] == wid)
-        {
-            return Err(format!("目标窗口 {pid}/{wid} 不存在，未执行任何动作"));
+        for wid in wids {
+            if !rows
+                .iter()
+                .any(|w| w["pid"] == pid && w["window_id"] == wid)
+            {
+                return Err(format!("目标窗口 {pid}/{wid} 不存在，未执行任何动作"));
+            }
         }
-    }
+        Ok::<(), String>(())
+    });
+    futures_util::future::try_join_all(preflight_checks).await?;
     // Enrol the whole flow before the first write. Activation of a future
     // destination also revokes the current stage and any pending transfer.
     #[cfg(target_os = "macos")]

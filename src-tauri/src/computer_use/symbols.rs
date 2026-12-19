@@ -342,6 +342,14 @@ pub(super) fn symbol_name(query: &str) -> Option<&str> {
         "重做" | "redo" => "arrow.uturn.forward",
         "相机" | "camera" => "camera",
         "帮助" | "help" => "questionmark.circle",
+        "侧边栏" | "隐藏侧边栏" | "显示侧边栏" | "sidebar" | "toggle sidebar" => "sidebar.left",
+        "打印" | "打印机" | "print" | "printer" => "printer",
+        "发送" | "发送消息" | "send" => "paperplane",
+        "文件夹" | "目录" | "folder" => "folder",
+        "日历" | "calendar" => "calendar",
+        "置顶" | "固定" | "pin" => "pin",
+        "筛选" | "过滤" | "filter" => "line.3.horizontal.decrease.circle",
+        "排序" | "sort" => "arrow.up.arrow.down",
         _ => return control_command(&label),
     })
 }

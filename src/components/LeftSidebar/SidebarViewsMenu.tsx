@@ -33,9 +33,10 @@ export interface SidebarViewsMenuProps {
   files: boolean;
   sessions: boolean;
   onSessionsChange: (visible: boolean) => void;
+  onToggleFiles?: () => void | Promise<void>;
 }
 
-export function SidebarViewsMenu({ workspace, requirements, monitor, git, files, sessions, onSessionsChange }: SidebarViewsMenuProps) {
+export function SidebarViewsMenu({ workspace, requirements, monitor, git, files, sessions, onSessionsChange, onToggleFiles }: SidebarViewsMenuProps) {
   const { message } = App.useApp();
   const [saving, setSaving] = useState(false);
   const checkedByKey: Record<SidebarViewKey, boolean> = {
@@ -52,7 +53,13 @@ export function SidebarViewsMenu({ workspace, requirements, monitor, git, files,
     try {
       switch (key) {
         case "git": await saveRepoPanelPlacementToStore({ gitPanelPlacement: git ? "hidden" : "visible" }); break;
-        case "files": await saveRepoPanelPlacementToStore({ filesPanelPlacement: files ? "hidden" : "visible" }); break;
+        case "files":
+          if (onToggleFiles) {
+            await onToggleFiles();
+          } else {
+            await saveRepoPanelPlacementToStore({ filesPanelPlacement: files ? "hidden" : "visible" });
+          }
+          break;
         case "requirements": await saveLeftSidebarRequirementsPanelVisibleToStore(!requirements); break;
         case "monitor": await saveWiseDefaultConfig(monitor ? { showLeftSidebarMonitorPanel: false } : { showLeftSidebarMonitorPanel: true, monitorPanelPlacement: "left" }); break;
         case "workspace": await saveLeftSidebarWorkspaceListVisibleToStore(!workspace); break;

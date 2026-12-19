@@ -389,16 +389,16 @@ void wise_ax_prepare_capture(int pid, unsigned int wid, WriteAllowed allowed, co
     }
 }
 
-static int Perform(pid_t pid, CGWindowID wid, NSString *name, NSString *text, BOOL *sent, WriteAllowed allowed, const void *context) {
+static int Perform(pid_t pid, CGWindowID wid, NSString *role, NSString *name, NSString *text, BOOL *sent, WriteAllowed allowed, const void *context) {
     if (!allowed(context)) return -4;
-    if (!name.length) return 0;
+    if (!role.length || !name.length) return 0;
     id app, match;
     NSArray *children;
     CGRect bounds;
     id window = OpenWindow(pid, wid, &app, &bounds, allowed, context);
     if (!window) return allowed(context) ? 0 : -4;
     double deadline = Now() + 0.120;
-    int code = FindControl(app, window, bounds, text ? @"AXTextField" : @"AXButton", name,
+    int code = FindControl(app, window, bounds, role, name,
                            deadline, allowed, context, &match, &children);
     if (code != 1) return code;
     AXUIElementRef element = (__bridge AXUIElementRef)match;
@@ -414,7 +414,7 @@ static int Perform(pid_t pid, CGWindowID wid, NSString *name, NSString *text, BO
     }
     // Check *after* querying the capability. A sheet, relabel or control
     // replacement can occur during those IPCs. Never recycle a stale match.
-    code = Validate(app, window, children, bounds, match, text ? @"AXTextField" : @"AXButton", name);
+    code = Validate(app, window, children, bounds, match, role, name);
     if (code != 1) return code;
     // Disabled or protected controls are terminal even if the capability
     // lookup also failed. A simple unsupported action may use the driver.
@@ -430,15 +430,96 @@ static int Perform(pid_t pid, CGWindowID wid, NSString *name, NSString *text, BO
     return AXUIElementPerformAction(element, kAXPressAction) == kAXErrorSuccess ? 1 : -1;
 }
 
-int wise_ax_perform(int pid, unsigned int wid, const char *label, const char *value, WriteAllowed allowed, const void *context) {
+int wise_ax_perform(int pid, unsigned int wid, const char *roleName, const char *label, const char *value, WriteAllowed allowed, const void *context) {
     @autoreleasepool {
         BOOL sent = NO;
         @try {
+            NSString *role = roleName ? [NSString stringWithUTF8String:roleName] : (value ? @"AXTextField" : @"AXButton");
+            NSString *name = label ? [NSString stringWithUTF8String:label] : nil;
             NSString *text = value ? [NSString stringWithUTF8String:value] : nil;
-            if (value && !text) return 0;
-            return Perform(pid, wid, [NSString stringWithUTF8String:label], text, &sent, allowed, context);
+            if (!role.length || !name.length || (value && !text)) return 0;
+            return Perform(pid, wid, role, name, text, &sent, allowed, context);
         } @catch (NSException *error) {
             return sent ? -1 : 0;
+        }
+    }
+}
+
+// Execute a contiguous prefix of plain AXTextField assignments over one shared
+// window/tree scan. Every write independently re-checks the cancellation permit,
+// live window geometry/children/sheet guards, writability and exact read-back.
+// Returning 0 with *completed > 0 preserves the committed prefix and lets the
+// caller re-scan cleanly for the remaining suffix without replaying writes.
+int wise_ax_perform_fields(int pid, unsigned int wid, const char *const *labels,
+                           const char *const *values, size_t count, size_t *completed,
+                           WriteAllowed allowed, const void *context) {
+    if (!completed) return 0;
+    *completed = 0;
+    if (!labels || !values || count < 2 || count > 32) return 0;
+    @autoreleasepool {
+        BOOL sentCurrent = NO;
+        @try {
+            if (!allowed(context)) return -4;
+            NSMutableDictionary *fields = [NSMutableDictionary dictionaryWithCapacity:count];
+            NSMutableArray<NSString *> *nameList = [NSMutableArray arrayWithCapacity:count];
+            NSMutableArray<NSString *> *valueList = [NSMutableArray arrayWithCapacity:count];
+            for (size_t i = 0; i < count; i++) {
+                NSString *key = labels[i] ? [NSString stringWithUTF8String:labels[i]] : nil;
+                NSString *val = values[i] ? [NSString stringWithUTF8String:values[i]] : nil;
+                if (!key.length || !val) return 0;
+                [nameList addObject:key];
+                [valueList addObject:val];
+                if (!fields[key]) fields[key] = NSNull.null;
+            }
+            id app;
+            CGRect bounds;
+            id window = OpenWindow(pid, wid, &app, &bounds, allowed, context);
+            if (!window) return allowed(context) ? 0 : -4;
+            double deadline = Now() + fmin(0.320, 0.120 + 0.025 * (double)count);
+            NSArray *children = nil;
+            int code = ScanControls(app, window, bounds, @"AXTextField", nil, deadline,
+                                    allowed, context, NULL, &children, fields);
+            if (code != 1) return code;
+            for (size_t i = 0; i < count; i++) {
+                sentCurrent = NO;
+                if (!allowed(context)) return -4;
+                if (Now() > deadline) return 0;
+                NSString *name = nameList[i];
+                NSString *text = valueList[i];
+                id node = fields[name];
+                if (!node || node == NSNull.null) return 0;
+                if ([node isEqual:@NO]) return -2;
+                code = Validate(app, window, children, bounds, node, @"AXTextField", name);
+                if (code != 1) {
+                    // After a prior write succeeded, structural drift (-7) or off-bounds (0)
+                    // may simply mean the app updated its layout; hand back the suffix cleanly.
+                    if (*completed > 0 && (code == -7 || code == 0)) return 0;
+                    return code;
+                }
+                AXUIElementRef element = (__bridge AXUIElementRef)node;
+                Boolean writable = false;
+                BOOL supported = AXUIElementIsAttributeSettable(element, kAXValueAttribute, &writable) == kAXErrorSuccess && writable;
+                code = Validate(app, window, children, bounds, node, @"AXTextField", name);
+                if (code != 1) {
+                    if (*completed > 0 && (code == -7 || code == 0)) return 0;
+                    return code;
+                }
+                if (!supported || Now() > deadline) return 0;
+                if (AXUIElementSetMessagingTimeout(element, 1.5f) != kAXErrorSuccess) return 0;
+                if (!allowed(context)) return -4;
+                sentCurrent = YES;
+                if (AXUIElementSetAttributeValue(element, kAXValueAttribute, (__bridge CFStringRef)text) != kAXErrorSuccess) {
+                    return -1;
+                }
+                if (![AXRead(node, kAXValueAttribute) isEqual:text]) {
+                    return -3;
+                }
+                sentCurrent = NO;
+                *completed = i + 1;
+            }
+            return 1;
+        } @catch (NSException *error) {
+            return sentCurrent ? -1 : 0;
         }
     }
 }

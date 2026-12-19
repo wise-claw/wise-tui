@@ -61,8 +61,19 @@ extern "C" {
     fn wise_ax_perform(
         pid: i32,
         wid: u32,
+        role: *const c_char,
         label: *const c_char,
         value: *const c_char,
+        allowed: Check,
+        context: *const c_void,
+    ) -> i32;
+    fn wise_ax_perform_fields(
+        pid: i32,
+        wid: u32,
+        labels: *const *const c_char,
+        values: *const *const c_char,
+        count: usize,
+        completed: *mut usize,
         allowed: Check,
         context: *const c_void,
     ) -> i32;
@@ -179,20 +190,21 @@ extern "C" fn allowed(context: *const c_void) -> bool {
     permit.as_ref().is_none_or(super::control::Permit::valid)
 }
 
-fn target(step: &BatchStep) -> Option<(&str, Option<&str>)> {
-    let (name, text) = match step {
+fn target(step: &BatchStep) -> Option<(&'static std::ffi::CStr, &str, Option<&str>)> {
+    let (role, name, text) = match step {
         BatchStep::SetValue {
             role: Some(role),
             name: Some(name),
             element_token: None,
             nth: None,
             value,
-        } if matches!(
-            role.to_ascii_lowercase().as_str(),
-            "axtextfield" | "textfield"
-        ) =>
-        {
-            (name.as_str(), Some(value.as_str()))
+        } => {
+            let ax_role = match role.trim().to_ascii_lowercase().as_str() {
+                "axtextfield" | "textfield" | "axsearchfield" | "searchfield" => c"AXTextField",
+                "axtextarea" | "textarea" => c"AXTextArea",
+                _ => return None,
+            };
+            (ax_role, name.as_str(), Some(value.as_str()))
         }
         BatchStep::Click {
             role: Some(role),
@@ -211,17 +223,29 @@ fn target(step: &BatchStep) -> Option<(&str, Option<&str>)> {
             fallback_visual_target: None,
             timeout_ms: None,
             expect_change: false,
-        } if modifiers.is_empty()
-            && matches!(role.to_ascii_lowercase().as_str(), "axbutton" | "button") =>
-        {
-            (name.as_str(), None)
+        } if modifiers.is_empty() => {
+            let ax_role = match role.trim().to_ascii_lowercase().as_str() {
+                "axbutton" | "button" => c"AXButton",
+                "axradiobutton" | "radiobutton" | "radio" => c"AXRadioButton",
+                "axpopupbutton" | "popupbutton" => c"AXPopUpButton",
+                "axmenubutton" | "menubutton" => c"AXMenuButton",
+                _ => return None,
+            };
+            (ax_role, name.as_str(), None)
         }
         _ => return None,
     };
     (!name.trim().is_empty()
         && !name.contains('\0')
         && text.is_none_or(|v| v.len() <= 65536 && !v.contains('\0')))
-    .then_some((name, text))
+    .then_some((role, name, text))
+}
+
+fn batch_text_field_write(step: &BatchStep) -> Option<(&str, &str)> {
+    let (role, name, Some(value)) = target(step)? else {
+        return None;
+    };
+    (role == c"AXTextField").then_some((name, value))
 }
 
 fn result(code: i32) -> Option<Result<(), String>> {
@@ -380,7 +404,7 @@ pub(super) async fn set_checked(
 }
 
 pub(super) async fn perform(window: (i64, i64), step: &BatchStep) -> Option<Result<(), String>> {
-    let (label, text) = target(step)?;
+    let (role, label, text) = target(step)?;
     if let Some(state) = PRIMING.get() {
         match state.wait(true).await {
             Ok(true) => (),
@@ -394,12 +418,13 @@ pub(super) async fn perform(window: (i64, i64), step: &BatchStep) -> Option<Resu
     let value = text.map(CString::new).transpose().ok()?;
     let permit = super::control::current();
     let code = tokio::task::spawn_blocking(move || {
-        // SAFETY: both UTF-8 allocations outlive the synchronous call. A null
-        // value denotes AXPress. Neither pointer is retained by the bridge.
+        // SAFETY: role is static and both UTF-8 allocations outlive the synchronous call.
+        // A null value denotes AXPress. Neither pointer is retained by the bridge.
         unsafe {
             wise_ax_perform(
                 pid,
                 wid,
+                role.as_ptr(),
                 name.as_ptr(),
                 value.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
                 allowed,
@@ -410,6 +435,70 @@ pub(super) async fn perform(window: (i64, i64), step: &BatchStep) -> Option<Resu
     .await
     .unwrap_or(-1);
     result(code)
+}
+
+/// Executes 2..=32 contiguous plain `AXTextField` `SetValue` steps over a single native window
+/// and AX tree scan, while still checking the cancellation permit and validating live window
+/// geometry/children/sheet invariants before every individual write.
+/// Returns `None` only on a clean pre-write miss (`completed == 0 && code == 0`).
+pub(super) async fn perform_fields(
+    window: (i64, i64),
+    steps: &[BatchStep],
+) -> Option<(usize, Option<String>)> {
+    let pairs: Vec<_> = steps
+        .iter()
+        .take(32)
+        .map_while(|step| {
+            let (name, value) = batch_text_field_write(step)?;
+            Some((CString::new(name).ok()?, CString::new(value).ok()?))
+        })
+        .collect();
+    if pairs.len() < 2 {
+        return None;
+    }
+    if let Some(state) = PRIMING.get() {
+        match state.wait(true).await {
+            Ok(true) => (),
+            Ok(false) => return None,
+            Err(error) => return Some((0, Some(error))),
+        }
+    }
+    let pid = i32::try_from(window.0).ok()?;
+    let wid = u32::try_from(window.1).ok()?;
+    let count = pairs.len();
+    let permit = super::control::current();
+    let (code, completed) = tokio::task::spawn_blocking(move || {
+        let names: Vec<_> = pairs.iter().map(|(n, _)| n.as_ptr()).collect();
+        let values: Vec<_> = pairs.iter().map(|(_, v)| v.as_ptr()).collect();
+        let mut completed = 0usize;
+        // SAFETY: both pointer arrays have equal length and all backing CStrings
+        // and the cancellation permit outlive the synchronous native call.
+        let code = unsafe {
+            wise_ax_perform_fields(
+                pid,
+                wid,
+                names.as_ptr(),
+                values.as_ptr(),
+                count,
+                &mut completed,
+                allowed,
+                std::ptr::from_ref(&permit).cast(),
+            )
+        };
+        (code, completed)
+    })
+    .await
+    .unwrap_or((-1, 0));
+    if completed > count || (code == 1) != (completed == count) {
+        return Some((
+            completed.min(count),
+            Some("[ACTION_OUTCOME_UNKNOWN] 批量原生赋值回执不一致，已停止操作。".into()),
+        ));
+    }
+    if code == 0 && completed == 0 {
+        return None;
+    }
+    Some((completed, result(code).and_then(Result::err)))
 }
 
 // None is a read-only miss. The driver may take over, but duplicate,
@@ -845,8 +934,27 @@ mod tests {
         let edit = json!({"action":"set_value","role":"AXTextField","name":"标题","value":""});
         assert_eq!(
             target(&serde_json::from_value(edit).unwrap()),
-            Some(("标题", Some("")))
+            Some((c"AXTextField", "标题", Some("")))
         );
+        let textarea = json!({"action":"set_value","role":"textarea","name":"备注","value":"hello"});
+        assert_eq!(
+            target(&serde_json::from_value(textarea.clone()).unwrap()),
+            Some((c"AXTextArea", "备注", Some("hello")))
+        );
+        assert!(batch_text_field_write(&serde_json::from_value(textarea).unwrap()).is_none());
+        let field_step =
+            serde_json::from_value(json!({"action":"set_value","role":"searchfield","name":"搜索","value":"wise"}))
+                .unwrap();
+        assert_eq!(batch_text_field_write(&field_step), Some(("搜索", "wise")));
+        for (role, expected) in [
+            ("radio", c"AXRadioButton"),
+            ("popupbutton", c"AXPopUpButton"),
+            ("menubutton", c"AXMenuButton"),
+        ] {
+            let step = serde_json::from_value(json!({"action":"click","role":role,"name":"选项"}))
+                .unwrap();
+            assert_eq!(target(&step), Some((expected, "选项", None)));
+        }
     }
 
     #[test]

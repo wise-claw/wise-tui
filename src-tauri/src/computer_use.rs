@@ -239,6 +239,23 @@ impl Default for ComputerUseConfig {
 }
 
 impl ComputerUseConfig {
+    /// Returns the inter-step pacing delay applied by the MCP gateway.
+    /// Silent background execution runs at full native speed unless the user explicitly selected
+    /// `Deliberate` demo pacing, so multi-step batches keep the native macOS AX fast path active.
+    pub fn effective_step_delay_ms(&self) -> u64 {
+        if !self.skydive_enabled {
+            return 0;
+        }
+        match self.skydive_execution_mode {
+            SkydiveExecutionMode::Background
+                if self.skydive_action_speed != SkydiveActionSpeed::Deliberate =>
+            {
+                0
+            }
+            _ => self.skydive_action_speed.step_delay_ms(),
+        }
+    }
+
     pub fn sanitized(mut self) -> Self {
         self.grounding.base_url = self.grounding.base_url.trim().trim_end_matches('/').to_string();
         self.grounding.model = self.grounding.model.trim().to_string();
@@ -362,5 +379,27 @@ mod tests {
         assert_eq!(legacy.grounding.provider, GroundingProvider::Disabled);
         assert!(legacy.grounding.base_url.is_empty());
         assert!(legacy.grounding.model.is_empty());
+    }
+
+    #[test]
+    fn effective_step_delay_keeps_background_normal_at_full_native_speed() {
+        let mut cfg = ComputerUseConfig::default();
+        assert_eq!(cfg.skydive_execution_mode, SkydiveExecutionMode::Background);
+        assert_eq!(cfg.skydive_action_speed, SkydiveActionSpeed::Normal);
+        assert_eq!(cfg.effective_step_delay_ms(), 0);
+
+        cfg.skydive_action_speed = SkydiveActionSpeed::Deliberate;
+        assert_eq!(cfg.effective_step_delay_ms(), 460);
+
+        cfg.skydive_execution_mode = SkydiveExecutionMode::Drive;
+        cfg.skydive_action_speed = SkydiveActionSpeed::Normal;
+        assert_eq!(cfg.effective_step_delay_ms(), 160);
+
+        cfg.skydive_action_speed = SkydiveActionSpeed::Instant;
+        assert_eq!(cfg.effective_step_delay_ms(), 0);
+
+        cfg.skydive_action_speed = SkydiveActionSpeed::Deliberate;
+        cfg.skydive_enabled = false;
+        assert_eq!(cfg.effective_step_delay_ms(), 0);
     }
 }

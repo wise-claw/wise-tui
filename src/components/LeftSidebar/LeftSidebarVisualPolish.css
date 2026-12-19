@@ -886,25 +886,25 @@
 
 .app-repo-panel-collapsible--collapsed .git-panel-body,
 .app-repo-panel-collapsible--collapsed .git-panel-multi-body,
+.app-repo-panel-collapsible--collapsed .git-files-explorer-repo-header,
 .app-repo-panel-collapsible--collapsed .git-files-explorer-search,
 .app-repo-panel-collapsible--collapsed .git-files-explorer-scroll-region {
   display: none;
 }
 
+/* 仓库 Git / 文件树面板默认及收起态彻底隐藏，按 ⌘E / Ctrl+E 展开完整内容、再按收起不显示 */
 .app-left-sidebar .app-left-sidebar-bottom-tabs--collapsed {
-  height: var(--sidebar-header-height);
-  min-height: var(--sidebar-header-height) !important;
-  flex: 0 0 auto !important;
-}
-
-.app-left-sidebar .app-left-sidebar-bottom-tabs--collapsed:has(.app-left-sidebar-bottom-tab-content--split) {
-  height: calc(2 * var(--sidebar-header-height));
-  min-height: calc(2 * var(--sidebar-header-height)) !important;
+  display: none !important;
 }
 
 .app-left-sidebar .app-left-sidebar-project-and-files > .app-left-sidebar-section--repoPanel:has(.app-left-sidebar-bottom-tabs--collapsed) {
-  flex: 0 0 auto;
-  min-height: calc(var(--sidebar-header-height) + 1px);
+  display: none !important;
+}
+
+/* 文件树 / 仓库面板展开时隐藏工作区，由文件树独享完整侧栏高度；收起后恢复显示工作区 */
+.app-left-sidebar .app-left-sidebar-project-and-files:has(> .app-left-sidebar-section--repoPanel > .app-left-sidebar-bottom-tabs:not(.app-left-sidebar-bottom-tabs--collapsed))
+  > .app-left-sidebar-section--workspace {
+  display: none !important;
 }
 
 .app-left-sidebar .app-left-sidebar-bottom-tab-pane:has(> .app-repo-panel-collapsible--collapsed):not([hidden]) {

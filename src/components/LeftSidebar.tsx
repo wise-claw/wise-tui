@@ -44,6 +44,8 @@ import { runWhenIdle } from "../utils/deferIdle";
 import { prefetchRepositoryFiles, prefetchNeighborRepositoryWorkspaces } from "../services/repositoryWorkspacePrefetch";
 import {
   WISE_EXPLORER_FOCUS_REQUESTED,
+  requestExplorerCollapseToggle,
+  requestExplorerFocus,
   type ExplorerFocusRequestedDetail,
 } from "../constants/explorerUiEvents";
 import { MAIN_LAYOUT_LEFT_SIDER_WIDTH_PX } from "../constants/mainLayoutWidths";
@@ -88,9 +90,12 @@ import {
   readLeftRequirementsPanelCollapsedFromStorage,
   writeLeftRequirementsPanelCollapsedToStorage,
   readLeftBottomTabFromStorage,
+  readLeftFilesExplorerCollapsedFromStorage,
   writeLeftBottomTabToStorage,
+  writeLeftFilesExplorerCollapsedToStorage,
   type LeftBottomTab,
 } from "./LeftSidebar/sidebarStorage";
+import { saveRepoPanelPlacementToStore } from "../services/wiseDefaultConfigStore";
 import { ProjectNameModals } from "./LeftSidebar/ProjectNameModals";
 import { RepositoryAssociateModal } from "./LeftSidebar/RepositoryAssociateModal";
 import { RepositorySddModeModal } from "./LeftSidebar/RepositorySddModeModal";
@@ -1001,6 +1006,18 @@ export function LeftSidebar({
     (effectiveRepoPanelPath || (!agentPanel && activeMultiRepoWorkspace)) &&
       (gitPanelPlacement === "visible" || filesPanelPlacement === "visible"),
   );
+  const [filesPanelExpanded, setFilesPanelExpanded] = useState(
+    () => !readLeftFilesExplorerCollapsedFromStorage(),
+  );
+  const handleToggleSidebarFiles = useCallback(async () => {
+    if (filesPanelPlacement !== "visible") {
+      writeLeftFilesExplorerCollapsedToStorage(false);
+      await saveRepoPanelPlacementToStore({ filesPanelPlacement: "visible" });
+      requestExplorerFocus("left-sidebar");
+      return;
+    }
+    requestExplorerCollapseToggle();
+  }, [filesPanelPlacement]);
   const workspaceListEffectivelyCollapsed =
     !showLeftSidebarWorkspaceList || workspaceListSectionCollapsed;
 
@@ -1315,7 +1332,16 @@ export function LeftSidebar({
       onMouseLeave={chromePanelHoverHandlers.onMouseLeave}
     >
       <LeftSidebarTopbar
-        views={{ workspace: showLeftSidebarWorkspaceList, requirements: showLeftSidebarRequirementsPanel, monitor: showLeftSidebarMonitorPanel, git: gitPanelPlacement === "visible", files: filesPanelPlacement === "visible", sessions: showSessionActivity, onSessionsChange: handleSessionActivityVisibility }}
+        views={{
+          workspace: showLeftSidebarWorkspaceList,
+          requirements: showLeftSidebarRequirementsPanel,
+          monitor: showLeftSidebarMonitorPanel,
+          git: gitPanelPlacement === "visible",
+          files: showLeftRepoPanel && filesPanelPlacement === "visible" && filesPanelExpanded,
+          sessions: showSessionActivity,
+          onSessionsChange: handleSessionActivityVisibility,
+          onToggleFiles: handleToggleSidebarFiles,
+        }}
         executionEngine={executionToolsEngine}
         executionSessionId={executionToolsSessionId}
         executionRepositoryPath={executionToolsRepositoryPath}
@@ -1631,6 +1657,7 @@ export function LeftSidebar({
               handleOpenExplorerFile={handleOpenExplorerFile}
               repositoryFileTreeSearch={repositoryFileTreeSearch}
               onRepositoryFileTreeSearchChange={setRepositoryFileTreeSearch}
+              onFilesPanelExpandedChange={setFilesPanelExpanded}
             />
           </LeftSidebarSortableSection>
         ) : null}

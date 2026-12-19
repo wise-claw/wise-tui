@@ -55,8 +55,10 @@ function LeftSidebarSortableSectionInner({
     let occupied = 0;
     for (const sibling of Array.from(parent.children)) {
       if (sibling === root) continue;
+      const siblingHeight = sibling.getBoundingClientRect().height;
       occupied += sibling.classList.contains("app-left-sidebar-section--repoPanel")
-        ? 36 : sibling.getBoundingClientRect().height;
+        ? (siblingHeight > 0 ? 36 : 0)
+        : siblingHeight;
     }
     return Math.max(52, parent.clientHeight - occupied - 2);
   };

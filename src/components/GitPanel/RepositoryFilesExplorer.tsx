@@ -9,6 +9,7 @@ import {
   ExplorerToolbarNewFolderIcon,
   ExplorerToolbarRefreshIcon,
   ExplorerToolbarSearchIcon,
+  ExplorerTreeFolderIcon,
 } from "./explorerTreeChrome";
 import { ExplorerInlineCreateRow } from "./ExplorerInlineCreateRow";
 import { ExplorerSearchResultList } from "./ExplorerSearchResultList";
@@ -63,7 +64,7 @@ export interface RepositoryFilesExplorerProps {
 
 export const RepositoryFilesExplorer = memo(function RepositoryFilesExplorer({
   repositoryPath,
-  repositoryLabel: _repositoryLabel,
+  repositoryLabel,
   search,
   onOpenFile,
   onClearExplorerSearch,
@@ -76,6 +77,10 @@ export const RepositoryFilesExplorer = memo(function RepositoryFilesExplorer({
   active = true,
 }: RepositoryFilesExplorerProps) {
   const trimmedRepositoryPath = repositoryPath.trim();
+  const displayRepositoryLabel =
+    repositoryLabel.trim() ||
+    trimmedRepositoryPath.split(/[/\\]/).filter(Boolean).pop() ||
+    "";
   const [searchOpen, setSearchOpen] = useState(false);
   const searchInputRef = useRef<InputRef>(null);
   const canToggleSearch = Boolean(showSearchField && onSearchChange);
@@ -442,6 +447,21 @@ export const RepositoryFilesExplorer = memo(function RepositoryFilesExplorer({
         ) : null}
         {explorerToolbarActions}
       </div>
+      {!hideContextHeader && displayRepositoryLabel ? (
+        <div
+          className="git-files-explorer-repo-header"
+          title={trimmedRepositoryPath || displayRepositoryLabel}
+        >
+          <ExplorerTreeFolderIcon
+            name={displayRepositoryLabel}
+            expanded
+            className="git-files-explorer-repo-header__icon"
+          />
+          <span className="git-files-explorer-repo-header__name">
+            {displayRepositoryLabel}
+          </span>
+        </div>
+      ) : null}
       {isSearchVisible ? (
         <div className="git-files-explorer-search">
           <Input

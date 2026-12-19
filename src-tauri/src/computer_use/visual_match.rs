@@ -135,7 +135,8 @@ fn words(s: &str) -> Vec<String> {
 fn negative_action(label: &str) -> Option<&str> {
     let label = label.strip_prefix('请').unwrap_or(label);
     [
-        "don’t", "don't", "dont", "donot", "never", "不要", "禁止", "勿", "别", "不",
+        "don’t", "don't", "dont", "donot", "d0n’t", "d0n't", "d0nt", "d0not", "never", "不要",
+        "禁止", "勿", "别", "不",
     ]
     .into_iter()
     .find_map(|prefix| label.strip_prefix(prefix))
@@ -162,6 +163,74 @@ fn negative_button(hint: &str) -> Option<String> {
     negative_action(&normalized)
         .filter(|verb| !verb.is_empty())
         .map(str::to_owned)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SpatialDir {
+    Any,
+    Right,
+    Left,
+    Below,
+    Above,
+}
+
+fn parse_spatial_relation(hint: &str) -> Option<(&str, &str, SpatialDir)> {
+    for (sep, dir) in [
+        ("右侧的", SpatialDir::Right),
+        ("右边的", SpatialDir::Right),
+        ("左侧的", SpatialDir::Left),
+        ("左边的", SpatialDir::Left),
+        ("下方的", SpatialDir::Below),
+        ("下面的", SpatialDir::Below),
+        ("上方的", SpatialDir::Above),
+        ("上面的", SpatialDir::Above),
+        ("旁边的", SpatialDir::Any),
+        ("旁的", SpatialDir::Any),
+    ] {
+        if let Some((context, name)) = hint.split_once(sep) {
+            return Some((name, context, dir));
+        }
+    }
+    let lower = hint.to_ascii_lowercase();
+    for (sep, dir) in [
+        (" to the right of ", SpatialDir::Right),
+        (" right of ", SpatialDir::Right),
+        (" to the left of ", SpatialDir::Left),
+        (" left of ", SpatialDir::Left),
+        (" below ", SpatialDir::Below),
+        (" under ", SpatialDir::Below),
+        (" above ", SpatialDir::Above),
+        (" next to ", SpatialDir::Any),
+        (" beside ", SpatialDir::Any),
+        (" near ", SpatialDir::Any),
+    ] {
+        if let Some(pos) = lower.find(sep) {
+            let name = &hint[..pos];
+            let context = &hint[pos + sep.len()..];
+            return Some((name, context, dir));
+        }
+    }
+    None
+}
+
+/// Maps classic single-glyph ASCII OCR confusables (`1`/`l`/`|` -> `i`, `0` -> `o`)
+/// so read-only candidate search recovers labels like `"F1le"`, `"Sett1ngs"`, `"0pen"`.
+fn ocr_confusable_skeleton(norm: &str) -> Option<String> {
+    if norm.len() < 4 || !norm.is_ascii() {
+        return None;
+    }
+    if norm.bytes().filter(u8::is_ascii_alphabetic).count() < 2 {
+        return None;
+    }
+    let mut out = String::with_capacity(norm.len());
+    for b in norm.bytes() {
+        out.push(match b {
+            b'1' | b'l' | b'|' => 'i',
+            b'0' => 'o',
+            other => other as char,
+        });
+    }
+    Some(out)
 }
 
 fn opposite_command(query: &str, label: &str) -> bool {
@@ -311,7 +380,7 @@ impl<'a> Index<'a> {
         }
         (1..terms.len()).rev().find_map(|split| {
             let (name, context) = terms.split_at(split);
-            self.nearest_named(vocabulary, name, context, true)
+            self.nearest_named(vocabulary, name, context, true, SpatialDir::Any)
         })
     }
 
@@ -321,6 +390,7 @@ impl<'a> Index<'a> {
         name: &[String],
         context: &[String],
         repeated: bool,
+        direction: SpatialDir,
     ) -> Option<usize> {
         if (repeated && *vocabulary.frequency.get(name.first()?)? < 2)
             || name.is_empty()
@@ -345,7 +415,19 @@ impl<'a> Index<'a> {
                 continue;
             }
             let (cx, cy) = self.rows[i].center;
-            let distance = (x as f64 - cx as f64).hypot(y as f64 - cy as f64);
+            let dx = (cx - x) as f64;
+            let dy = (cy - y) as f64;
+            let dir_ok = match direction {
+                SpatialDir::Any => true,
+                SpatialDir::Right => dx > 0.0 && dx >= dy.abs() * 0.5,
+                SpatialDir::Left => dx < 0.0 && -dx >= dy.abs() * 0.5,
+                SpatialDir::Below => dy > 0.0 && dy >= dx.abs() * 0.5,
+                SpatialDir::Above => dy < 0.0 && -dy >= dx.abs() * 0.5,
+            };
+            if !dir_ok {
+                continue;
+            }
+            let distance = dx.hypot(dy);
             if best.is_none_or(|(d, _)| distance < d) {
                 second = best.map_or(second, |(d, _)| d);
                 best = Some((distance, i));
@@ -412,18 +494,12 @@ impl<'a> Index<'a> {
         let total: f64 = distinct.iter().map(|word| weight(word)).sum();
         let negative = negative_action(&needle);
         let short_negative = negative.and_then(|_| negative_button(hint));
+        let needle_skeleton = ocr_confusable_skeleton(&needle);
         // An explicit spatial constraint must not fall back to the anchor
         // itself or to the first OCR row when two controls are equidistant.
-        let relation = hint
-            .split_once("旁的")
-            .map(|(context, name)| (name, context))
-            .or_else(|| {
-                [" next to ", " beside ", " near "]
-                    .iter()
-                    .find_map(|sep| hint.split_once(sep))
-            });
-        let contextual = if let Some((name, context)) = relation {
-            self.nearest_named(vocabulary, &words(name), &words(context), false)
+        let relation = parse_spatial_relation(hint);
+        let contextual = if let Some((name, context, dir)) = relation {
+            self.nearest_named(vocabulary, &words(name), &words(context), false, dir)
         } else {
             self.contextual_label(vocabulary, &terms)
         };
@@ -503,6 +579,11 @@ impl<'a> Index<'a> {
                             .any(|w| w.chars().count() >= 3 && terms.contains(w)))
                 {
                     4000 + overlap
+                } else if needle_skeleton.as_deref().is_some_and(|sk| {
+                    row.norm.len() == needle.len()
+                        && ocr_confusable_skeleton(&row.norm).as_deref() == Some(sk)
+                }) {
+                    8500
                 } else if bigrams.matches(idx, &row.norm, len) {
                     3000
                 } else {
@@ -948,5 +1029,41 @@ mod tests {
         let mut repeated = Bigrams::new("aaaaaaaa");
         assert!(!repeated.matches(0, "aabbccdd", 8));
         assert!(!repeated.matches(1, &"a".repeat(50000), 50000));
+    }
+
+    #[test]
+    fn directional_spatial_relations_select_only_the_requested_side() {
+        let input = json!({"regions":[
+            {"text":"编辑","center":{"x":40,"y":100},"confidence":0.95},
+            {"text":"标题","center":{"x":120,"y":100},"confidence":0.95},
+            {"text":"编辑","center":{"x":200,"y":100},"confidence":0.95},
+            {"text":"确认","center":{"x":120,"y":40},"confidence":0.95},
+            {"text":"确认","center":{"x":120,"y":170},"confidence":0.95}
+        ]});
+        let index = Index::new(&input);
+        assert_eq!(index.find("标题左侧的编辑", 0).unwrap().0, 40);
+        assert_eq!(index.find("标题右侧的编辑", 0).unwrap().0, 200);
+        assert_eq!(index.find("标题上方的确认", 0).unwrap().1, 40);
+        assert_eq!(index.find("标题下方的确认", 0).unwrap().1, 170);
+        assert_eq!(index.find("编辑 to the right of 标题", 0).unwrap().0, 200);
+        assert_eq!(index.find("编辑 to the left of 标题", 0).unwrap().0, 40);
+        assert_eq!(index.find("确认 below 标题", 0).unwrap().1, 170);
+        assert_eq!(index.find("确认 above 标题", 0).unwrap().1, 40);
+    }
+
+    #[test]
+    fn ocr_confusable_skeleton_recovers_classic_glyph_misreads_safely() {
+        let input = json!({"regions":[
+            {"text":"F1le","center":{"x":20,"y":10},"confidence":0.85},
+            {"text":"0pen","center":{"x":80,"y":10},"confidence":0.85},
+            {"text":"Log1n","center":{"x":140,"y":10},"confidence":0.85},
+            {"text":"D0n't Print","center":{"x":220,"y":10},"confidence":0.85}
+        ]});
+        let index = Index::new(&input);
+        assert_eq!(index.find("File", 0).unwrap().0, 20);
+        assert_eq!(index.find("Open", 0).unwrap().0, 80);
+        assert_eq!(index.find("Login", 0).unwrap().0, 140);
+        // Polarity guard still blocks affirmative query from matching negated OCR text.
+        assert!(index.find("Print", 0).is_none());
     }
 }

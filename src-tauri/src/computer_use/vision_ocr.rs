@@ -118,13 +118,99 @@ pub fn vision_norm_bbox_to_window_rect(
     )
 }
 
+/// Splits whitespace-delimited word boxes from a single OCR line when consecutive words
+/// are separated by a wide horizontal control gap (e.g. side-by-side toolbar buttons,
+/// menu bar items, or dialog footer buttons like `"Cancel     Save"`), while keeping
+/// normal multi-word labels (`"Save As"`, `"System Settings"`) intact.
+pub(super) fn split_spaced_word_spans(
+    spans: &[(String, [f64; 4])],
+    image_width: u32,
+    image_height: u32,
+) -> Option<Vec<(String, VisionBounds, VisionPoint)>> {
+    if spans.len() < 2 || image_width == 0 || image_height == 0 {
+        return None;
+    }
+    let iw = f64::from(image_width);
+    let ih = f64::from(image_height);
+    let mut rects: Vec<(&str, f64, f64, f64, f64)> = Vec::with_capacity(spans.len());
+    for (word, [vx, vy, vw, vh]) in spans {
+        if !vx.is_finite()
+            || !vy.is_finite()
+            || !vw.is_finite()
+            || !vh.is_finite()
+            || *vw <= 0.0
+            || *vh <= 0.0
+        {
+            return None;
+        }
+        let x = (vx * iw).clamp(0.0, iw);
+        let y = ((1.0 - vy - vh) * ih).clamp(0.0, ih);
+        let w = (vw * iw).clamp(0.0, iw - x);
+        let h = (vh * ih).clamp(0.0, ih - y);
+        if w < 1.0 || h < 1.0 {
+            return None;
+        }
+        rects.push((word.as_str(), x, y, w, h));
+    }
+
+    let mut groups: Vec<(String, f64, f64, f64, f64)> = Vec::new();
+    let (first_text, fx, fy, fw, fh) = rects[0];
+    groups.push((first_text.to_owned(), fx, fy, fx + fw, fy + fh));
+
+    let mut prev = rects[0];
+    for &(text, x, y, w, h) in &rects[1..] {
+        let prev_right = prev.1 + prev.3;
+        let gap = x - prev_right;
+        let line_h = prev.4.max(h).max(1.0);
+        let prev_cy = prev.2 + prev.4 * 0.5;
+        let curr_cy = y + h * 0.5;
+        let same_row = (prev_cy - curr_cy).abs() <= line_h * 0.85;
+        if same_row && gap >= (line_h * 1.45).max(14.0) {
+            groups.push((text.to_owned(), x, y, x + w, y + h));
+        } else {
+            let last = groups.last_mut().unwrap();
+            last.0.push(' ');
+            last.0.push_str(text);
+            last.1 = last.1.min(x);
+            last.2 = last.2.min(y);
+            last.3 = last.3.max(x + w);
+            last.4 = last.4.max(y + h);
+        }
+        prev = (text, x, y, w, h);
+    }
+
+    if groups.len() < 2 {
+        return None;
+    }
+    let out = groups
+        .into_iter()
+        .map(|(text, x0, y0, x1, y1)| {
+            let w = (x1 - x0).max(1.0);
+            let h = (y1 - y0).max(1.0);
+            let cx = (x0 + w * 0.5).round().clamp(0.0, (iw - 1.0).max(0.0)) as i64;
+            let cy = (y0 + h * 0.5).round().clamp(0.0, (ih - 1.0).max(0.0)) as i64;
+            (
+                text,
+                VisionBounds {
+                    x: x0.round() as i64,
+                    y: y0.round() as i64,
+                    width: w.round().max(1.0) as i64,
+                    height: h.round().max(1.0) as i64,
+                },
+                VisionPoint { x: cx, y: cy },
+            )
+        })
+        .collect();
+    Some(out)
+}
+
 #[cfg(target_os = "macos")]
 mod macos_impl {
     use super::*;
     use objc2::msg_send;
     use objc2::rc::autoreleasepool;
     use objc2::runtime::{AnyClass, AnyObject};
-    use objc2_foundation::{NSData, NSRect, NSString};
+    use objc2_foundation::{NSData, NSRange, NSRect, NSString};
     use std::ffi::CStr;
     use std::os::raw::c_char;
 
@@ -290,7 +376,8 @@ mod macos_impl {
                 if utf8.is_null() {
                     continue;
                 }
-                let text = CStr::from_ptr(utf8).to_string_lossy().trim().to_string();
+                let raw_text = CStr::from_ptr(utf8).to_string_lossy();
+                let text = raw_text.trim().to_string();
                 if text.is_empty() {
                     continue;
                 }
@@ -304,13 +391,97 @@ mod macos_impl {
                     image_width,
                     image_height,
                 );
-                out.push(VisionTextRegion {
-                    kind: "text".to_string(),
-                    text,
-                    confidence,
-                    center,
-                    bounds,
-                });
+
+                // Split wide multi-token lines when Apple Vision merges distinct horizontal
+                // controls (e.g. menu bar items, tab strips, or "Cancel    Save" footers)
+                // into a single line observation.
+                let mut split_emitted = false;
+                if (bounds.width as f64) >= (bounds.height.max(1) as f64) * 3.2
+                    && text.chars().any(char::is_whitespace)
+                {
+                    let mut utf16_tokens: Vec<(String, usize, usize)> = Vec::new();
+                    let mut utf16_pos = 0usize;
+                    let mut cur_start = None;
+                    let mut cur_word = String::new();
+                    for ch in raw_text.chars() {
+                        let ch_len = ch.len_utf16();
+                        if ch.is_whitespace() {
+                            if let Some(start) = cur_start.take() {
+                                utf16_tokens.push((
+                                    std::mem::take(&mut cur_word),
+                                    start,
+                                    utf16_pos - start,
+                                ));
+                            }
+                        } else {
+                            if cur_start.is_none() {
+                                cur_start = Some(utf16_pos);
+                            }
+                            cur_word.push(ch);
+                        }
+                        utf16_pos += ch_len;
+                    }
+                    if let Some(start) = cur_start {
+                        utf16_tokens.push((cur_word, start, utf16_pos - start));
+                    }
+
+                    if (2..=24).contains(&utf16_tokens.len()) {
+                        let mut spans = Vec::with_capacity(utf16_tokens.len());
+                        let mut all_valid = true;
+                        for (word, loc, len) in utf16_tokens {
+                            let range = NSRange {
+                                location: loc,
+                                length: len,
+                            };
+                            let mut range_err: *mut AnyObject = std::ptr::null_mut();
+                            let rect_obs: *mut AnyObject = msg_send![
+                                cand,
+                                boundingBoxForRange: range,
+                                error: &mut range_err
+                            ];
+                            if rect_obs.is_null() {
+                                all_valid = false;
+                                break;
+                            }
+                            let sub_bbox: NSRect = msg_send![rect_obs, boundingBox];
+                            spans.push((
+                                word,
+                                [
+                                    sub_bbox.origin.x,
+                                    sub_bbox.origin.y,
+                                    sub_bbox.size.width,
+                                    sub_bbox.size.height,
+                                ],
+                            ));
+                        }
+                        if all_valid {
+                            if let Some(parts) =
+                                split_spaced_word_spans(&spans, image_width, image_height)
+                            {
+                                for (part_text, part_bounds, part_center) in parts {
+                                    out.push(VisionTextRegion {
+                                        kind: "text".to_string(),
+                                        text: part_text,
+                                        confidence,
+                                        center: part_center,
+                                        bounds: part_bounds,
+                                    });
+                                }
+                                split_emitted = true;
+                            }
+                        }
+                    }
+                }
+
+                if !split_emitted {
+                    out.push(VisionTextRegion {
+                        kind: "text".to_string(),
+                        text,
+                        confidence,
+                        center,
+                        bounds,
+                    });
+                }
             }
 
             // Reading order: top-to-bottom (bucketed by 12px row bands), then left-to-right.
@@ -1231,6 +1402,41 @@ mod tests {
         assert!(better_coverage(&partial, &full, 524));
         assert!(!better_coverage(&partial, &title, 524));
         assert!(!better_coverage(&full, &full, 524));
+    }
+
+    #[test]
+    fn splits_wide_spaced_controls_while_preserving_multiword_labels() {
+        // 1000x500 image, 20px tall text row (vh = 0.04, vy = 0.46 -> top y = 250).
+        // "Save" (x=100..150), "As" (x=158..184 -> 8px word space, stays joined),
+        // then wide 66px button gap -> "Cancel" (x=250..320).
+        let spans = vec![
+            ("Save".to_string(), [0.100, 0.46, 0.050, 0.04]),
+            ("As".to_string(), [0.158, 0.46, 0.026, 0.04]),
+            ("Cancel".to_string(), [0.250, 0.46, 0.070, 0.04]),
+        ];
+        let split = split_spaced_word_spans(&spans, 1000, 500).expect("should split wide button gap");
+        assert_eq!(split.len(), 2);
+        assert_eq!(split[0].0, "Save As");
+        assert_eq!(split[0].2, VisionPoint { x: 142, y: 260 });
+        assert_eq!(split[1].0, "Cancel");
+        assert_eq!(split[1].2, VisionPoint { x: 285, y: 260 });
+
+        // Normal multi-word label with narrow spaces stays unsplit.
+        let phrase = vec![
+            ("System".to_string(), [0.100, 0.46, 0.060, 0.04]),
+            ("Settings".to_string(), [0.168, 0.46, 0.070, 0.04]),
+        ];
+        assert!(split_spaced_word_spans(&phrase, 1000, 500).is_none());
+
+        // CJK dialog buttons separated by a wide gap split cleanly.
+        let cjk = vec![
+            ("取消".to_string(), [0.600, 0.10, 0.036, 0.036]),
+            ("确定".to_string(), [0.700, 0.10, 0.036, 0.036]),
+        ];
+        let split_cjk = split_spaced_word_spans(&cjk, 1000, 500).expect("should split CJK buttons");
+        assert_eq!(split_cjk.len(), 2);
+        assert_eq!(split_cjk[0].0, "取消");
+        assert_eq!(split_cjk[1].0, "确定");
     }
 
     #[test]

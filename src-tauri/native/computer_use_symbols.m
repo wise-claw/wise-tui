@@ -3,6 +3,9 @@
 #import <AppKit/AppKit.h>
 #import <ImageIO/ImageIO.h>
 #import <simd/simd.h>
+#if defined(__aarch64__)
+#import <arm_neon.h>
+#endif
 
 enum { Side = 20, Samples = Side * Side };
 typedef struct { float v[Samples]; float aspect; } Shape;
@@ -504,7 +507,18 @@ static BOOL Search(const uint8_t *p, int w, int h, Shape *refs, SymbolHit *hits,
         int total = 0, start = 0;
         if (y < h-1) {
             const uint8_t *row = p + y*w;
-            for (int x=1; x<w-1; x++) {
+            int x = 1;
+#if defined(__aarch64__)
+            const uint8x16_t thresh = vdupq_n_u8(52);
+            const uint8x16_t ones = vdupq_n_u8(1);
+            for (; x + 16 <= w - 1; x += 16) {
+                uint8x16_t dx = vabdq_u8(vld1q_u8(row + x - 1), vld1q_u8(row + x + 1));
+                uint8x16_t dy = vabdq_u8(vld1q_u8(row + x - w), vld1q_u8(row + x + w));
+                uint8x16_t mask = vandq_u8(vcgeq_u8(vqaddq_u8(dx, dy), thresh), ones);
+                vst1q_u8(edge + x, mask);
+            }
+#endif
+            for (; x<w-1; x++) {
                 edge[x] = abs(row[x-1]-row[x+1]) + abs(row[x-w]-row[x+w]) >= 52;
             }
             for (int x=1; x<w-1; x++) {
