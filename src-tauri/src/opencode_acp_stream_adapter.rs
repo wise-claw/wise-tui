@@ -1,5 +1,7 @@
 //! Adapt ACP `session/update` notifications into Claude-compatible stream JSON.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use serde_json::{json, Value};
 
 use crate::acp_engine::AcpEngine;
@@ -37,7 +39,8 @@ pub fn adapt_acp_notification_to_stream_lines(
     match kind {
         // `agent_message` / `agent_thought` are tolerant aliases for agents that
         // send committed snapshots instead of the ACP chunk kinds.
-        "agent_message_chunk" | "agent_message" => map_text_chunk(update, "assistant"),
+        "agent_message_chunk" => map_text_chunk(update, "assistant", true),
+        "agent_message" => map_text_chunk(update, "assistant", false),
         "agent_thought_chunk" | "agent_thought" | "agent_reasoning_chunk" => map_thought_chunk(update),
         "tool_call" => map_tool_call(update, "running"),
         "tool_call_update" => map_tool_call_update(update),
@@ -73,18 +76,42 @@ fn content_text(content: &Value) -> Option<String> {
     None
 }
 
-fn map_text_chunk(update: &Value, role: &str) -> Vec<String> {
+/// 增量文本块唯一标识：前端实时速率采样按 `stream_id` 识别增量正文，
+/// 缺失会把整段输出当作非增量快照忽略（CodeBuddy 等 ACP 引擎状态栏无速度）。
+static ACP_TEXT_CHUNK_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn text_chunk_stream_id(update: &Value) -> String {
+    update
+        .get("messageId")
+        .or_else(|| update.get("message_id"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            format!(
+                "acp-text-{}",
+                ACP_TEXT_CHUNK_SEQ.fetch_add(1, Ordering::Relaxed)
+            )
+        })
+}
+
+fn map_text_chunk(update: &Value, role: &str, incremental: bool) -> Vec<String> {
     let Some(content) = update.get("content") else {
         return vec![];
     };
     let Some(text) = content_text(content) else {
         return vec![];
     };
+    let mut block = json!({ "type": "text", "text": text });
+    if incremental {
+        block["stream_id"] = json!(text_chunk_stream_id(update));
+    }
     vec![json!({
         "type": "assistant",
         "message": {
             "role": role,
-            "content": [{ "type": "text", "text": text }]
+            "content": [block]
         }
     })
     .to_string()]
@@ -646,20 +673,44 @@ mod tests {
         );
         assert_eq!(lines.len(), 1);
         assert!(lines[0].contains(r#""text":"hi""#));
+        assert!(lines[0].contains(r#""stream_id":"m1""#));
     }
 
     #[test]
-    fn maps_committed_message_alias() {
+    fn text_chunk_without_message_id_gets_stream_id() {
+        let params = json!({
+            "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "content": { "type": "text", "text": "片段" },
+            }
+        });
+        let lines = adapt_acp_notification_to_stream_lines(
+            AcpEngine::CodeBuddy,
+            "session/update",
+            Some(&params),
+            "tab",
+        );
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains(r#""stream_id":"acp-text-"#));
+    }
+
+    #[test]
+    fn committed_message_alias_has_no_stream_id() {
         let params = json!({
             "update": {
                 "sessionUpdate": "agent_message",
                 "content": { "type": "text", "text": "committed" },
             }
         });
-        let lines =
-            adapt_acp_notification_to_stream_lines(AcpEngine::DeepSeek, "session/update", Some(&params), "tab");
+        let lines = adapt_acp_notification_to_stream_lines(
+            AcpEngine::DeepSeek,
+            "session/update",
+            Some(&params),
+            "tab",
+        );
         assert_eq!(lines.len(), 1);
         assert!(lines[0].contains(r#""text":"committed""#));
+        assert!(!lines[0].contains("stream_id"));
     }
 
     #[test]

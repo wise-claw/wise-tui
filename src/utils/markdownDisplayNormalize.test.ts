@@ -15,6 +15,7 @@ import {
   normalizeTableSeparatorRows,
   recoverSplitPipeTableBlocks,
   removeOrphanPipeLines,
+  repairUnclosedBoldLabels,
 } from "./markdownDisplayNormalize";
 import { prepareMarkdownForDisplay } from "./markdownRenderPipeline";
 
@@ -726,5 +727,29 @@ describe("continuation ordered lists & inline code pipes", () => {
     const out = normalizeMarkdownForDisplay(input);
     expect(out).toContain("发布时间记录\n2026. 计划不变。");
     expect(out).toContain("标题\n6. 代码块内不改写");
+  });
+});
+
+describe("repairUnclosedBoldLabels", () => {
+  test("closes unmatched label opener at colon while keeping body regular", () => {
+    const input = [
+      "已修复。",
+      "",
+      "**原因：全局快捷键把 `Cmd/Ctrl+A` 绑定为「新增需求」。",
+      "",
+      "**修改：补充对 `.monaco-editor` 的识别；改动位于 `src/AppImpl.tsx:3290`。",
+    ].join("\n");
+    const out = normalizeMarkdownForDisplay(input);
+    expect(out).toContain("**原因：** 全局快捷键把 `Cmd/Ctrl+A` 绑定为「新增需求」。");
+    expect(out).toContain("**修改：** 补充对 `.monaco-editor` 的识别；改动位于 `src/AppImpl.tsx:3290`。");
+    expect(out).not.toContain("**原因：全");
+    expect(out).not.toContain("**修改：补");
+  });
+
+  test("does not alter already paired bold or code blocks", () => {
+    expect(repairUnclosedBoldLabels("**原因：** 正文")).toBe("**原因：** 正文");
+    expect(repairUnclosedBoldLabels("**原因：**正文 **补充**")).toBe("**原因：**正文 **补充**");
+    const fenced = "```\n**原因：示例\n```";
+    expect(normalizeMarkdownForDisplay(fenced)).toContain("**原因：示例");
   });
 });

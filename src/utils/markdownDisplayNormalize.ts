@@ -84,6 +84,51 @@ function htmlHeadingToMarkdown(level: number, rawBody: string): string {
   return `\n\n${"#".repeat(mdLevel)} ${text}\n\n`;
 }
 
+/**
+ * 模型常写出 `**原因：正文…` 这类只有开标记、漏掉闭合 `**` 的段落；
+ * CommonMark 会把裸 `**` 原样展示。若段落以 `**短标签：` 起头且 `**` 数量为奇数，
+ * 在冒号后补 `**` 将标签加粗；正文仍保持常规样式。
+ */
+export function repairUnclosedBoldLabels(text: string): string {
+  if (!text.includes("**")) return text;
+  const lines = text.split("\n");
+  const out: string[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    if (!lines[i]!.trim()) {
+      out.push(lines[i]!);
+      i += 1;
+      continue;
+    }
+    let j = i;
+    while (j < lines.length && lines[j]!.trim()) j += 1;
+
+    const para = lines.slice(i, j).join("\n");
+    const mask = buildInlineCodeOrEscapeMask(para);
+    let delimiterCount = 0;
+    for (let k = 0; k < para.length - 1; k += 1) {
+      if (!mask[k] && para[k] === "*" && para[k + 1] === "*") {
+        delimiterCount += 1;
+        k += 1;
+      }
+    }
+    const labelMatch = delimiterCount % 2 === 1
+      ? /^\*\*([^*\n]{1,24}?[：:])[ \t]*/.exec(para)
+      : null;
+    if (labelMatch && !mask[0]) {
+      const label = labelMatch[1]!;
+      const rest = para.slice(labelMatch[0].length);
+      out.push(`**${label}**${rest ? ` ${rest}` : ""}`);
+    } else {
+      out.push(para);
+    }
+    i = j;
+  }
+
+  return out.join("\n");
+}
+
 /** 误将 `# 2. xxx`（HTML h1 步骤）当标题时，还原为有序列表行。 */
 export function demoteNumberedMarkdownHeadings(text: string): string {
   return text.replace(/^#\s+(\d+\.\s)/gm, "$1");
@@ -1257,6 +1302,7 @@ export function normalizeMarkdownForDisplay(
     );
   }
   markdown = normalizeMarkdownLineBreaks(markdown);
+  markdown = transformOutsideFencedCodeBlocks(markdown, repairUnclosedBoldLabels);
   markdown = normalizeInlineMarkdownStructures(markdown);
   markdown = demoteNumberedMarkdownHeadings(markdown);
   markdown = transformOutsideFencedCodeBlocks(markdown, ensureBlankLineBeforeOrderedListContinuation);

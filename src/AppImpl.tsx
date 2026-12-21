@@ -3276,7 +3276,7 @@ export default function App() {
         return;
       }
       // ⌘A / Ctrl+A：弹出「新增需求」弹窗（不打开 / 不切换需求 tab）。
-      // 输入框 / contentEditable 内保留系统「全选」，不拦截。
+      // 输入框 / contentEditable / 代码编辑器内保留系统「全选」，不拦截。
       if (
         mod &&
         !e.shiftKey &&
@@ -3287,7 +3287,13 @@ export default function App() {
         if (target instanceof Element) {
           if (target.closest(".terminal-panel")) return;
           const tag = target.tagName;
-          if (tag === "INPUT" || tag === "TEXTAREA" || target.closest("[contenteditable=\"true\"], [contenteditable=\"\"]")) {
+          if (
+            tag === "INPUT" ||
+            tag === "TEXTAREA" ||
+            target.closest("[contenteditable=\"true\"], [contenteditable=\"\"]") ||
+            // Monaco 0.55 在 Chromium 下走 EditContext，焦点落在 .native-edit-context（非 textarea/contenteditable）。
+            target.closest(".monaco-editor, .native-edit-context, [role=\"textbox\"], .ProseMirror")
+          ) {
             return;
           }
         }
