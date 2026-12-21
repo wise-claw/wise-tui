@@ -83,6 +83,8 @@ import type { DualPaneComposerRepositoryPickerProps } from "../ClaudeChatInput";
 import { PendingTaskQueuePanel } from "./PendingTaskQueuePanel";
 import { usePendingTaskQueue } from "../../hooks/usePendingTaskQueue";
 import { resolveReplayPendingTask } from "../../utils/pendingQueueExecutor";
+import { resolveSessionSteeringTarget, sendSessionSteering } from "../../services/sessionSteering";
+import { useDefaultClaudeConnectionKind } from "../../hooks/useDefaultClaudeConnectionKind";
 import { useQuestionDockTabsForRepository } from "../../hooks/useQuestionDockTabs";
 import {
   wiseNotificationListRecent,
@@ -1492,6 +1494,102 @@ export function ClaudeChatInner({
     }
     return resolveEngineForSession(session, repositories, employees, sessionRepository);
   }, [paneCount, paneRuntimeOverride?.executionEngine, session, repositories, employees, sessionRepository]);
+  const defaultClaudeConnectionKind = useDefaultClaudeConnectionKind();
+
+  /** 队列行「立即发送」：跳过队首顺序直达当前任务；主会话运行中且引擎支持 steering 时插队进当前轮次。 */
+  const handleSendTaskNow = useCallback(
+    (taskId: string) => {
+      const task = pendingTasksRef.current.find((item) => item.id === taskId);
+      if (!task) return;
+      const targetType = task.targetType ?? "main";
+      if (canDispatchHead(task)) {
+        if (targetType === "team") {
+          const workflowId = task.targetWorkflowId?.trim();
+          const status = workflowId ? (workflowGraphStatusByWorkflowId[workflowId] ?? "").toLowerCase() : "";
+          if (status !== "published") {
+            const teamName = task.targetWorkflowName?.trim() || task.executorLabel;
+            Modal.confirm({
+              title: "团队未发布，无法调度",
+              content: `该任务目标为「${teamName}」，请先发布团队流程后再发送。`,
+              okText: "去团队配置",
+              cancelText: "稍后处理",
+              onOk: () => {
+                onOpenWorkflowConfig?.();
+              },
+            });
+            return;
+          }
+        }
+        dispatchPendingTask(task);
+        return;
+      }
+
+      if (targetType === "main") {
+        const steeringTarget = resolveSessionSteeringTarget(
+          sessionExecutionEngine,
+          session,
+          defaultClaudeConnectionKind,
+        );
+        const promptText = task.promptText.trim();
+        if (steeringTarget && promptText) {
+          const laneKey = pendingTaskExecutorLaneKey(task);
+          if (pendingQueueDispatchInFlightLanesRef.current.has(laneKey)) {
+            message.info("该任务正在发送中，请稍候");
+            return;
+          }
+          pendingQueueDispatchInFlightLanesRef.current.add(laneKey);
+          logWorkflowTrace("queue.dispatch.steer", {
+            sessionId: session.id,
+            taskId,
+            laneKey,
+          });
+          void (async () => {
+            try {
+              await sendSessionSteering(steeringTarget, task.promptText);
+              onAppendUserMessage?.(
+                session.id,
+                task.executeBubbleOptions?.userBubblePrompt?.trim() || task.promptText,
+              );
+              removeTask(taskId);
+            } catch (error) {
+              message.error(
+                error instanceof Error ? error.message : "立即发送失败，任务仍保留在队列中",
+              );
+            } finally {
+              pendingQueueDispatchInFlightLanesRef.current.delete(laneKey);
+              queueMicrotask(() => flushPendingLaneDispatchesRef.current());
+            }
+          })();
+          return;
+        }
+        // 当前引擎不支持运行中插队：置顶该任务并预约本轮结束后自动发送。
+        const mainHead = findMainLaneHead(pendingTasksRef.current);
+        if (mainHead && mainHead.id !== taskId) {
+          pinTask(taskId);
+        }
+        deferredSendNextRef.current = true;
+        setDeferredSendQueued(true);
+        void writeDeferredSendNext(session.id, session.repositoryPath, true);
+        message.info("当前引擎不支持运行中插队，已预约本轮结束后立即发送该任务。");
+        return;
+      }
+
+      message.info(getPendingTaskDispatchState(task).label);
+    },
+    [
+      canDispatchHead,
+      sessionExecutionEngine,
+      session,
+      defaultClaudeConnectionKind,
+      onAppendUserMessage,
+      removeTask,
+      pinTask,
+      getPendingTaskDispatchState,
+      workflowGraphStatusByWorkflowId,
+      onOpenWorkflowConfig,
+      dispatchPendingTask,
+    ],
+  );
 
   // 中栏「需求」面板派发：走当前执行环境（@Claude Code / @Codex …），开 worker，不占主会话队列。
   // 仅 pane 0 接收（需求 slot 也只挂在 pane 0）。
@@ -2316,6 +2414,7 @@ export function ClaudeChatInner({
             onRemove={removeTask}
             onUpdate={updateTask}
             onSendNext={handleSendNextFromQueue}
+            onSendTaskNow={handleSendTaskNow}
             onClearAll={clearAllPendingAndDeferred}
           />
         </div>

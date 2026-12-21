@@ -67,14 +67,6 @@ function useRecoveredLineCounts(
   return counts;
 }
 
-function fileDirHint(repositoryPath: string | null, filePath: string): string {
-  const rel = repositoryPath ? relativePathInRepository(repositoryPath, filePath) : null;
-  const normalized = (rel ?? filePath).replace(/\\/g, "/");
-  const idx = normalized.lastIndexOf("/");
-  if (idx <= 0) return "";
-  return normalized.slice(0, idx);
-}
-
 function filesFingerprint(files: readonly TurnFileChangeEntry[]): string {
   return files
     .map((f) => `${f.filePath}:+${f.addedLineCount}-:${f.removedLineCount}`)
@@ -182,7 +174,6 @@ export const TurnFilesChangedSummaryCard = memo(
             const removed = recorded
               ? file.removedLineCount
               : (recoveredCounts[file.filePath]?.removed ?? 0);
-            const dirHint = fileDirHint(repositoryPath, file.filePath);
             return (
               <li key={file.filePath} className="app-turn-files-changed__row">
                 <ExplorerTreeFileIcon
@@ -197,11 +188,6 @@ export const TurnFilesChangedSummaryCard = memo(
                 >
                   {file.fileName}
                 </button>
-                {dirHint ? (
-                  <span className="app-turn-files-changed__dir" title={dirHint}>
-                    {dirHint}
-                  </span>
-                ) : null}
                 {added > 0 || removed > 0 ? (
                   <span className="app-turn-files-changed__stats">
                     {added > 0 ? (

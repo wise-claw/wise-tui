@@ -11541,16 +11541,6 @@ button.app-message-part-header:disabled:hover {
   outline: none;
 }
 
-.app-turn-files-changed__dir {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--ant-color-text-quaternary);
-  font-size: 11px;
-}
-
 .app-turn-files-changed__source-btn {
   flex: 0 0 auto;
   display: inline-flex;
@@ -11679,9 +11669,10 @@ button.app-message-part-header:disabled:hover {
 }
 
 .app-turn-files-changed__stats {
-  flex-shrink: 0;
+  flex: 0 0 64px;
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
   font-size: 12px;
   font-variant-numeric: tabular-nums;

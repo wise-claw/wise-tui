@@ -13,6 +13,14 @@ import type { SessionExecutionEngine } from "../../constants/sessionExecutionEng
 
 // ── Icons ──
 
+function IconSendNow() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+      <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 function IconEdit() {
   return (
     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
@@ -98,6 +106,7 @@ interface Props {
   ) => void;
   taskDispatchStateById?: Record<string, { label: string; tone: "ready" | "waiting" }>;
   onSendNext: () => void;
+  onSendTaskNow: (id: string) => void;
   onClearAll: () => void;
 }
 
@@ -125,6 +134,7 @@ export function PendingTaskQueuePanel({
   onUpdate,
   taskDispatchStateById = {},
   onSendNext,
+  onSendTaskNow,
   onClearAll,
 }: Props) {
   const [listCollapsed, setListCollapsed] = useState(false);
@@ -336,6 +346,15 @@ export function PendingTaskQueuePanel({
                       </span>
                     </div>
                     <div className="app-pending-task-queue-panel__actions">
+                      <button
+                        type="button"
+                        className="app-pending-task-queue-icon-btn"
+                        title="立即发送"
+                        aria-label="立即发送"
+                        onClick={() => onSendTaskNow(t.id)}
+                      >
+                        <IconSendNow />
+                      </button>
                       <button type="button" className="app-pending-task-queue-icon-btn" title="编辑" onClick={() => openEdit(t)}>
                         <IconEdit />
                       </button>
