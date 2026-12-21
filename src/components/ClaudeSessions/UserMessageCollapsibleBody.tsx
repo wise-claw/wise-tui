@@ -26,7 +26,12 @@ export function UserMessageCollapsibleBody({ children, collapsible = true }: Pro
 
     let rafId = 0;
     const measure = () => {
-      const nextOverflows = el.scrollHeight > el.clientHeight + 1;
+      // 折叠态会把多行压成单行预览（见 index.css），显式换行的消息仍然视为可折叠内容。
+      const hasLineBreaks = (el.textContent ?? "").includes("\n");
+      const nextOverflows =
+        hasLineBreaks ||
+        el.scrollHeight > el.clientHeight + 1 ||
+        el.scrollWidth > el.clientWidth + 1;
       setOverflows((prev) => (prev === nextOverflows ? prev : nextOverflows));
     };
     const scheduleMeasure = () => {

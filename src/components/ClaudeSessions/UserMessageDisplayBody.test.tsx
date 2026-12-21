@@ -151,3 +151,30 @@ describe("UserMessageDisplayBody 附件展示", () => {
     expect(host.querySelector(".app-claude-user-message-plain")?.textContent).toContain("/review");
   });
 });
+
+describe("UserMessageDisplayBody 多行消息折叠", () => {
+  test("多行消息默认折叠为单行预览并显示展开全文，点击后恢复完整内容", async () => {
+    const text = "❯\n bun run tauri:dev\n\n$ tauri dev\n/bin/bash: tauri: command not found";
+    const host = renderMessage(text);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    expect(
+      host.querySelector(".app-claude-user-message-collapsible--truncated"),
+    ).not.toBeNull();
+    const toggle = host.querySelector<HTMLButtonElement>(
+      ".app-claude-user-message-collapsible__toggle",
+    );
+    expect(toggle?.textContent).toBe("展开全文");
+    expect(host.querySelector(".app-claude-user-message-plain")?.textContent).toContain(
+      "bun run tauri:dev",
+    );
+    act(() => toggle?.click());
+    expect(
+      host.querySelector(".app-claude-user-message-collapsible--expanded"),
+    ).not.toBeNull();
+    expect(host.querySelector(".app-claude-user-message-collapsible__toggle")?.textContent).toBe(
+      "收起",
+    );
+  });
+});

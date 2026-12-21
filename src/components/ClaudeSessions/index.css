@@ -5632,6 +5632,27 @@
   overflow-y: auto;
 }
 
+/* 折叠态把多行正文压成单行省略预览：首行只有 `❯`/空行时，收起后仍能看到消息内容。 */
+.app-claude-user-message-collapsible--truncated:not(.app-claude-user-message-collapsible--expanded) .app-claude-user-message-collapsible__body {
+  max-height: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-claude-user-message-collapsible--truncated:not(.app-claude-user-message-collapsible--expanded) .app-claude-user-message-collapsible__body :is(
+  .app-message-part,
+  .app-claude-user-message-plain,
+  .app-claude-user-message-inline-row
+) {
+  display: inline;
+  white-space: nowrap;
+}
+
+.app-claude-user-message-collapsible--truncated:not(.app-claude-user-message-collapsible--expanded) .app-claude-user-message-default-instruction {
+  margin-right: 4px;
+}
+
 .app-claude-user-message-collapsible__toggle {
   margin-top: 4px;
   padding: 0;
