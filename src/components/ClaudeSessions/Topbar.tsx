@@ -466,6 +466,11 @@ export const Topbar = memo(function Topbar({
     canSwitchSession: Boolean(onSwitchSession),
     hasSessionContext: Boolean(mainSessionForDataLink) || topbarToolsReady,
   });
+  const showLeftFilesProjectPicker =
+    !collapsed &&
+    leftSidebarFilesActive &&
+    Boolean(onSelectRepository || onSelectProject) &&
+    hasCollapsedRepoChoices;
   const leftFilesSessionPickerNode = showLeftFilesSessionPicker ? (
     <CollapsedTopbarSessionPicker
       currentSession={mainSessionForDataLink}
@@ -537,7 +542,21 @@ export const Topbar = memo(function Topbar({
               </>
             ) : (
               <>
-                {showRepoTitle ? (
+                {showLeftFilesProjectPicker ? (
+                  <>
+                    <div className="app-topbar-divider" aria-hidden="true" />
+                    <CollapsedTopbarRepositoryPicker
+                      activeProject={activeProject}
+                      activeWorkspaceFocus={activeWorkspaceFocus}
+                      activeRepository={contextRepository ?? activeRepository}
+                      projects={projects}
+                      repositories={repositories}
+                      paneIndex={paneIndex}
+                      onSelectRepository={onSelectRepository}
+                      onSelectProject={onSelectProject}
+                    />
+                  </>
+                ) : showRepoTitle ? (
                   <>
                     <div className="app-topbar-divider" />
                     <HoverHint title="点击复制绝对路径">
@@ -580,7 +599,9 @@ export const Topbar = memo(function Topbar({
                 {gitStatsNode}
                 {expandedSessionControlNode ? (
                   <>
-                    {showRepoTitle ? <div className="app-topbar-divider" aria-hidden="true" /> : null}
+                    {showRepoTitle || showLeftFilesProjectPicker ? (
+                      <div className="app-topbar-divider" aria-hidden="true" />
+                    ) : null}
                     {expandedSessionControlNode}
                   </>
                 ) : null}

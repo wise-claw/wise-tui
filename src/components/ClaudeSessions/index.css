@@ -8204,11 +8204,39 @@ button.app-message-part-header:disabled:hover {
   width: 100%;
   max-width: 100%;
   min-width: 0;
-  margin: 10px 0;
+  margin: 12px 0;
   border: 1px solid var(--ant-color-border-secondary);
-  border-radius: 10px;
+  border-radius: 12px;
   overflow: hidden;
   background: var(--wise-surface-recessed);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--ant-color-bg-container) 70%, transparent);
+  transition:
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+
+.app-markdown-code::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--ant-color-primary) 52%, transparent),
+    color-mix(in srgb, var(--ant-color-info) 38%, transparent) 50%,
+    transparent
+  );
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.app-markdown-code:hover {
+  border-color: color-mix(in srgb, var(--ant-color-primary) 22%, var(--ant-color-border-secondary));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--ant-color-bg-container) 82%, transparent),
+    0 6px 18px -14px color-mix(in srgb, var(--ant-color-text) 22%, transparent);
 }
 
 .app-markdown-code__head {
@@ -8216,17 +8244,32 @@ button.app-message-part-header:disabled:hover {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 5px 12px;
-  border-bottom: 1px solid var(--ant-color-border-secondary);
-  background: color-mix(in srgb, var(--ant-color-bg-container) 55%, var(--wise-surface-recessed));
+  min-height: 34px;
+  box-sizing: border-box;
+  padding: 4px 8px 4px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 76%, transparent);
+  background: color-mix(in srgb, var(--ant-color-bg-container) 42%, var(--wise-surface-recessed));
 }
 
 .app-markdown-code__lang {
-  font-size: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
   font-weight: 600;
-  letter-spacing: 0.02em;
+  line-height: 1;
+  letter-spacing: 0.03em;
   color: var(--ant-color-text-tertiary);
   text-transform: none;
+}
+
+.app-markdown-code__lang::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ant-color-primary) 72%, var(--ant-color-text-tertiary));
 }
 
 .app-markdown-code:hover .app-markdown-copy-btn {
@@ -8235,38 +8278,47 @@ button.app-message-part-header:disabled:hover {
 
 .app-markdown-code pre {
   margin: 0;
-  padding: 10px 14px;
+  padding: 12px 16px;
   min-width: 0;
   max-width: 100%;
   overflow-x: auto;
   font-size: 12.5px;
-  line-height: 1.55;
+  line-height: 1.65;
+  tab-size: 2;
 }
 
 .app-markdown-code pre::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 9px;
+  height: 9px;
 }
 .app-markdown-code pre::-webkit-scrollbar-track {
   background: transparent;
 }
 .app-markdown-code pre::-webkit-scrollbar-thumb {
-  background: var(--ant-color-border-secondary);
-  border-radius: 4px;
+  background: color-mix(in srgb, var(--ant-color-text-tertiary) 22%, transparent);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  border-radius: 6px;
 }
 .app-markdown-code pre::-webkit-scrollbar-thumb:hover {
-  background: var(--ant-color-border);
+  background: color-mix(in srgb, var(--ant-color-text-tertiary) 38%, transparent);
+  background-clip: padding-box;
 }
 
 .app-markdown-code code {
-  font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+  display: block;
+  font-family: 'SF Mono', 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
   font-size: 12px;
+  font-variant-ligatures: none;
+  font-feature-settings: "tnum" 1;
+  letter-spacing: 0;
   background: none;
   border: none;
   padding: 0;
   color: var(--ant-color-text);
   white-space: pre;
 }
+
 
 .app-markdown-copy-btn {
   position: absolute;
@@ -11363,20 +11415,21 @@ button.app-message-part-header:disabled:hover {
 }
 
 .app-markdown-code__head-btn {
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
-  padding: 1px 6px;
-  border-radius: 4px;
+  padding: 2px 8px;
+  border-radius: 6px;
   font-size: 11px;
   color: var(--ant-color-text-tertiary);
   cursor: pointer;
-  transition: color 0.15s, background 0.15s;
+  transition: color 0.15s, background 0.15s, border-color 0.15s;
 }
 
 .app-markdown-code__head-btn:hover,
 .app-markdown-code__head-btn:focus-visible {
   color: var(--ant-color-text);
-  background: var(--ant-color-fill-tertiary);
+  background: color-mix(in srgb, var(--ant-color-primary) 8%, var(--ant-color-bg-container));
+  border-color: color-mix(in srgb, var(--ant-color-primary) 18%, var(--ant-color-border-secondary));
 }
 
 .app-markdown-code__head-btn[aria-pressed="true"] {
@@ -11388,15 +11441,18 @@ button.app-message-part-header:disabled:hover {
   position: static;
   top: auto;
   right: auto;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
   opacity: 0.6;
   background: transparent;
+  transition: opacity 0.15s, color 0.15s, background 0.15s;
 }
 
 .app-markdown-copy-btn--head:hover,
 .app-markdown-copy-btn--head:focus-visible {
   opacity: 1;
+  background: color-mix(in srgb, var(--ant-color-primary) 8%, var(--ant-color-bg-container));
 }
 
 /* 代码块软换行模式 */
