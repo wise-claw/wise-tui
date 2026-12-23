@@ -11846,7 +11846,7 @@ button.app-message-part-header:disabled:hover {
   color: var(--ant-color-text);
   font: inherit;
   font-size: 12.5px;
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1;
   letter-spacing: -0.01em;
   cursor: pointer;
@@ -12033,13 +12033,90 @@ button.app-message-part-header:disabled:hover {
 .app-claude-pane-repository-menu .ant-dropdown-menu,
 .app-claude-pane-session-popup.ant-select-dropdown {
   padding: 4px;
-  border-radius: 10px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary, #e5e7eb) 88%, transparent);
+  background: var(--ant-color-bg-elevated, #ffffff);
+  box-shadow:
+    0 1px 2px color-mix(in srgb, var(--ant-color-text) 5%, transparent),
+    0 12px 32px -12px color-mix(in srgb, var(--ant-color-text) 24%, transparent);
+  overflow: hidden;
 }
 
-.app-claude-pane-repository-menu .ant-dropdown-menu-item,
+.app-claude-pane-repository-menu .ant-dropdown-menu {
+  min-width: 176px;
+  max-width: 280px;
+}
+
+.app-claude-pane-repository-menu .ant-dropdown-menu .ant-dropdown-menu-item,
 .app-claude-pane-session-popup .ant-select-item {
-  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  height: 30px;
+  min-height: 30px;
+  margin: 0;
+  padding: 0 8px !important;
+  border-radius: 7px;
   font-size: 12.5px;
+  line-height: 30px !important;
+  color: var(--ant-color-text-secondary);
+  transition:
+    background-color var(--wise-motion-fast) var(--wise-ease-out),
+    color var(--wise-motion-fast) var(--wise-ease-out);
+}
+
+.app-claude-pane-repository-menu .ant-dropdown-menu-title-content,
+.app-claude-pane-session-popup .ant-select-item-option-content {
+  flex: 1 1 auto;
+  min-width: 0;
+  line-height: 1.4;
+}
+
+.app-claude-pane-repository-menu .ant-dropdown-menu-item:hover,
+.app-claude-pane-session-popup .ant-select-item-option-active:not(.ant-select-item-option-disabled) {
+  background: var(--wise-row-hover-bg);
+  color: var(--ant-color-text);
+}
+
+.app-claude-pane-repository-menu .ant-dropdown-menu-item-selected,
+.app-claude-pane-session-popup .ant-select-item-option-selected:not(.ant-select-item-option-disabled) {
+  background: color-mix(in srgb, var(--ant-color-primary) 10%, transparent);
+  color: var(--ant-color-primary);
+  font-weight: 600;
+}
+
+.app-claude-pane-session-popup .ant-select-item-option-disabled {
+  opacity: 0.45;
+}
+
+.app-claude-pane-repository-menu__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  width: 100%;
+}
+
+.app-claude-pane-repository-menu__label {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.app-claude-pane-repository-menu__kind {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 82%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ant-color-fill-tertiary) 60%, transparent);
+  color: var(--ant-color-text-quaternary);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.5;
+  letter-spacing: 0.02em;
 }
 
 .app-claude-pane-session-option {

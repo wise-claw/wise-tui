@@ -899,7 +899,7 @@ const MultiPaneExtraPaneCell = memo(
               dualPaneRepositoryPicker.projects ?? [],
               dualPaneRepositoryPicker.repositories,
               { includeProjects: Boolean(dualPaneRepositoryPicker.onSelectProjectId) },
-            ).map((item) => ({ key: item.value, label: item.label }))
+            ).map((item) => ({ key: item.value, label: item.label, kind: item.kind }))
           : [],
       [dualPaneRepositoryPicker],
     );

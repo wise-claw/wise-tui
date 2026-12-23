@@ -9,7 +9,7 @@ import { buildWorkspaceRepositoryFlatSelectOptions } from "../../utils/workspace
 export interface PaneRepositoryPickerProps {
   label: string;
   selectedKey: string;
-  items: Array<{ key: string; label: string }>;
+  items: Array<{ key: string; label: string; kind?: "project" | "repo" }>;
   onSelectKey: (key: string) => void;
 }
 
@@ -24,10 +24,25 @@ export function PaneRepositoryPicker({
     <Dropdown
       trigger={["click"]}
       classNames={{ root: "app-claude-pane-repository-menu" }}
+      getPopupContainer={() =>
+        (typeof document !== "undefined"
+          ? document.querySelector<HTMLElement>(".ant-app")
+          : null) ?? document.body
+      }
       menu={{
         selectable: true,
         selectedKeys: selectedKey ? [selectedKey] : [],
-        items,
+        items: items.map((item) => ({
+          key: item.key,
+          label: (
+            <span className="app-claude-pane-repository-menu__item">
+              <span className="app-claude-pane-repository-menu__label">{item.label}</span>
+              {item.kind === "project" ? (
+                <span className="app-claude-pane-repository-menu__kind">工作区</span>
+              ) : null}
+            </span>
+          ),
+        })),
         style: { maxHeight: 360, overflowY: "auto" },
         onClick: ({ key }) => {
           onSelectKey(String(key));
@@ -57,7 +72,7 @@ export function resolveCollapsedTopbarRepositorySelection(input: {
 }): {
   selectedKey: string;
   label: string;
-  items: Array<{ key: string; label: string }>;
+  items: Array<{ key: string; label: string; kind: "project" | "repo" }>;
 } {
   const {
     activeProject,
@@ -71,7 +86,7 @@ export function resolveCollapsedTopbarRepositorySelection(input: {
   const flatOptions = buildWorkspaceRepositoryFlatSelectOptions(projects, repositories, {
     includeProjects,
   });
-  const items = flatOptions.map((item) => ({ key: item.value, label: item.label }));
+  const items = flatOptions.map((item) => ({ key: item.value, label: item.label, kind: item.kind }));
 
   if (activeWorkspaceFocus === "project" && activeProject) {
     const selectedKey = `project:${activeProject.id}`;

@@ -76,6 +76,11 @@ export function PaneSessionPicker({ value, options, onSelect }: PaneSessionPicke
         onChange={onSelect}
         className="app-claude-pane-session-select"
         classNames={{ popup: { root: "app-claude-pane-session-popup" } }}
+        getPopupContainer={() =>
+          (typeof document !== "undefined"
+            ? document.querySelector<HTMLElement>(".ant-app")
+            : null) ?? document.body
+        }
         popupMatchSelectWidth={320}
         styles={{ popup: { root: { maxWidth: "calc(100vw - 32px)" } } }}
         optionRender={(option) => {
