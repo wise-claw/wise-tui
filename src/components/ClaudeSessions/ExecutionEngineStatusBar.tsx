@@ -39,7 +39,7 @@ function localDateKey(date: Date) {
 
 const RATE_TITLE = "最近 3 秒可见流式文本的估算速率（按 UTF-8 字节数估算 token，不含隐藏推理）";
 
-/** 实时速率标签：流式新鲜时显示实测值，过期/回合结束后回显上次实测值并标记为旧。 */
+/** 实时速率标签：流式新鲜时显示实测值，过期/回合结束后弱化样式回显上次实测值。 */
 export function LiveRateLabel({ rate }: { rate?: { tokensPerSecond: number; updatedAt: number } }) {
   const isFresh = rate != null && Date.now() - rate.updatedAt < 3000;
   // 新鲜度只在 3s 窗口到点翻转：一次性 timeout 取代每秒重渲整条状态栏。
@@ -52,7 +52,7 @@ export function LiveRateLabel({ rate }: { rate?: { tokensPerSecond: number; upda
     const timer = window.setTimeout(() => setWindowExpired((value) => value + 1), remaining);
     return () => window.clearTimeout(timer);
   }, [updatedAt]);
-  return <span className={rate ? undefined : "app-engine-status__item--empty"} title={rate && !isFresh ? "当前无新增流式输出，回显上次实测速率（按 UTF-8 字节数估算 token，不含隐藏推理）" : RATE_TITLE}>实时 <b className={rate && !isFresh ? "app-engine-status__rate app-engine-status__rate--stale" : "app-engine-status__rate"}>{rate ? `约 ${rate.tokensPerSecond.toFixed(1)} tok/s${isFresh ? "" : "（旧）"}` : "—"}</b></span>;
+  return <span className={rate ? undefined : "app-engine-status__item--empty"} title={rate && !isFresh ? "当前无新增流式输出，回显上次实测速率（按 UTF-8 字节数估算 token，不含隐藏推理）" : RATE_TITLE}>实时 <b className={rate && !isFresh ? "app-engine-status__rate app-engine-status__rate--stale" : "app-engine-status__rate"}>{rate ? `约 ${rate.tokensPerSecond.toFixed(1)} tok/s` : "—"}</b></span>;
 }
 
 const noopUnsubscribe = (): void => {};

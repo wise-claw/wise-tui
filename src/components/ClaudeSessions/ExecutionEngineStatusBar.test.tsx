@@ -56,13 +56,14 @@ test("空闲时隐藏空的实时速率占位符，不把完成的用量当作�
   expect(renderer!.root.findAllByType("b").some(node => String(node.props.className ?? "").split(" ").includes("app-engine-status__rate"))).toBe(false);
 });
 
-test("实时速率回显上次实测值，过期标记为旧而非清空", async () => {
+test("实时速率回显上次实测值，过期后不再追加快照旧字", async () => {
   setSystemTime(1000);
   await act(async () => { renderer = create(<LiveRateLabel rate={{ tokensPerSecond: 1, updatedAt: 1000 }} />); });
   expect(rateText()).toBe("约 1.0 tok/s");
   setSystemTime(5000);
   await act(async () => { timers.forEach(callback => callback()); });
-  expect(rateText()).toBe("约 1.0 tok/s（旧）");
+  expect(rateText()).toBe("约 1.0 tok/s");
+  expect(rateText()).not.toContain("旧");
   await act(async () => renderer!.update(<LiveRateLabel rate={undefined} />));
   expect(rateText()).toBe("—");
 });
