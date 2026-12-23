@@ -5,7 +5,10 @@ import { resolveSessionExecutionEngine } from "../../utils/sessionExecutionEngin
 import type { SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
 import { SessionTitleTrigger } from "./SessionTitleTrigger";
 import { CollapsedTopbarRepositoryPicker } from "./PaneRepositoryPicker";
-import { CollapsedTopbarSessionPicker } from "./PaneSessionPicker";
+import {
+  CollapsedTopbarSessionPicker,
+  shouldShowLeftFilesSessionPicker,
+} from "./PaneSessionPicker";
 import { TopbarGitStatsTrigger } from "./TopbarGitStatsTrigger";
 import type { ClaudeSession, ProjectItem, Repository } from "../../types";
 import { HoverHint } from "../shared/HoverHint";
@@ -13,6 +16,7 @@ import { WindowChromeDragUnderlay } from "../shared/WindowChromeDragUnderlay";
 import { IconHud } from "../icons/IconHud";
 import { wiseHudToggle } from "../../services/wiseHud";
 import { useWiseHudModeActive } from "../../stores/wiseHudModeStore";
+import { useLeftSidebarFilesActive } from "../../stores/leftSidebarFilesViewStore";
 import { message, Popover, Segmented, Spin } from "antd";
 import { Suspense, memo, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { useWiseTopbarChromeVisibility } from "../../hooks/useWiseTopbarChromeVisibility";
@@ -319,6 +323,7 @@ export const Topbar = memo(function Topbar({
   const topbarChrome = useWiseTopbarChromeVisibility();
   const shortcutHints = useRepositoryShortcutHints();
   const hudActive = useWiseHudModeActive();
+  const leftSidebarFilesActive = useLeftSidebarFilesActive();
   const reuseInCenterTabs = useSessionAuxReuseInCenterTabs();
   const filesOpenOnRight = useFileTreeOpenOnRight();
   // 文件、需求、待办挂载时会跟随「文件打开」设置：固定在右侧并排时，
@@ -454,6 +459,27 @@ export const Topbar = memo(function Topbar({
         onSwitchSession={onSwitchSession}
       />
     ) : null);
+  const showLeftFilesSessionPicker = shouldShowLeftFilesSessionPicker({
+    collapsed: Boolean(collapsed),
+    leftSidebarFilesActive,
+    hasSessionSelector: Boolean(sessionSelector),
+    canSwitchSession: Boolean(onSwitchSession),
+    hasSessionContext: Boolean(mainSessionForDataLink) || topbarToolsReady,
+  });
+  const leftFilesSessionPickerNode = showLeftFilesSessionPicker ? (
+    <CollapsedTopbarSessionPicker
+      currentSession={mainSessionForDataLink}
+      repositoryPath={topbarOpenPath}
+      paneIndex={paneIndex}
+      paneCount={paneCount}
+      extraPanes={extraPanes}
+      getClaudeSessions={getClaudeSessions}
+      onSwitchSession={onSwitchSession!}
+    />
+  ) : null;
+  const expandedSessionControlNode =
+    leftFilesSessionPickerNode ??
+    (mainSessionForDataLink ? <SessionTitleTrigger session={mainSessionForDataLink} /> : null);
   const usePaneContextGroup = Boolean(repoPickerNode || sessionPickerNode);
 
   return (
@@ -502,10 +528,10 @@ export const Topbar = memo(function Topbar({
                   ) : null}
                   {sessionPickerNode}
                 </div>
-                {!sessionPickerNode && mainSessionForDataLink ? (
+                {!sessionPickerNode && expandedSessionControlNode ? (
                   <>
                     <div className="app-topbar-divider" aria-hidden="true" />
-                    <SessionTitleTrigger session={mainSessionForDataLink} />
+                    {expandedSessionControlNode}
                   </>
                 ) : null}
               </>
@@ -552,10 +578,10 @@ export const Topbar = memo(function Topbar({
                   </>
                 ) : null}
                 {gitStatsNode}
-                {mainSessionForDataLink ? (
+                {expandedSessionControlNode ? (
                   <>
                     {showRepoTitle ? <div className="app-topbar-divider" aria-hidden="true" /> : null}
-                    <SessionTitleTrigger session={mainSessionForDataLink} />
+                    {expandedSessionControlNode}
                   </>
                 ) : null}
               </>

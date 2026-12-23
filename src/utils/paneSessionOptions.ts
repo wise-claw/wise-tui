@@ -5,7 +5,13 @@ import { normalizeRepositoryPathKey } from "./repositoryMainSessionBinding";
 import type { ClaudeSession } from "../types";
 import type { PaneSlot } from "../constants/mainLayoutWidths";
 
-export interface PaneSessionOption { value: string; label: string; repositoryPath: string; disabled: boolean }
+export interface PaneSessionOption {
+  value: string;
+  label: string;
+  repositoryPath: string;
+  disabled: boolean;
+  status: ClaudeSession["status"];
+}
 
 export function buildPaneSessionOptions(
   sessions: readonly ClaudeSession[], primaryId: string, slots: readonly PaneSlot[],
@@ -23,6 +29,7 @@ export function buildPaneSessionOptions(
         repositoryPath,
         label: resolveSidebarSessionTitle(preferences[sidebarSessionPreferenceKey(repositoryPath, session)], getSessionPreview(session)),
         disabled: bound.has(session.id),
+        status: session.status,
       }));
   });
 }

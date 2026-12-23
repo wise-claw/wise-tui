@@ -44,6 +44,7 @@ test("多屏与侧栏使用相同标题、置顶和运行状态排序", () => {
   const preferences = { '["/repo","renamed"]': { title: "测试", pinned: true } };
   const options = buildPaneSessionOptions(sessions, "main", [], preferences);
   expect(options.map(({ value }) => value)).toEqual(["renamed", "running", "recent"]);
+  expect(options.map(({ status }) => status)).toEqual(["idle", "running", "idle"]);
   expect(options[0].label).toBe("测试");
   const unpinned = buildPaneSessionOptions(sessions, "main", [], {
     '["/repo","renamed"]': { title: "已改名", pinned: false },

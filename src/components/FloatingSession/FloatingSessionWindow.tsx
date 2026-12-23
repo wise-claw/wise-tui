@@ -454,6 +454,7 @@ export const FloatingSessionWindow = memo(function FloatingSessionWindow({
           repositoryPath: repoPath,
           label,
           disabled: false,
+          status: currentSession.status,
         },
         ...filtered,
       ];

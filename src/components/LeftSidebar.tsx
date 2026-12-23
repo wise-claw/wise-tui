@@ -102,6 +102,7 @@ import { RepositorySddModeModal } from "./LeftSidebar/RepositorySddModeModal";
 import { RepositoryIconBadgeModal } from "./LeftSidebar/RepositoryIconBadgeModal";
 import { WorkspaceSddModeModal } from "./LeftSidebar/WorkspaceSddModeModal";
 import { WorkspaceSessionSwitcher, WorkspaceSessionSummary, useSessionSwitchShortcuts, type SessionActivityGroup } from "./LeftSidebar/WorkspaceSessionSwitcher";
+import { setLeftSidebarFilesActive } from "../stores/leftSidebarFilesViewStore";
 import { LeftSidebarWorkspaceListSlot } from "./LeftSidebar/LeftSidebarWorkspaceListSlot";
 import {
   buildClaudeProcessFingerprint,
@@ -1008,6 +1009,21 @@ export function LeftSidebar({
   );
   const [filesPanelExpanded, setFilesPanelExpanded] = useState(
     () => !readLeftFilesExplorerCollapsedFromStorage(),
+  );
+  const leftSidebarFilesVisible =
+    !collapsed &&
+    !parked &&
+    showLeftRepoPanel &&
+    repoPanelRenderState.showFilesOnLeft &&
+    filesPanelExpanded;
+  useEffect(() => {
+    setLeftSidebarFilesActive(leftSidebarFilesVisible);
+  }, [leftSidebarFilesVisible]);
+  useEffect(
+    () => () => {
+      setLeftSidebarFilesActive(false);
+    },
+    [],
   );
   const handleToggleSidebarFiles = useCallback(async () => {
     if (filesPanelPlacement !== "visible") {

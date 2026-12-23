@@ -11987,7 +11987,21 @@ button.app-message-part-header:disabled:hover {
 }
 
 .app-claude-pane-session-option {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.app-claude-pane-session-option .app-workspace-session-status {
+  --ws-child-icon-width: 14px;
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+}
+
+.app-claude-pane-session-option__label {
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;

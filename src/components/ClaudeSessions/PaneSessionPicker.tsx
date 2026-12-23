@@ -16,6 +16,7 @@ import {
   type PaneSessionOption,
 } from "../../utils/paneSessionOptions";
 import { getSessionPreview } from "./claudeChatHelpers";
+import { WorkspaceSessionRowStatusSlot } from "../LeftSidebar/WorkspaceSessionRowStatus";
 
 export interface PaneSessionPickerProps {
   value: string | undefined;
@@ -23,7 +24,35 @@ export interface PaneSessionPickerProps {
   onSelect: (sessionId: string) => void;
 }
 
-/** 顶栏可搜索会话切换器（第二屏与收起态第一屏共用）。 */
+/** 左栏展开并停留在「文件」视图时，顶栏会话标题改用可搜索会话选择器。 */
+export function shouldShowLeftFilesSessionPicker(input: {
+  collapsed: boolean;
+  leftSidebarFilesActive: boolean;
+  hasSessionSelector: boolean;
+  canSwitchSession: boolean;
+  hasSessionContext: boolean;
+}): boolean {
+  return (
+    !input.collapsed &&
+    !input.hasSessionSelector &&
+    input.leftSidebarFilesActive &&
+    input.canSwitchSession &&
+    input.hasSessionContext
+  );
+}
+
+/** antd Select 会把原始选项放进 flatten 项的 `data` 字段，兼容直接读取字段的场景。 */
+export function resolvePaneSessionOptionStatus(
+  option: unknown,
+): PaneSessionOption["status"] {
+  const candidate = option as {
+    status?: PaneSessionOption["status"];
+    data?: { status?: PaneSessionOption["status"] };
+  };
+  return candidate.data?.status ?? candidate.status ?? "idle";
+}
+
+/** 顶栏可搜索会话切换器（第二屏、收起态第一屏与左栏文件视图共用）。 */
 export function PaneSessionPicker({ value, options, onSelect }: PaneSessionPickerProps) {
   const selectedOption = useMemo(
     () => options.find((option) => option.value === value),
@@ -49,11 +78,16 @@ export function PaneSessionPicker({ value, options, onSelect }: PaneSessionPicke
         classNames={{ popup: { root: "app-claude-pane-session-popup" } }}
         popupMatchSelectWidth={320}
         styles={{ popup: { root: { maxWidth: "calc(100vw - 32px)" } } }}
-        optionRender={(option) => (
-          <span className="app-claude-pane-session-option" title={String(option.label ?? "")}>
-            {option.label}
-          </span>
-        )}
+        optionRender={(option) => {
+          const status = resolvePaneSessionOptionStatus(option);
+          const label = String(option.label ?? "");
+          return (
+            <span className="app-claude-pane-session-option" title={label}>
+              <WorkspaceSessionRowStatusSlot liveStatus={status} />
+              <span className="app-claude-pane-session-option__label">{label}</span>
+            </span>
+          );
+        }}
       />
     </div>
   );
@@ -98,6 +132,7 @@ export function buildCollapsedTopbarSessionOptions(input: {
         repositoryPath: targetRepositoryPath,
         label: fallbackLabel,
         disabled: false,
+        status: currentSession.status,
       },
       ...filtered,
     ];

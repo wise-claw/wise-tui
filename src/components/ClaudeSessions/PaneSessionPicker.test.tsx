@@ -4,7 +4,13 @@ import type { ClaudeSession } from "../../types";
 import {
   buildCollapsedTopbarSessionOptions,
   PaneSessionPicker,
+  resolvePaneSessionOptionStatus,
+  shouldShowLeftFilesSessionPicker,
 } from "./PaneSessionPicker";
+import {
+  getLeftSidebarFilesActive,
+  setLeftSidebarFilesActive,
+} from "../../stores/leftSidebarFilesViewStore";
 
 const makeSession = (
   id: string,
@@ -85,12 +91,49 @@ describe("buildCollapsedTopbarSessionOptions", () => {
     ]);
   });
 
+  test("左栏切换到文件视图时展示顶栏会话选择器，收起侧栏或其它视图恢复原标题", () => {
+    const base = {
+      collapsed: false,
+      leftSidebarFilesActive: true,
+      hasSessionSelector: false,
+      canSwitchSession: true,
+      hasSessionContext: true,
+    };
+    expect(shouldShowLeftFilesSessionPicker(base)).toBe(true);
+    expect(shouldShowLeftFilesSessionPicker({ ...base, collapsed: true })).toBe(false);
+    expect(shouldShowLeftFilesSessionPicker({ ...base, leftSidebarFilesActive: false })).toBe(false);
+    expect(shouldShowLeftFilesSessionPicker({ ...base, hasSessionSelector: true })).toBe(false);
+    expect(shouldShowLeftFilesSessionPicker({ ...base, canSwitchSession: false })).toBe(false);
+    expect(shouldShowLeftFilesSessionPicker({ ...base, hasSessionContext: false })).toBe(false);
+  });
+
+  test("左栏文件视图状态可订阅并通知变化", () => {
+    setLeftSidebarFilesActive(false);
+    expect(getLeftSidebarFilesActive()).toBe(false);
+    setLeftSidebarFilesActive(true);
+    expect(getLeftSidebarFilesActive()).toBe(true);
+    setLeftSidebarFilesActive(false);
+    expect(getLeftSidebarFilesActive()).toBe(false);
+  });
+
+  test("会话选项状态兼容 antd Select 的 data 包装", () => {
+    expect(resolvePaneSessionOptionStatus({ data: { status: "running" } })).toBe("running");
+    expect(resolvePaneSessionOptionStatus({ status: "error" })).toBe("error");
+    expect(resolvePaneSessionOptionStatus({})).toBe("idle");
+  });
+
   test("PaneSessionPicker 渲染无框自适应顶栏搜索选择器结构", () => {
     const html = renderToStaticMarkup(
       <PaneSessionPicker
         value="s1"
         options={[
-          { value: "s1", label: "新会话", repositoryPath: "/repo/wise-tui", disabled: false },
+          {
+            value: "s1",
+            label: "新会话",
+            repositoryPath: "/repo/wise-tui",
+            disabled: false,
+            status: "running",
+          },
         ]}
         onSelect={() => {}}
       />,
