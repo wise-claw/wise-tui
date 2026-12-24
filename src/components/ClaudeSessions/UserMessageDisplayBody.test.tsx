@@ -113,6 +113,11 @@ describe("UserMessageDisplayBody 附件展示", () => {
     expect(host.querySelectorAll(".app-claude-user-message-image-attachment").length).toBe(1);
   });
 
+  test("Composer 附图：同一行多个 @路径 逐张渲染缩略图", () => {
+    const host = renderMessage("看一下\n\n附图：@/tmp/a.png @/tmp/b.png");
+    expect(host.querySelectorAll(".app-claude-user-message-image-attachment").length).toBe(2);
+  });
+
   test("非图片附件仍显示数量", () => {
     const host = renderMessage("[附图 /tmp/report.pdf]");
     expect(host.querySelector(".app-claude-user-message-attachments")?.textContent).toBe("1 个附件");

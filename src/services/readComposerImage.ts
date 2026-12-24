@@ -16,13 +16,16 @@ function trimComposerAttachmentPath(raw: string): string {
   return raw.trim().replace(/[。．.，,；;！!？?）)\]」』"'`]+$/u, "");
 }
 
-/** 从发送消息 / 用户气泡正文中解析 `附图：@/path/to/file` 里的绝对路径。 */
+/** 从发送消息 / 用户气泡正文中解析 `附图：@/path/to/file` 里的全部绝对路径。 */
 export function extractComposerAttachmentPathsFromText(text: string): string[] {
   const paths: string[] = [];
-  const re = /附图[：:][^\n]*?@(\/[^\s\n]+)/gu;
-  for (const match of text.matchAll(re)) {
-    const p = trimComposerAttachmentPath(match[1] ?? "");
-    if (p && !paths.includes(p)) paths.push(p);
+  const lineRe = /附图[：:][^\n]*/gu;
+  for (const lineMatch of text.matchAll(lineRe)) {
+    const pathRe = /@(\/[^\s\n]+)/gu;
+    for (const pathMatch of lineMatch[0].matchAll(pathRe)) {
+      const p = trimComposerAttachmentPath(pathMatch[1] ?? "");
+      if (p && !paths.includes(p)) paths.push(p);
+    }
   }
   return paths;
 }

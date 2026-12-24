@@ -302,8 +302,7 @@ pub(crate) fn list_preview_tabs(app: &AppHandle) -> Vec<WebPreviewTabInfo> {
             let url = meta
                 .map(|m| m.url.clone())
                 .filter(|u| !u.is_empty())
-                .or_else(|| wv.url().ok().map(|u| u.as_str().to_string()))
-                .unwrap_or_default();
+                .unwrap_or_else(|| tracked_url(&label));
             let title = meta.map(|m| m.title.clone()).unwrap_or_default();
             let loading = meta.map(|m| m.loading).unwrap_or(false);
             let visible = meta.map(|m| m.visible).unwrap_or(true);
@@ -388,6 +387,27 @@ pub(crate) fn page_load_seq(label: &str) -> u64 {
         .ok()
         .and_then(|m| m.get(label).map(|meta| meta.page_load_seq))
         .unwrap_or(0)
+}
+
+/// 返回后端追踪的标签页 URL（来自创建/导航/页面加载回调）。
+/// 禁止改用 wry 的 `Webview::url()`：macOS 上 WKWebView 在首次导航提交前或关闭过程中
+/// `URL()` 为 nil，wry 0.57 的 `url_from_webview` 直接 `unwrap()` 会使整个应用 panic。
+pub(crate) fn tracked_url(label: &str) -> String {
+    runtime_metas()
+        .lock()
+        .ok()
+        .and_then(|m| m.get(label).map(|meta| meta.url.clone()))
+        .unwrap_or_default()
+}
+
+pub(crate) fn webview_tracked_url(webview: &tauri::Webview) -> String {
+    tracked_url(webview.label())
+}
+
+/// 比较追踪 URL 与给定 URL，未知（空）时不视为变化，避免 panic 的替代逻辑误报。
+pub(crate) fn tracked_url_changed(webview: &tauri::Webview, previous: &str) -> bool {
+    let current = webview_tracked_url(webview);
+    !current.is_empty() && current != previous
 }
 
 fn same_origin(a: &str, b: &str) -> bool {
@@ -934,7 +954,7 @@ pub fn web_preview_focus(app: AppHandle, label: String) -> Result<(), String> {
 }
 
 /// 读取页面当前状态：URL / 标题 / readyState 来自页面内 JS（eval_with_callback 跨平台），
-/// 前进/后退可用性来自本模块历史栈。eval 超时（页面崩溃 / 卡死）时回退 webview.url()。
+/// 前进/后退可用性来自本模块历史栈。eval 超时（页面崩溃 / 卡死）时回退追踪到的 URL。
 #[tauri::command]
 pub async fn web_preview_read_state(app: AppHandle, label: String) -> Result<WebPreviewState, String> {
     let webview = preview_webview(&app, &label)?;
@@ -980,7 +1000,7 @@ pub async fn web_preview_read_state(app: AppHandle, label: String) -> Result<Web
         }
     }
     if url.is_empty() {
-        url = webview.url().map(|u| u.as_str().to_string()).unwrap_or_default();
+        url = tracked_url(&label);
     }
     let (can_go_back, can_go_forward) = history_flags(&label);
     Ok(WebPreviewState {

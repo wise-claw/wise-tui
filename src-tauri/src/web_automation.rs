@@ -8578,7 +8578,7 @@ async fn read_basic_state(wv: &tauri::Webview) -> (String, String, String, bool)
             return (url, title, ready, has_body);
         }
     }
-    let fallback_url = wv.url().map(|u| u.as_str().to_string()).unwrap_or_default();
+    let fallback_url = web_preview::webview_tracked_url(wv);
     (fallback_url, String::new(), String::new(), false)
 }
 
@@ -9211,7 +9211,7 @@ async fn maybe_wait_same_tab_nav(
     let mut seq_bumped = web_preview::page_load_seq(label) != prev_seq;
     let mut finished = web_preview::last_page_load_finished_ms(label) > prev_finished;
     let mut url_changed = out.get("url").and_then(Value::as_str).is_some_and(|u| u != prev_url)
-        || wv.url().map(|u| u.as_str() != prev_url).unwrap_or(false);
+        || web_preview::tracked_url_changed(wv, prev_url);
     let mut new_tab_triggered = prev_nw_seq.is_some_and(|seq| web_preview::current_new_window_seq(label) > seq);
     if !seq_bumped && !finished && !url_changed && !new_tab_triggered {
         // A synchronous toggle with no outstanding request only needs a turn
@@ -9234,7 +9234,7 @@ async fn maybe_wait_same_tab_nav(
         }
         seq_bumped = web_preview::page_load_seq(label) != prev_seq;
         finished = web_preview::last_page_load_finished_ms(label) > prev_finished;
-        url_changed = wv.url().is_ok_and(|u| u.as_str() != prev_url);
+        url_changed = web_preview::tracked_url_changed(wv, prev_url);
         new_tab_triggered = prev_nw_seq.is_some_and(|seq| web_preview::current_new_window_seq(label) > seq);
     }
     if let Some(seq) = prev_nw_seq.filter(|_| new_tab_triggered) {
@@ -9555,7 +9555,7 @@ async fn run_single_action(
             let prev_seq = if has_submit { web_preview::page_load_seq(label) } else { 0 };
             let prev_finished = if has_submit { web_preview::last_page_load_finished_ms(label) } else { 0 };
             let prev_url = if has_submit {
-                wv.url().map(|u| u.as_str().to_string()).unwrap_or_default()
+                web_preview::webview_tracked_url(wv)
             } else {
                 String::new()
             };
@@ -9585,7 +9585,7 @@ async fn run_single_action(
             let prev_url = if no_wait {
                 String::new()
             } else {
-                wv.url().map(|u| u.as_str().to_string()).unwrap_or_default()
+                web_preview::webview_tracked_url(wv)
             };
             let force_native = bool_field(body, &["native"], false);
             let right = bool_field(body, &["right"], false);
@@ -9684,7 +9684,7 @@ async fn run_single_action(
             let prev_nw_seq = if enter { web_preview::current_new_window_seq(label) } else { 0 };
             let prev_seq = if enter { web_preview::page_load_seq(label) } else { 0 };
             let prev_finished = if enter { web_preview::last_page_load_finished_ms(label) } else { 0 };
-            let prev_url = if enter { wv.url().map(|u| u.as_str().to_string()).unwrap_or_default() } else { String::new() };
+            let prev_url = if enter { web_preview::webview_tracked_url(wv) } else { String::new() };
             let res = call_runtime_with_auto_wait(wv, label, "fill", body, timeout_ms, auto_wait_ms, retry_scope, handoff.target.as_ref()).await?;
             let checked = check_runtime_ok(res, label)?;
             let settled = if enter {
@@ -9725,7 +9725,7 @@ async fn run_single_action(
             let prev_seq = if is_enter { web_preview::page_load_seq(label) } else { 0 };
             let prev_finished = if is_enter { web_preview::last_page_load_finished_ms(label) } else { 0 };
             let prev_url = if is_enter {
-                wv.url().map(|u| u.as_str().to_string()).unwrap_or_default()
+                web_preview::webview_tracked_url(wv)
             } else {
                 String::new()
             };
@@ -10317,7 +10317,7 @@ async fn run_single_action(
             }
             let prev_seq = web_preview::page_load_seq(label);
             let prev_finished = web_preview::last_page_load_finished_ms(label);
-            let prev_url = wv.url().map(|u| u.as_str().to_string()).unwrap_or_default();
+            let prev_url = web_preview::webview_tracked_url(wv);
             let js = match action {
                 "back" if wait => "window.__wiseProbe?.armRoute?.(); history.back()",
                 "forward" if wait => "window.__wiseProbe?.armRoute?.(); history.forward()",
@@ -10364,7 +10364,7 @@ async fn run_single_action(
         "switch" | "focus" => {
             web_preview::web_preview_focus(app.clone(), label.to_string())
                 .map_err(|e| CollabError::new(codes::STORAGE_ERROR, e))?;
-            let url = wv.url().map(|u| u.as_str().to_string()).unwrap_or_default();
+            let url = web_preview::webview_tracked_url(wv);
             Ok(json!({ "ok": true, "label": label, "url": url, "action": "switch" }))
         }
         other => Err(CollabError::invalid(format!("未知的内置浏览器命令：{other}"))),
