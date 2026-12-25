@@ -22,7 +22,7 @@ export const ASSISTANT_ENTRY_KIND_OPTIONS: {
   {
     value: "run_script",
     label: "执行脚本",
-    description: "在仓库根目录通过 zsh 执行内联脚本或仓库内脚本文件",
+    description: "在仓库根目录打开默认终端运行内联脚本或仓库内脚本文件",
   },
   {
     value: "open_link",
@@ -102,7 +102,7 @@ export type ResolveAssistantRunScriptCommandResult =
   | { ok: false; reason: string };
 
 /**
- * 组装助手模板 run_script 的后台命令：
+ * 组装助手模板 run_script 的执行命令：
  * - 有合法仓库相对路径时：在仓库根用 zsh 执行该文件；
  * - 否则：把 `entryScript` 当作内联 shell（与历史行为一致）。
  */
@@ -123,4 +123,25 @@ export function resolveAssistantRunScriptCommand(
     return { ok: false, reason: "脚本内容为空" };
   }
   return { ok: true, mode: "inline", command: inline };
+}
+
+function encodeUtf8Base64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary);
+}
+
+/**
+ * 把脚本命令转成可安全注入外部终端的单行命令。
+ * 外部终端的预执行注入会按行拆分执行，多行脚本若直接注入会破坏 shell 结构
+ * （如 if/for/heredoc），因此多行脚本统一以 UTF-8 base64 编码后交给 `zsh -c`，
+ * 保持 stdin 仍为终端且整段脚本一次性执行。
+ */
+export function toTerminalInjectableScriptCommand(command: string): string {
+  if (!/[\r\n]/.test(command)) return command;
+  const encoded = encodeUtf8Base64(command);
+  return `zsh -c "$(printf '%s' '${encoded}' | base64 --decode)"`;
 }

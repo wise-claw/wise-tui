@@ -5,7 +5,7 @@ export type AssistantSource = "builtin" | "custom" | "extension";
  *
  * - `dispatch_direct`（立即执行）：在仓库主会话上直接 `executeSession` 立即起 Claude Code 子进程，不入 workflow 队列。
  * - `run_workflow`（直接派发执行）：按所选工作流入队，由 leader worker 拉起。
- * - `run_script`：在仓库根目录通过 zsh 执行内联脚本或仓库相对路径文件。
+ * - `run_script`：在仓库根目录打开默认终端执行内联脚本或仓库相对路径文件。
  * - `open_link`：在系统默认浏览器中打开 http(s) 链接。
  *
  * 内置/扩展助手未显式设置时统一 fallback 到 `dispatch_direct`。

@@ -136,14 +136,35 @@ export function utf8ByteLength(text: string): number {
 }
 export const getLiveEngineRates = () => liveSnapshot;
 
+type StreamDeltaPayload = { type?: string; text?: string; thinking?: string; partial_json?: string };
+
+/** 取模型增量文本：正文、思考与工具参数都算模型输出，保证流式停在中间阶段也能显示速率。 */
+function liveDeltaText(delta: StreamDeltaPayload | undefined): string {
+  if (!delta) return "";
+  if (delta.type === "text_delta") return delta.text ?? "";
+  if (delta.type === "thinking_delta") return delta.thinking ?? "";
+  if (delta.type === "input_json_delta") return delta.partial_json ?? "";
+  return "";
+}
+
 export function recordLiveEngineOutput(sessionId: string, raw: unknown, now = Date.now()): void {
   if (!raw || typeof raw !== "object") return;
-  const data = raw as { type?: string; event?: { type?: string; delta?: { type?: string; text?: string } }; message?: { content?: Array<{ type?: string; text?: string; stream_id?: string }> } };
+  const data = raw as {
+    type?: string;
+    delta?: StreamDeltaPayload;
+    event?: { type?: string; delta?: StreamDeltaPayload };
+    message?: { content?: Array<{ type?: string; text?: string; thinking?: string; stream_id?: string }> };
+  };
   let text = "";
-  if (data.type === "stream_event" && data.event?.type === "content_block_delta" && data.event.delta?.type === "text_delta") {
-    text = data.event.delta.text ?? "";
+  if (data.type === "stream_event" && data.event?.type === "content_block_delta") {
+    text = liveDeltaText(data.event.delta);
+  } else if (data.type === "content_block_delta") {
+    text = liveDeltaText(data.delta);
   } else if (data.type === "assistant" && Array.isArray(data.message?.content)) {
-    text = data.message.content.filter(block => block.type === "text" && block.stream_id).map(block => block.text ?? "").join("");
+    text = data.message.content
+      .filter(block => block.stream_id && (block.type === "text" || block.type === "thinking"))
+      .map(block => (block.type === "thinking" ? block.thinking : block.text) ?? "")
+      .join("");
   }
   if (!text) return;
   const samples = liveSamples.get(sessionId) ?? [];
@@ -174,7 +195,7 @@ export function recordLiveEngineOutput(sessionId: string, raw: unknown, now = Da
   listeners.forEach(listener => listener());
 }
 
-/** 回合结束只清空采样窗口，保留最近一次实测速率供状态栏回显（过期后标记为旧）。 */
+/** 回合结束只清空采样窗口，保留最近一次实测速率供状态栏回显。 */
 export function clearLiveEngineRate(sessionId: string): void {
   liveSamples.delete(sessionId);
 }

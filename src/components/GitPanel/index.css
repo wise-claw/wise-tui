@@ -2594,6 +2594,45 @@ button.git-section-header__title:focus-visible {
   text-overflow: ellipsis;
 }
 
+.git-files-explorer-repo-header__actions {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.git-files-explorer-repo-header__action {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ant-color-text-tertiary);
+  cursor: pointer;
+  transition: color 0.1s ease, background-color 0.1s ease;
+}
+
+.git-files-explorer-repo-header__action:hover {
+  color: var(--ant-color-text);
+  background: color-mix(in srgb, var(--ant-color-fill-secondary) 70%, transparent);
+}
+
+.git-files-explorer-repo-header__action .anticon {
+  font-size: 15px;
+  line-height: 1;
+}
+
+.git-files-explorer-repo-header__action-icon {
+  width: 15px;
+  height: 15px;
+  object-fit: contain;
+  display: block;
+}
+
 .git-files-explorer-search {
   flex-shrink: 0;
   display: flex;

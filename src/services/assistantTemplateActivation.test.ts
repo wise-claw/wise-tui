@@ -17,6 +17,12 @@ const openBackgroundScriptMock = mock(async (workspaceId: string, terminalId: st
   pid: 4242,
 }));
 const buildClaudeOutgoingPromptMock = mock(async () => "outbound prompt");
+const isMacPlatformMock = mock(() => true);
+const tryOpenTerminalWithCommandMock = mock(
+  async (_repoPath: string, _command: string): Promise<{ ok: true } | { ok: false; message: string }> => ({
+    ok: true,
+  }),
+);
 
 mock.module("./openExternal", () => ({
   openExternalUrl: openExternalUrlMock,
@@ -26,6 +32,14 @@ mock.module("./openExternal", () => ({
 mock.module("./terminal", () => ({
   runShellCommand: runShellCommandMock,
   openBackgroundScript: openBackgroundScriptMock,
+}));
+
+mock.module("./macosTerminal", () => ({
+  isMacPlatform: isMacPlatformMock,
+}));
+
+mock.module("./openWorkspaceWithTerminalPreference", () => ({
+  tryOpenWorkspaceInDefaultTerminalWithCommand: tryOpenTerminalWithCommandMock,
 }));
 
 const ensureTerminalOutputAndExitReadyMock = mock(async () => undefined);
@@ -147,6 +161,10 @@ beforeEach(() => {
   openBackgroundScriptMock.mockReset();
   buildClaudeOutgoingPromptMock.mockReset();
   ensureTerminalOutputAndExitReadyMock.mockReset();
+  isMacPlatformMock.mockReset();
+  tryOpenTerminalWithCommandMock.mockReset();
+  isMacPlatformMock.mockReturnValue(true);
+  tryOpenTerminalWithCommandMock.mockResolvedValue({ ok: true });
   openExternalUrlMock.mockResolvedValue(undefined);
   runShellCommandMock.mockResolvedValue({ stdout: "ok", stderr: "", exit_code: 0 });
   openBackgroundScriptMock.mockImplementation(
@@ -249,14 +267,15 @@ describe("activateAssistantTemplate", () => {
       message,
     });
     expect(calls[0]?.type).toBe("warning");
+    expect(tryOpenTerminalWithCommandMock).not.toHaveBeenCalled();
     expect(openBackgroundScriptMock).not.toHaveBeenCalled();
     expect(runShellCommandMock).not.toHaveBeenCalled();
   });
 
-  test("spawns script in background via PTY (fire-and-forget)", async () => {
+  test("opens default terminal with the script command instead of background PTY", async () => {
     const { message, calls } = messageStub();
     await activateAssistantTemplate({
-      assistant: customAssistant({ entryKind: "run_script", entryScript: "echo hi" }),
+      assistant: customAssistant({ entryKind: "run_script", entryScript: "echo hi", name: "测试" }),
       repositoryPath: "/repo/a",
       workflowTemplates: [],
       repositories: [],
@@ -265,46 +284,46 @@ describe("activateAssistantTemplate", () => {
       executeSession: mock(async () => true),
       message,
     });
-    // 走 PTY 后台脚本路径（openBackgroundScript），不再调用 fire-and-forget 的 spawn_shell_command。
-    expect(ensureTerminalOutputAndExitReadyMock).toHaveBeenCalledTimes(1);
-    expect(openBackgroundScriptMock).toHaveBeenCalledTimes(1);
-    const [cwd, terminalId, , command, title] = openBackgroundScriptMock.mock.calls[0] ?? [];
-    expect(cwd).toBe("/repo/a");
-    expect(typeof terminalId).toBe("string");
-    expect((terminalId as string).startsWith("assistant-script:custom:test:")).toBe(true);
-    expect(command).toBe("echo hi");
-    // title 形如 "执行脚本·测试"；不强制具体后缀，只要非空且非纯空白
-    expect(typeof title).toBe("string");
-    expect((title as string).trim().length).toBeGreaterThan(0);
+    expect(tryOpenTerminalWithCommandMock).toHaveBeenCalledTimes(1);
+    expect(tryOpenTerminalWithCommandMock).toHaveBeenCalledWith("/repo/a", "echo hi");
+    expect(openBackgroundScriptMock).not.toHaveBeenCalled();
+    expect(ensureTerminalOutputAndExitReadyMock).not.toHaveBeenCalled();
     expect(runShellCommandMock).not.toHaveBeenCalled();
-    // 成功提示带上 pid + terminalId 前缀
     const success = calls.find((c) => c.type === "success");
-    expect(success?.text).toContain("脚本已后台启动");
-    expect(success?.text).toContain("pid 4242");
-    expect(success?.text).toContain("assistant-script:custom:test:".slice(0, 20));
+    expect(success?.text).toContain("已在终端中启动");
+    expect(success?.text).toContain("测试");
     expect(calls.some((c) => c.type === "error" || c.type === "warning")).toBe(false);
   });
 
-  test("run_script concurrent activation for same assistant+repo only spawns once", async () => {
+  test("multiline inline script is wrapped into a single zsh -c command for terminal injection", async () => {
     const { message } = messageStub();
-    let releaseSpawn!: () => void;
-    const spawnGate = new Promise<void>((resolve) => {
-      releaseSpawn = resolve;
+    const script = "if true; then\n  echo '多行脚本'\nfi";
+    await activateAssistantTemplate({
+      assistant: customAssistant({ entryKind: "run_script", entryScript: script }),
+      repositoryPath: "/repo/a",
+      workflowTemplates: [],
+      repositories: [],
+      sessions: [],
+      repositoryMainBindings: {},
+      executeSession: mock(async () => true),
+      message,
     });
-    openBackgroundScriptMock.mockImplementation(async (workspaceId: string, terminalId: string) => {
-      await spawnGate;
-      return {
-        workspaceId,
-        terminalId,
-        title: "执行脚本·测试",
-        source: "background-script" as const,
-        status: "running" as const,
-        cwd: "/repo/a",
-        cols: 80,
-        rows: 24,
-        cursor: 0,
-        pid: 4242,
-      };
+    const [, command] = tryOpenTerminalWithCommandMock.mock.calls[0] ?? [];
+    expect(typeof command).toBe("string");
+    expect(command).not.toContain("\n");
+    expect(command.startsWith('zsh -c "$(printf \'%s\' \'')).toBe(true);
+    expect(command).toContain("base64 --decode");
+  });
+
+  test("run_script concurrent activation for same assistant+repo only opens terminal once", async () => {
+    const { message } = messageStub();
+    let releaseOpen!: () => void;
+    const openGate = new Promise<void>((resolve) => {
+      releaseOpen = resolve;
+    });
+    tryOpenTerminalWithCommandMock.mockImplementation(async () => {
+      await openGate;
+      return { ok: true };
     });
     const assistant = customAssistant({ entryKind: "run_script", entryScript: "echo hi" });
     const base = {
@@ -319,13 +338,60 @@ describe("activateAssistantTemplate", () => {
     };
     const first = activateAssistantTemplate(base);
     const second = activateAssistantTemplate(base);
-    releaseSpawn();
+    releaseOpen();
     await Promise.all([first, second]);
+    expect(tryOpenTerminalWithCommandMock).toHaveBeenCalledTimes(1);
+    expect(openBackgroundScriptMock).not.toHaveBeenCalled();
+  });
+
+  test("falls back to background PTY when default terminal cannot be opened", async () => {
+    tryOpenTerminalWithCommandMock.mockResolvedValueOnce({
+      ok: false,
+      message: "请先在「工作台配置 → 默认配置」中选择默认终端",
+    });
+    const stub = messageStub();
+    await activateAssistantTemplate({
+      assistant: customAssistant({ entryKind: "run_script", entryScript: "echo hi" }),
+      repositoryPath: "/repo/a",
+      workflowTemplates: [],
+      repositories: [],
+      sessions: [],
+      repositoryMainBindings: {},
+      executeSession: mock(async () => true),
+      message: stub.message,
+    });
+    expect(tryOpenTerminalWithCommandMock).toHaveBeenCalledTimes(1);
+    expect(openBackgroundScriptMock).toHaveBeenCalledTimes(1);
+    const warning = stub.calls.find((c) => c.type === "warning");
+    expect(warning?.text).toContain("无法打开默认终端");
+    expect(warning?.text).toContain("已改为后台运行");
+    expect(stub.calls.some((c) => c.type === "success" && c.text.includes("脚本已后台启动"))).toBe(true);
+    expect(stub.calls.some((c) => c.type === "error")).toBe(false);
+  });
+
+  test("non-macOS falls back to background PTY without attempting external terminal", async () => {
+    isMacPlatformMock.mockReturnValue(false);
+    const { message } = messageStub();
+    await activateAssistantTemplate({
+      assistant: customAssistant({ entryKind: "run_script", entryScript: "echo hi" }),
+      repositoryPath: "/repo/a",
+      workflowTemplates: [],
+      repositories: [],
+      sessions: [],
+      repositoryMainBindings: {},
+      executeSession: mock(async () => true),
+      message,
+    });
+    expect(tryOpenTerminalWithCommandMock).not.toHaveBeenCalled();
     expect(openBackgroundScriptMock).toHaveBeenCalledTimes(1);
   });
 
   test("run_script PTY spawn failure surfaces error via message (no modal)", async () => {
-    // 复现：后端 PTY 启动失败（路径无效、PTY 不可用等）
+    // 终端打开失败后降级后台，后台 PTY 启动也失败（路径无效、PTY 不可用等）
+    tryOpenTerminalWithCommandMock.mockResolvedValueOnce({
+      ok: false,
+      message: "默认终端未配置",
+    });
     openBackgroundScriptMock.mockRejectedValueOnce(
       new Error("仓库路径不存在或不是目录：/repo/missing"),
     );
@@ -460,11 +526,12 @@ describe("activateAssistantTemplate", () => {
       message: stub.message,
     });
     expect(stub.calls.some((c) => c.type === "error" && c.text.includes("脚本内容为空"))).toBe(true);
+    expect(tryOpenTerminalWithCommandMock).not.toHaveBeenCalled();
     expect(openBackgroundScriptMock).not.toHaveBeenCalled();
     expect(runShellCommandMock).not.toHaveBeenCalled();
   });
 
-  test("run_script file path executes the repository-relative file via zsh", async () => {
+  test("run_script file path executes the repository-relative file via zsh in default terminal", async () => {
     const { message } = messageStub();
     await activateAssistantTemplate({
       assistant: customAssistant({
@@ -480,12 +547,18 @@ describe("activateAssistantTemplate", () => {
       executeSession: mock(async () => true),
       message,
     });
-    expect(openBackgroundScriptMock).toHaveBeenCalledTimes(1);
-    const [, , , command] = openBackgroundScriptMock.mock.calls[0] ?? [];
+    expect(tryOpenTerminalWithCommandMock).toHaveBeenCalledTimes(1);
+    const [repoPath, command] = tryOpenTerminalWithCommandMock.mock.calls[0] ?? [];
+    expect(repoPath).toBe("/repo/a");
     expect(command).toBe("zsh -- './scripts/echo.sh'");
+    expect(openBackgroundScriptMock).not.toHaveBeenCalled();
   });
 
-  test("run_script background PTY 还顺手注册了 dispatch item，存进 executionEnvironmentDispatchStore", async () => {
+  test("run_script 终端打开失败降级后台 PTY 时注册 dispatch item", async () => {
+    tryOpenTerminalWithCommandMock.mockResolvedValueOnce({
+      ok: false,
+      message: "默认终端未配置",
+    });
     const { message, calls } = messageStub();
     const binding = repoBinding("/repo/a");
     await activateAssistantTemplate({

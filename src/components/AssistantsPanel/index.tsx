@@ -1500,7 +1500,7 @@ export function AssistantsPanel({
                       name="entryScript"
                       label="脚本内容"
                       rules={[{ required: true, message: "需要填写脚本内容" }]}
-                      extra="在仓库根目录通过 zsh 后台执行，支持多行命令（粘贴的 Markdown 代码块外壳会自动剥离）。"
+                      extra="在仓库根目录打开默认终端执行，支持多行命令（粘贴的 Markdown 代码块外壳会自动剥离）。"
                     >
                       <div>
                         <Input.TextArea

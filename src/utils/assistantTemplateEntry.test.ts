@@ -8,6 +8,7 @@ import {
   resolveAssistantEntryKind,
   resolveAssistantRunScriptCommand,
   resolveAssistantRunScriptSource,
+  toTerminalInjectableScriptCommand,
 } from "./assistantTemplateEntry";
 
 function customAssistant(partial: Partial<AssistantEntry>): AssistantEntry {
@@ -125,5 +126,25 @@ describe("assistantTemplateEntry", () => {
         entryScriptFilePath: "",
       }),
     ).toEqual({ ok: false, reason: "脚本内容为空" });
+  });
+
+  test("toTerminalInjectableScriptCommand keeps single-line commands and wraps multiline scripts", () => {
+    expect(toTerminalInjectableScriptCommand("bun run tauri:replace")).toBe(
+      "bun run tauri:replace",
+    );
+    expect(toTerminalInjectableScriptCommand("zsh -- './scripts/echo.sh'")).toBe(
+      "zsh -- './scripts/echo.sh'",
+    );
+
+    const multiline = "echo '第一行'\necho second";
+    const wrapped = toTerminalInjectableScriptCommand(multiline);
+    expect(wrapped).not.toContain("\n");
+    expect(wrapped.startsWith('zsh -c "$(printf \'%s\' \'')).toBe(true);
+    expect(wrapped.endsWith("' | base64 --decode)\"")).toBe(true);
+    // 解出 base64 后应还原原始脚本（含 UTF-8 中文）。
+    const match = wrapped.match(/'([A-Za-z0-9+/=]+)'/);
+    expect(match?.[1]).toBeTruthy();
+    const decoded = Buffer.from(match![1]!, "base64").toString("utf8");
+    expect(decoded).toBe(multiline);
   });
 });

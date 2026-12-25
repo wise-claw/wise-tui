@@ -68,7 +68,10 @@ function bumpPatchVersion() {
       console.error(`[wise] 未在 ${filePath} 中找到版本号`);
       process.exit(1);
     }
-    writeFileSync(filePath, content.replace(pattern, (_, before, after) => `${before}${next}${after}`));
+    writeFileSync(
+      filePath,
+      content.replace(pattern, (_, before, _oldVersion, after) => `${before}${next}${after}`),
+    );
   };
 
   replaceOnce(packagePath, /("version":\s*")([^"]+)(")/);

@@ -26,9 +26,11 @@ import { repositoryTerminalOpenAppIcon, repositoryTerminalOpenMenuLabel } from "
 import {
   clearWorkspaceExternalTerminalPreExecCommand,
   formatPreExecCommandPreview,
+  splitPreExecCommandLines,
   useExternalTerminalPreExecCommand,
   writeWorkspaceExternalTerminalPreExecCommand,
 } from "../../services/externalTerminalPreExecCommand";
+import { tryOpenWorkspaceInDefaultTerminalWithCommand } from "../../services/openWorkspaceWithTerminalPreference";
 import { lazyWithRetry } from "../../utils/lazyWithRetry";
 import { reorderRepositoryIdsForDrop } from "./repositoryReorder";
 import { useWorkspaceHoverPrefetch } from "./useWorkspaceHoverPrefetch";
@@ -412,6 +414,11 @@ const ExternalTerminalCommandPopoverLazy = lazyWithRetry(() =>
     default: module.ExternalTerminalCommandPopover,
   })),
 );
+const ExternalTerminalCommandPickerLazy = lazyWithRetry(() =>
+  import("../ClaudeSessions/ExternalTerminalCommandPopover").then((module) => ({
+    default: module.ExternalTerminalCommandPicker,
+  })),
+);
 
 export const OpenInTerminalAction = memo(function OpenInTerminalAction({
   onOpen,
@@ -426,21 +433,37 @@ export const OpenInTerminalAction = memo(function OpenInTerminalAction({
   configOpen?: boolean;
   onConfigOpenChange?: (open: boolean) => void;
 }) {
+  const { message } = AntdApp.useApp();
   const terminalIconSrc = repositoryTerminalOpenAppIcon();
-  const [internalOpen, setInternalOpen] = useState(false);
-  const popoverOpen = configOpen !== undefined ? configOpen : internalOpen;
-  const setPopoverOpen = onConfigOpenChange ?? setInternalOpen;
+  const [internalConfigOpen, setInternalConfigOpen] = useState(false);
+  const [choiceOpen, setChoiceOpen] = useState(false);
+  const configPopoverOpen = configOpen !== undefined ? configOpen : internalConfigOpen;
+  const setConfigPopoverOpen = onConfigOpenChange ?? setInternalConfigOpen;
+  const popoverOpen = configPopoverOpen || choiceOpen;
   const trimmedPath = workspacePath?.trim() ?? "";
   const preExec = useExternalTerminalPreExecCommand(trimmedPath);
+  const preExecCommands = splitPreExecCommandLines(preExec.command);
   const preview = formatPreExecCommandPreview(preExec.command);
+  const hasCommandChoices = preExecCommands.length > 1;
+  const closePopover = () => {
+    setChoiceOpen(false);
+    setConfigPopoverOpen(false);
+  };
   const tooltipTitle = !trimmedPath
     ? label
     : preExec.source === "workspace"
-      ? `${label} · 预执行：${preview}（右键配置）`
+      ? `${label} · 预执行：${preview}（${hasCommandChoices ? "左键选择执行，右键配置" : "右键配置"}）`
       : preExec.source === "global"
-        ? `${label} · 全局预执行：${preview}（右键覆盖）`
+        ? `${label} · 全局预执行：${preview}（${hasCommandChoices ? "左键选择执行，右键覆盖" : "右键覆盖"}）`
         : `${label}（右键配置预执行命令）`;
   const hasWorkspaceOverride = preExec.source === "workspace";
+
+  const runTerminalCommand = (command: string) => {
+    closePopover();
+    void tryOpenWorkspaceInDefaultTerminalWithCommand(trimmedPath, command).then((result) => {
+      if (!result.ok) message.warning(result.message);
+    });
+  };
 
   const buttonNode = (
     <DeferredHoverTooltip title={tooltipTitle} open={popoverOpen ? false : undefined}>
@@ -451,13 +474,17 @@ export const OpenInTerminalAction = memo(function OpenInTerminalAction({
         aria-label={tooltipTitle}
         onClick={(e) => {
           e.stopPropagation();
+          if (hasCommandChoices) {
+            setChoiceOpen(true);
+            return;
+          }
           onOpen();
         }}
         onContextMenu={(e) => {
           if (!trimmedPath) return;
           e.preventDefault();
           e.stopPropagation();
-          setPopoverOpen(true);
+          setConfigPopoverOpen(true);
         }}
       >
         {terminalIconSrc ? (
@@ -478,24 +505,40 @@ export const OpenInTerminalAction = memo(function OpenInTerminalAction({
       trigger={[]}
       placement="rightTop"
       open={popoverOpen}
-      onOpenChange={setPopoverOpen}
+      onOpenChange={(open) => {
+        if (!open) closePopover();
+      }}
       destroyOnHidden
       classNames={{ root: "app-run-command-popover" }}
       content={
         popoverOpen ? (
           <Suspense fallback={<Spin size="small" />}>
-            <ExternalTerminalCommandPopoverLazy
-              workspacePath={trimmedPath}
-              initialCommand={preExec.workspaceCommand}
-              globalDefaultCommand={preExec.globalCommand}
-              onSave={(value) => {
-                writeWorkspaceExternalTerminalPreExecCommand(trimmedPath, value);
-              }}
-              onClear={() => {
-                clearWorkspaceExternalTerminalPreExecCommand(trimmedPath);
-              }}
-              onClose={() => setPopoverOpen(false)}
-            />
+            {choiceOpen && !configPopoverOpen ? (
+              <ExternalTerminalCommandPickerLazy
+                workspacePath={trimmedPath}
+                command={preExec.command}
+                source={preExec.source}
+                onRun={runTerminalCommand}
+                onConfigure={() => {
+                  setChoiceOpen(false);
+                  setConfigPopoverOpen(true);
+                }}
+                onClose={closePopover}
+              />
+            ) : (
+              <ExternalTerminalCommandPopoverLazy
+                workspacePath={trimmedPath}
+                initialCommand={preExec.workspaceCommand}
+                globalDefaultCommand={preExec.globalCommand}
+                onSave={(value) => {
+                  writeWorkspaceExternalTerminalPreExecCommand(trimmedPath, value);
+                }}
+                onClear={() => {
+                  clearWorkspaceExternalTerminalPreExecCommand(trimmedPath);
+                }}
+                onClose={closePopover}
+              />
+            )}
           </Suspense>
         ) : null
       }

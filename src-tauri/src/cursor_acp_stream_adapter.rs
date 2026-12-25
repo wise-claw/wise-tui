@@ -1,5 +1,7 @@
 //! Adapt Cursor ACP `session/update` notifications into Claude-compatible stream JSON.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use serde_json::{json, Value};
 
 use crate::claude_events::{
@@ -64,6 +66,25 @@ fn content_text(content: &Value) -> Option<String> {
     None
 }
 
+/// 增量块唯一标识：前端实时速率采样按 `stream_id` 识别增量正文/思考。
+static ACP_TEXT_CHUNK_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn text_chunk_stream_id(update: &Value) -> String {
+    update
+        .get("messageId")
+        .or_else(|| update.get("message_id"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            format!(
+                "acp-cursor-{}",
+                ACP_TEXT_CHUNK_SEQ.fetch_add(1, Ordering::Relaxed)
+            )
+        })
+}
+
 fn map_text_chunk(update: &Value, role: &str) -> Vec<String> {
     let Some(content) = update.get("content") else {
         return vec![];
@@ -75,7 +96,7 @@ fn map_text_chunk(update: &Value, role: &str) -> Vec<String> {
         "type": "assistant",
         "message": {
             "role": role,
-            "content": [{ "type": "text", "text": text }]
+            "content": [{ "type": "text", "text": text, "stream_id": text_chunk_stream_id(update) }]
         }
     })
     .to_string()]
@@ -92,7 +113,7 @@ fn map_thought_chunk(update: &Value) -> Vec<String> {
         "type": "assistant",
         "message": {
             "role": "assistant",
-            "content": [{ "type": "thinking", "thinking": text }]
+            "content": [{ "type": "thinking", "thinking": text, "stream_id": text_chunk_stream_id(update) }]
         }
     })
     .to_string()]

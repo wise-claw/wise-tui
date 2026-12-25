@@ -7,7 +7,13 @@ import { buildClaudeOutgoingPrompt } from "./claudeComposerPrompt";
 import { openExternalUrl, isSafeExternalHref } from "./openExternal";
 import { ensureTerminalOutputAndExitReady } from "./events";
 import { openBackgroundScript } from "./terminal";
-import { resolveAssistantEntryKind, resolveAssistantRunScriptCommand } from "../utils/assistantTemplateEntry";
+import { isMacPlatform } from "./macosTerminal";
+import { tryOpenWorkspaceInDefaultTerminalWithCommand } from "./openWorkspaceWithTerminalPreference";
+import {
+  resolveAssistantEntryKind,
+  resolveAssistantRunScriptCommand,
+  toTerminalInjectableScriptCommand,
+} from "../utils/assistantTemplateEntry";
 import { repositoryFolderBasename } from "../utils/repositoryType";
 import { resolveExecutionEnvironmentDispatchAnchorSessionId } from "../utils/executionEnvironmentDispatchAnchor";
 import { upsertExecutionEnvironmentDispatchItem } from "../stores/executionEnvironmentDispatchStore";
@@ -30,6 +36,18 @@ const RUN_SCRIPT_DEBOUNCE_MS = 600;
 
 function runScriptFlightKey(assistantId: string, repositoryPath: string): string {
   return `${assistantId.trim()}::${repositoryPath.trim()}`;
+}
+
+function recordRunScriptSpawn(flightKey: string): void {
+  const now = Date.now();
+  runScriptLastSpawnAt.set(flightKey, now);
+  if (runScriptLastSpawnAt.size > 64) {
+    for (const [key, ts] of runScriptLastSpawnAt.entries()) {
+      if (now - ts >= RUN_SCRIPT_DEBOUNCE_MS) {
+        runScriptLastSpawnAt.delete(key);
+      }
+    }
+  }
 }
 
 const DEFAULT_WORKFLOW_PROMPT = "按助手模板配置执行工作流。";
@@ -132,8 +150,29 @@ export async function activateAssistantTemplate(
     }
     runScriptActivationInFlight.add(flightKey);
     try {
+      const displayName = input.assistant.name?.trim() || "助手模板";
+      let terminalFailureMessage = "";
+      // macOS 优先在默认终端中打开并执行，用户能直接看到实时输出与退出状态；
+      // 非 macOS 或打开终端失败时降级到后台 PTY，避免脚本无处执行。
+      if (isMacPlatform()) {
+        const opened = await tryOpenWorkspaceInDefaultTerminalWithCommand(
+          repoPath,
+          toTerminalInjectableScriptCommand(script),
+        );
+        if (opened.ok) {
+          input.message.success(`已在终端中启动「${displayName}」`);
+          recordRunScriptSpawn(flightKey);
+          return;
+        }
+        terminalFailureMessage = opened.message;
+      }
       // 先挂 output/exit 监听再 spawn，避免 echo 等瞬时命令在 listen 就绪前已退出。
       await ensureTerminalOutputAndExitReady();
+      if (terminalFailureMessage) {
+        input.message.warning(
+          `无法打开默认终端（${terminalFailureMessage}），已改为后台运行`,
+        );
+      }
       // 后台通过 shell 启动执行：走 PTY 体系（`terminal_open_background_script`），
       // 输出走 terminal-output / terminal-exit 事件；运行面板用 xterm.js 直接消费原始字节
       // 终端渲染来查看/kill。失败只可能发生在 spawn 阶段（路径无效、PTY 不可用等），
@@ -147,7 +186,7 @@ export async function activateAssistantTemplate(
         terminalId,
         repoPath,
         script,
-        `执行脚本·${input.assistant.name?.trim() || "助手模板"}`,
+        `执行脚本·${displayName}`,
       );
       // 注册到 dispatch store，运行面板「派发」一栏会显示这条后台脚本，
       // 支持结束（kill PTY 子进程）。anchor 解析复用 dispatch helper：
@@ -171,7 +210,7 @@ export async function activateAssistantTemplate(
         batchId,
         anchorSessionId,
         workerSessionId: terminalId,
-        label: `执行脚本·${input.assistant.name?.trim() || "助手模板"}`,
+        label: `执行脚本·${displayName}`,
         previewText: truncateScriptPreview(
           built.mode === "file" && built.scriptFilePath ? `./${built.scriptFilePath}` : script,
           240,
@@ -186,15 +225,7 @@ export async function activateAssistantTemplate(
       input.message.success(
         `脚本已后台启动（pid ${info.pid}，终端 ${info.terminalId.slice(0, 24)}…）`,
       );
-      const now = Date.now();
-      runScriptLastSpawnAt.set(flightKey, now);
-      if (runScriptLastSpawnAt.size > 64) {
-        for (const [key, ts] of runScriptLastSpawnAt.entries()) {
-          if (now - ts >= RUN_SCRIPT_DEBOUNCE_MS) {
-            runScriptLastSpawnAt.delete(key);
-          }
-        }
-      }
+      recordRunScriptSpawn(flightKey);
     } catch (error) {
       input.message.error(error instanceof Error ? error.message : String(error));
     } finally {

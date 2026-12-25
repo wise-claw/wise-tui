@@ -904,8 +904,8 @@ export function DefaultConfigPanel() {
               <DefaultConfigRow
                 layout="stack"
                 title="打开预执行命令"
-                hint="打开外部终端后默认按行依次执行；右键侧栏终端图标可为单个工作区单独覆盖。"
-                detail="打开外部终端后自动注入的全局默认预执行命令，每行一条；单个工作区单独配置后会覆盖此项"
+                hint="每行一条可选命令，点击外部终端按钮时可选择执行（也可依次执行全部）；右键侧栏终端图标可为单个工作区单独覆盖。"
+                detail="打开外部终端时可选择执行的全局默认预执行命令，每行一条；单个工作区单独配置后会覆盖此项"
                 control={
                   <div className="app-default-config-terminal-preexec">
                     <Input.TextArea
@@ -915,7 +915,7 @@ export function DefaultConfigPanel() {
                       autoSize={{ minRows: 2, maxRows: 5 }}
                       disabled={defaultTerminalPreExec.loading || defaultTerminalPreExec.saving}
                       value={terminalPreExecDraft}
-                      placeholder={"每行一条命令，打开外部终端后自动依次执行\n例如：\nnvm use 20\nclaude"}
+                      placeholder={"每行一条命令，打开外部终端后可选择执行\n例如：\nbun run dev\nbun run build"}
                       onChange={(event) => setTerminalPreExecDraft(event.target.value)}
                       onKeyDown={(event) => {
                         if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {

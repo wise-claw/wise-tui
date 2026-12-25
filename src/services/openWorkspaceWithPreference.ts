@@ -107,14 +107,14 @@ export async function openRepositoryFileWithStoredPreference(
   repositoryPath: string,
   relativePath: string,
   openTargets?: readonly OpenAppTarget[],
-  options?: { line?: number | null; column?: number | null },
+  options?: { line?: number | null; column?: number | null; scopeOpenAppId?: string | null },
 ): Promise<void> {
   const root = repositoryPath.trim();
   const rel = relativePath.trim();
   if (!root || !rel) {
     throw new Error(OPEN_WORKSPACE_ERROR.EMPTY_PATH);
   }
-  const target = resolveStoredOpenAppTarget(openTargets);
+  const target = resolveScopedOpenAppTarget(options?.scopeOpenAppId, openTargets);
   if (!target) {
     throw new Error(OPEN_WORKSPACE_ERROR.NO_TARGET);
   }

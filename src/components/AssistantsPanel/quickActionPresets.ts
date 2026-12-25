@@ -132,7 +132,7 @@ export const ENTRY_KIND_CARD_META: {
   {
     value: "run_script",
     label: "执行脚本",
-    shortDesc: "在仓库根目录通过 zsh 后台运行命令或脚本文件",
+    shortDesc: "在仓库根目录打开终端运行命令或脚本文件",
   },
   {
     value: "open_link",

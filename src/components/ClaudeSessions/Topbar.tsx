@@ -26,10 +26,14 @@ import { useSessionAuxReuseInCenterTabs } from "../../hooks/useSessionAuxReuseIn
 import { RemoteEntryTopbarStrip } from "../RemoteEntryTopbarStrip";
 import { WorkspaceQuickActionsTopbarStrip } from "../WorkspaceQuickActionsTopbarStrip";
 import { OpenAppMenu } from "../OpenAppMenu";
-import { tryOpenWorkspaceInDefaultTerminalWithConfiguredCommand } from "../../services/openWorkspaceWithTerminalPreference";
+import {
+  tryOpenWorkspaceInDefaultTerminalWithCommand,
+  tryOpenWorkspaceInDefaultTerminalWithConfiguredCommand,
+} from "../../services/openWorkspaceWithTerminalPreference";
 import {
   clearWorkspaceExternalTerminalPreExecCommand,
   formatPreExecCommandPreview,
+  splitPreExecCommandLines,
   useExternalTerminalPreExecCommand,
   writeWorkspaceExternalTerminalPreExecCommand,
 } from "../../services/externalTerminalPreExecCommand";
@@ -56,6 +60,11 @@ const RunCommandPanelLazy = lazyWithRetry(() =>
 const ExternalTerminalCommandPopoverLazy = lazyWithRetry(() =>
   import("./ExternalTerminalCommandPopover").then((module) => ({
     default: module.ExternalTerminalCommandPopover,
+  })),
+);
+const ExternalTerminalCommandPickerLazy = lazyWithRetry(() =>
+  import("./ExternalTerminalCommandPopover").then((module) => ({
+    default: module.ExternalTerminalCommandPicker,
   })),
 );
 
@@ -345,7 +354,10 @@ export const Topbar = memo(function Topbar({
     return getOpenAppPreferenceSync() || DEFAULT_OPEN_APP_ID;
   });
   const [runPopoverOpen, setRunPopoverOpen] = useState(false);
-  const [externalTerminalPopoverOpen, setExternalTerminalPopoverOpen] = useState(false);
+  const [externalTerminalPopoverMode, setExternalTerminalPopoverMode] = useState<
+    "config" | "choice" | null
+  >(null);
+  const externalTerminalPopoverOpen = externalTerminalPopoverMode !== null;
 
   const topbarContext = useMemo(
     () =>
@@ -367,6 +379,7 @@ export const Topbar = memo(function Topbar({
   const { contextRepository, openPath: topbarOpenPath } = topbarContext;
   const topbarToolsReady = topbarOpenPath.length > 0;
   const topbarTerminalPreExec = useExternalTerminalPreExecCommand(topbarOpenPath);
+  const topbarTerminalPreExecCommands = splitPreExecCommandLines(topbarTerminalPreExec.command);
   const gitStats = useGitRepositoryStats(topbarOpenPath);
   const gitPanelVisible = useGitPanelVisible(topbarOpenPath);
 
@@ -641,25 +654,49 @@ export const Topbar = memo(function Topbar({
             trigger={[]}
             placement="bottomRight"
             open={externalTerminalPopoverOpen}
-            onOpenChange={setExternalTerminalPopoverOpen}
+            onOpenChange={(open) => {
+              if (!open) setExternalTerminalPopoverMode(null);
+            }}
             classNames={{ root: "app-run-command-popover" }}
             content={
               <Suspense fallback={<Spin size="small" />}>
-                <ExternalTerminalCommandPopoverLazy
-                  workspacePath={topbarOpenPath}
-                  initialCommand={topbarTerminalPreExec.workspaceCommand}
-                  globalDefaultCommand={topbarTerminalPreExec.globalCommand}
-                  detectedCommand={repositoryRunCommand.detectedProfile?.runCommand ?? null}
-                  onSave={(value) => {
-                    const saved = writeWorkspaceExternalTerminalPreExecCommand(topbarOpenPath, value);
-                    repositoryRunCommand.setTerminalRunCommand(saved);
-                  }}
-                  onClear={() => {
-                    clearWorkspaceExternalTerminalPreExecCommand(topbarOpenPath);
-                    repositoryRunCommand.setTerminalRunCommand("");
-                  }}
-                  onClose={() => setExternalTerminalPopoverOpen(false)}
-                />
+                {externalTerminalPopoverMode === "choice" ? (
+                  <ExternalTerminalCommandPickerLazy
+                    workspacePath={topbarOpenPath}
+                    command={topbarTerminalPreExec.command}
+                    source={topbarTerminalPreExec.source}
+                    onRun={(command) => {
+                      setExternalTerminalPopoverMode(null);
+                      void tryOpenWorkspaceInDefaultTerminalWithCommand(
+                        topbarOpenPath,
+                        command,
+                      ).then((result) => {
+                        if (!result.ok) message.warning(result.message);
+                      });
+                    }}
+                    onConfigure={() => setExternalTerminalPopoverMode("config")}
+                    onClose={() => setExternalTerminalPopoverMode(null)}
+                  />
+                ) : (
+                  <ExternalTerminalCommandPopoverLazy
+                    workspacePath={topbarOpenPath}
+                    initialCommand={topbarTerminalPreExec.workspaceCommand}
+                    globalDefaultCommand={topbarTerminalPreExec.globalCommand}
+                    detectedCommand={repositoryRunCommand.detectedProfile?.runCommand ?? null}
+                    onSave={(value) => {
+                      const saved = writeWorkspaceExternalTerminalPreExecCommand(
+                        topbarOpenPath,
+                        value,
+                      );
+                      repositoryRunCommand.setTerminalRunCommand(saved);
+                    }}
+                    onClear={() => {
+                      clearWorkspaceExternalTerminalPreExecCommand(topbarOpenPath);
+                      repositoryRunCommand.setTerminalRunCommand("");
+                    }}
+                    onClose={() => setExternalTerminalPopoverMode(null)}
+                  />
+                )}
               </Suspense>
             }
           >
@@ -669,9 +706,17 @@ export const Topbar = memo(function Topbar({
                   ? "当前会话未绑定仓库路径，无法打开外部终端"
                   : withRepositoryShortcutHint(
                       topbarTerminalPreExec.source === "workspace"
-                        ? `在外部终端打开 · 预执行：${formatPreExecCommandPreview(topbarTerminalPreExec.command)}（右键配置）`
+                        ? `在外部终端打开 · 预执行：${formatPreExecCommandPreview(topbarTerminalPreExec.command)}（${
+                            topbarTerminalPreExecCommands.length > 1
+                              ? "左键选择执行，右键配置"
+                              : "右键配置"
+                          }）`
                         : topbarTerminalPreExec.source === "global"
-                          ? `在外部终端打开 · 全局预执行：${formatPreExecCommandPreview(topbarTerminalPreExec.command)}（右键覆盖）`
+                          ? `在外部终端打开 · 全局预执行：${formatPreExecCommandPreview(topbarTerminalPreExec.command)}（${
+                              topbarTerminalPreExecCommands.length > 1
+                                ? "左键选择执行，右键覆盖"
+                                : "右键覆盖"
+                            }）`
                           : "在外部终端打开（右键配置预执行命令）",
                       shortcutHints.terminal,
                     )
@@ -685,6 +730,10 @@ export const Topbar = memo(function Topbar({
                 disabled={!topbarOpenPath}
                 onClick={() => {
                   if (!topbarOpenPath) return;
+                  if (topbarTerminalPreExecCommands.length > 1) {
+                    setExternalTerminalPopoverMode("choice");
+                    return;
+                  }
                   void tryOpenWorkspaceInDefaultTerminalWithConfiguredCommand(topbarOpenPath).then(
                     (result) => {
                       if (!result.ok) message.warning(result.message);
@@ -694,7 +743,7 @@ export const Topbar = memo(function Topbar({
                 onContextMenu={(event) => {
                   if (!topbarOpenPath) return;
                   event.preventDefault();
-                  setExternalTerminalPopoverOpen(true);
+                  setExternalTerminalPopoverMode("config");
                 }}
               >
                 <IconTerminal />

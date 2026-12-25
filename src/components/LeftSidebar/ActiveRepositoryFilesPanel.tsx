@@ -4,6 +4,9 @@ import type { GitPanelOpenFileOptions } from "../GitPanel/types";
 import type { GitPanelRepositoryEntry } from "../../utils/workspaceRepositoryTreeSelect";
 import type { ExplorerRevealTarget } from "../../utils/explorerRevealTarget";
 import {
+  requestRepositoryCardAction,
+} from "../../constants/repositoryCardEvents";
+import {
   preloadFileEditorSurface,
   preloadRepositoryTypeScriptProfile,
 } from "../../utils/preloadFileEditorSurface";
@@ -86,6 +89,24 @@ export const ActiveRepositoryFilesPanel = memo(function ActiveRepositoryFilesPan
 
   const effectivePath = activeEntry?.path.trim() || activeRepositoryPath;
   const effectiveName = activeEntry?.name.trim() || activeRepositoryName;
+  const effectiveEntry = useMemo(() => {
+    if (activeEntry) return activeEntry;
+    const trimmedPath = effectivePath.trim();
+    if (!trimmedPath) return null;
+    return repositoryEntries.find((entry) => entry.path.trim() === trimmedPath) ?? null;
+  }, [activeEntry, effectivePath, repositoryEntries]);
+
+  const handleConfigureRepositoryOpenApp = useCallback(
+    (openAppId: string | null) => {
+      if (!effectiveEntry) return;
+      requestRepositoryCardAction({
+        entry: effectiveEntry,
+        action: "configure-editor",
+        openAppId,
+      });
+    },
+    [effectiveEntry],
+  );
 
   const handleOpenScopedFile = useCallback(
     (path: string, options?: GitPanelOpenFileOptions) => {
@@ -190,6 +211,10 @@ export const ActiveRepositoryFilesPanel = memo(function ActiveRepositoryFilesPan
           onClearExplorerSearch={() => onSearchChange("")}
           hideContextHeader={false}
           explorerRevealTarget={EXPLORER_REVEAL_TARGET_BY_VARIANT[variant]}
+          repositoryOpenAppId={effectiveEntry?.openAppId ?? null}
+          onConfigureRepositoryOpenApp={
+            effectiveEntry ? handleConfigureRepositoryOpenApp : undefined
+          }
         />
       </div>
     </div>

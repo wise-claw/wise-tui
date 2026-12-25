@@ -128,7 +128,7 @@ fn map_thought_chunk(update: &Value) -> Vec<String> {
         "type": "assistant",
         "message": {
             "role": "assistant",
-            "content": [{ "type": "thinking", "thinking": text }]
+            "content": [{ "type": "thinking", "thinking": text, "stream_id": text_chunk_stream_id(update) }]
         }
     })
     .to_string()]

@@ -1,8 +1,28 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { HoverHint } from "../shared/HoverHint";
-import { Button, Empty, Input, Menu, Popconfirm, Spin, type InputRef } from "antd";
-import { ExclamationCircleOutlined } from "@ant-design/icons";
+import { Button, Dropdown, Empty, Input, Menu, Popconfirm, Spin, message, type InputRef } from "antd";
+import { CodeOutlined, ExclamationCircleOutlined } from "@ant-design/icons";
+import {
+  buildEditorContextMenuItems,
+  parseGlobalOpenAppMenuKey,
+  parseOpenAppConfigureMenuKey,
+  repositoryEditorOpenMenuLabel,
+  resolveEffectiveOpenAppId,
+} from "../../utils/openAppScope";
+import { setOpenAppPreference, useOpenAppPreference } from "../../services/openAppPreference";
+import { getKnownOpenAppIcon } from "../OpenAppMenu/openAppIcons";
+import { repositoryTerminalOpenAppIcon, repositoryTerminalOpenMenuLabel } from "../../utils/repositoryTerminalOpenMenu";
+import {
+  OPEN_WORKSPACE_ERROR,
+  openRepositoryFileWithStoredPreference,
+  openWorkspaceWithStoredPreference,
+} from "../../services/openWorkspaceWithPreference";
+import { tryOpenWorkspaceInDefaultTerminalWithConfiguredCommand } from "../../services/openWorkspaceWithTerminalPreference";
+import {
+  resolveExplorerEditorTarget,
+  resolveExplorerTerminalDirectory,
+} from "./explorerOpenTargets";
 import {
   ExplorerToolbarCollapseAllIcon,
   ExplorerToolbarNewFileIcon,
@@ -60,6 +80,10 @@ export interface RepositoryFilesExplorerProps {
    * 订阅与 hover，避免多 panel 并存时 N 倍渲染放大。默认 true。
    */
   active?: boolean;
+  /** 当前仓库作用域 IDE 打开方式（空则跟随全局默认）。 */
+  repositoryOpenAppId?: string | null;
+  /** 切换当前仓库的 IDE 覆盖配置（右键 IDE 按钮菜单）。 */
+  onConfigureRepositoryOpenApp?: (openAppId: string | null) => void;
 }
 
 export const RepositoryFilesExplorer = memo(function RepositoryFilesExplorer({
@@ -75,8 +99,26 @@ export const RepositoryFilesExplorer = memo(function RepositoryFilesExplorer({
   hideContextHeader = false,
   explorerRevealTarget,
   active = true,
+  repositoryOpenAppId = null,
+  onConfigureRepositoryOpenApp,
 }: RepositoryFilesExplorerProps) {
   const trimmedRepositoryPath = repositoryPath.trim();
+  const globalOpenAppId = useOpenAppPreference();
+  const editorIconSrc = getKnownOpenAppIcon(resolveEffectiveOpenAppId(repositoryOpenAppId));
+  const editorLabel = repositoryEditorOpenMenuLabel(repositoryOpenAppId);
+  const editorTooltip = onConfigureRepositoryOpenApp
+    ? `${editorLabel}（右键切换 IDE）`
+    : editorLabel;
+  const terminalIconSrc = repositoryTerminalOpenAppIcon();
+  const terminalLabel = repositoryTerminalOpenMenuLabel();
+  const editorMenuItems = useMemo(
+    () =>
+      onConfigureRepositoryOpenApp
+        ? buildEditorContextMenuItems(repositoryOpenAppId)
+        : [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- globalOpenAppId 变化时刷新全局默认勾选态
+    [onConfigureRepositoryOpenApp, repositoryOpenAppId, globalOpenAppId],
+  );
   const displayRepositoryLabel =
     repositoryLabel.trim() ||
     trimmedRepositoryPath.split(/[/\\]/).filter(Boolean).pop() ||
@@ -289,6 +331,79 @@ export const RepositoryFilesExplorer = memo(function RepositoryFilesExplorer({
     }
   }, [explorer.selected?.path, pathToRowIndex, searchActive]);
 
+  const handleEditorOpenError = useCallback((err: unknown) => {
+    const code = err instanceof Error ? err.message : "";
+    if (code === OPEN_WORKSPACE_ERROR.NOT_CONFIGURED) {
+      message.warning("未配置可用的编辑器或命令，请在中栏顶部「打开方式」中选择");
+    } else if (code === OPEN_WORKSPACE_ERROR.EMPTY_PATH) {
+      message.warning("仓库路径为空");
+    } else if (code === OPEN_WORKSPACE_ERROR.NO_TARGET) {
+      message.warning("未找到可用的打开方式");
+    } else {
+      message.error("编辑器打开失败");
+      console.error(err);
+    }
+  }, []);
+
+  const handleOpenInEditor = useCallback(() => {
+    const target = resolveExplorerEditorTarget(trimmedRepositoryPath, explorer.selected);
+    if (!target) {
+      message.warning("仓库路径为空");
+      return;
+    }
+    if (target.kind === "file") {
+      void openRepositoryFileWithStoredPreference(target.rootPath, target.relativePath, undefined, {
+        scopeOpenAppId: repositoryOpenAppId,
+      }).catch(handleEditorOpenError);
+      return;
+    }
+    void openWorkspaceWithStoredPreference(target.path, undefined, repositoryOpenAppId).catch(
+      handleEditorOpenError,
+    );
+  }, [explorer.selected, handleEditorOpenError, repositoryOpenAppId, trimmedRepositoryPath]);
+
+  const handleOpenInTerminal = useCallback(() => {
+    const targetDir = resolveExplorerTerminalDirectory(trimmedRepositoryPath, explorer.selected);
+    if (!targetDir) {
+      message.warning("仓库路径为空");
+      return;
+    }
+    void tryOpenWorkspaceInDefaultTerminalWithConfiguredCommand(targetDir).then((result) => {
+      if (!result.ok) message.warning(result.message);
+    });
+  }, [explorer.selected, trimmedRepositoryPath]);
+
+  const handleEditorMenuClick = useCallback(
+    ({ key }: { key: string }) => {
+      const globalTargetId = parseGlobalOpenAppMenuKey(key);
+      if (globalTargetId) {
+        void setOpenAppPreference(globalTargetId);
+        return;
+      }
+      const openAppId = parseOpenAppConfigureMenuKey(key);
+      if (openAppId !== undefined) {
+        onConfigureRepositoryOpenApp?.(openAppId);
+      }
+    },
+    [onConfigureRepositoryOpenApp],
+  );
+
+  const editorButton = (
+    <button
+      type="button"
+      className="git-files-explorer-repo-header__action"
+      title={editorTooltip}
+      aria-label={editorTooltip}
+      onClick={handleOpenInEditor}
+    >
+      {editorIconSrc ? (
+        <img className="git-files-explorer-repo-header__action-icon" src={editorIconSrc} alt="" aria-hidden />
+      ) : (
+        <CodeOutlined />
+      )}
+    </button>
+  );
+
   if (!trimmedRepositoryPath) {
     return (
       <div className="git-files-mode">
@@ -459,6 +574,28 @@ export const RepositoryFilesExplorer = memo(function RepositoryFilesExplorer({
           />
           <span className="git-files-explorer-repo-header__name">
             {displayRepositoryLabel}
+          </span>
+          <span className="git-files-explorer-repo-header__actions">
+            {onConfigureRepositoryOpenApp ? (
+              <Dropdown
+                trigger={["contextMenu"]}
+                placement="bottomRight"
+                menu={{ items: editorMenuItems, onClick: handleEditorMenuClick }}
+              >
+                {editorButton}
+              </Dropdown>
+            ) : (
+              editorButton
+            )}
+            <button
+              type="button"
+              className="git-files-explorer-repo-header__action"
+              title={terminalLabel}
+              aria-label={terminalLabel}
+              onClick={handleOpenInTerminal}
+            >
+              <img className="git-files-explorer-repo-header__action-icon" src={terminalIconSrc} alt="" aria-hidden />
+            </button>
           </span>
         </div>
       ) : null}
