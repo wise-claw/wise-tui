@@ -17,6 +17,7 @@
     "preview": "vite preview",
     "tauri:dev": "tauri dev",
     "tauri:build": "bun run scripts/tauri-build-local.mjs",
+    "tauri:replace": "bun run scripts/tauri-replace-local.mjs",
     "tauri:build:release": "tauri build",
     "tauri": "tauri",
     "icon:generate": "tauri icon ./app-icon.png",

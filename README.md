@@ -108,6 +108,9 @@ bun test
 
 # 本地构建桌面安装包（正式发布使用 bun run tauri:build:release）
 bun run tauri:build
+
+# 本地构建 app 包并直接替换 /Applications/Wise.app（可传目标路径，如 bun run tauri:replace -- /path/Wise.app）
+bun run tauri:replace
 ```
 
 构建产物默认输出至 `src-tauri/target/release/bundle/`；如需跳过前端缓存强制重建，可执行 `bun run build:force` 或在桌面打包时设置 `WISE_BUILD_FORCE=1`。

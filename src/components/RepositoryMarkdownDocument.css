@@ -98,6 +98,9 @@
 .app-markdown--file-doc .app-markdown-table-wrap table {
   display: table;
   width: max-content;
+  min-width: 100%;
+  max-width: none;
+  overflow: visible;
 }
 
 /* 划词「引用并评论」悬浮工具条（对齐 MonacoSelectionChatToolbar） */
@@ -137,10 +140,6 @@
   background: color-mix(in srgb, var(--ant-color-primary) 12%, transparent);
   color: var(--ant-color-primary);
   outline: none;
-}
-  min-width: 100%;
-  max-width: none;
-  overflow: visible;
 }
 .app-markdown--file-doc .app-markdown-table-wrap--wide :is(th, td) {
   white-space: nowrap;
