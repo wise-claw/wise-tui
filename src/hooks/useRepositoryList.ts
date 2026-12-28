@@ -137,9 +137,12 @@ export function useRepositoryList() {
     persistActiveProjectIdleCleanupRef.current = null;
   }, []);
 
-  /** 立即落盘 activeProjectId；会取消排队中的 idle，防止过期写回滚。 */
+  /** 立即落盘 activeProjectId；仅主窗写全局键，避免多开辅助窗覆盖主窗活跃项目。 */
   const flushPersistActiveProjectId = useCallback(
     (projectId: string | null) => {
+      if (!isPrimaryMainWindowRef.current) {
+        return Promise.resolve();
+      }
       activeProjectIdPersistRef.current = projectId;
       activeProjectPersistPendingRef.current = false;
       cancelPersistActiveProjectIdle();
@@ -150,6 +153,9 @@ export function useRepositoryList() {
 
   const schedulePersistActiveProjectId = useCallback(
     (projectId: string | null) => {
+      if (!isPrimaryMainWindowRef.current) {
+        return;
+      }
       activeProjectIdPersistRef.current = projectId;
       activeProjectPersistPendingRef.current = true;
       cancelPersistActiveProjectIdle();
@@ -201,7 +207,7 @@ export function useRepositoryList() {
   useEffect(
     () => () => {
       // 卸载时 flush：selection effect 的 cleanup 只会 cancel idle，pending 标志仍保留。
-      if (activeProjectPersistPendingRef.current) {
+      if (isPrimaryMainWindowRef.current && activeProjectPersistPendingRef.current) {
         activeProjectPersistPendingRef.current = false;
         cancelPersistActiveProjectIdle();
         void persistActiveProjectId(activeProjectIdPersistRef.current);
@@ -324,7 +330,19 @@ export function useRepositoryList() {
         }
 
         const parsedLastSessionRepoId = parseLastSessionRepoId(rawLastSessionRepoId);
-        const parsedLastSelection = parseWorkspaceLastSelection(rawLastSelection);
+        let parsedLastSelection = parseWorkspaceLastSelection(rawLastSelection);
+        // 新开辅助窗带 `?dockRepoId=` 时在首次启动即定位该仓库，避免先闪切到首项再跳转。
+        if (!isPrimary && !parsedLastSelection && typeof window !== "undefined") {
+          const rawDockRepoId = new URLSearchParams(window.location.search).get("dockRepoId");
+          const parsedDockRepoId = parseLastSessionRepoId(rawDockRepoId);
+          if (parsedDockRepoId != null) {
+            parsedLastSelection = {
+              focus: "repository",
+              projectId: null,
+              repositoryId: parsedDockRepoId,
+            };
+          }
+        }
         const startup = resolveStartupSelection({
           lastSelection: parsedLastSelection,
           lastSessionRepoId: parsedLastSessionRepoId,

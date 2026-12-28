@@ -10,7 +10,7 @@ use futures_util::StreamExt;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, CONTENT_LENGTH, HOST};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use uuid::Uuid;
@@ -565,8 +565,8 @@ fn preview_body(raw: &[u8], truncated: &mut bool) -> String {
 }
 
 fn push_record(inner: &ProxyInner, app: &AppHandle, record: ClaudeLlmProxyRecord) {
-    // 仅定向推送主工作区窗口，避免向 mascot / hud / dynamic-island 等次级 WebView 广播大体积 JSON。
-    let _ = app.emit_to("main", CLAUDE_LLM_PROXY_RECORD_EVENT, &record);
+    // 推送到全部主工作区窗口（含多开辅助窗），跳过 mascot / hud / dynamic-island 等次级 WebView。
+    crate::main_window::emit_to_main_workspace_windows(app, CLAUDE_LLM_PROXY_RECORD_EVENT, &record);
     let stored = StoredProxyRecord::from_record(record);
     let mut q = inner.records.lock().unwrap_or_else(|e| e.into_inner());
     q.push_front(stored);

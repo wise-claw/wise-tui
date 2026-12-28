@@ -1,3 +1,8 @@
+import {
+  readWindowScopedUiStorage,
+  writeWindowScopedUiStorage,
+} from "../../utils/windowScopedStorage";
+
 export type InspectorSectionId = "quickActions" | "memos" | "todos" | "repositorySession";
 
 const STORAGE_KEYS: Record<InspectorSectionId, string> = {
@@ -8,18 +13,12 @@ const STORAGE_KEYS: Record<InspectorSectionId, string> = {
 };
 
 export function readInspectorSectionCollapsedFromStorage(sectionId: InspectorSectionId): boolean {
-  if (typeof window === "undefined") return false;
-  return window.localStorage.getItem(STORAGE_KEYS[sectionId]) === "1";
+  return readWindowScopedUiStorage(STORAGE_KEYS[sectionId]) === "1";
 }
 
 export function writeInspectorSectionCollapsedToStorage(
   sectionId: InspectorSectionId,
   collapsed: boolean,
 ): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(STORAGE_KEYS[sectionId], collapsed ? "1" : "0");
-  } catch {
-    /* ignore quota / private mode */
-  }
+  writeWindowScopedUiStorage(STORAGE_KEYS[sectionId], collapsed ? "1" : "0");
 }

@@ -49,6 +49,7 @@ import { refreshGitRepositoryStats } from "../../stores/gitRepositoryStatsStore"
 import { resolveHudGitShortcutTarget } from "../../utils/hudGitShortcutTarget";
 import {
   aiCommitPullPushRepository,
+  formatGitPushError,
   gitCommitPullPushNoopMessage,
   gitCommitPullPushSuccessMessage,
   isGitMergeConflictError,
@@ -201,7 +202,7 @@ function HudGitActions({
       if (isGitMergeConflictError(detail)) {
         message.warning("拉取/合并存在冲突，请手动解决后重试");
       } else {
-        message.error(`提交推送失败：${detail}`);
+        message.error(`提交推送失败：${formatGitPushError(detail)}`);
       }
     } finally {
       hudGitSyncingRepositoryPaths.delete(targetPath);

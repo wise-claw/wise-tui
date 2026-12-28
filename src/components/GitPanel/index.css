@@ -1361,6 +1361,12 @@
   color: var(--ant-color-warning);
 }
 
+/* 运行中隐藏角标但保留占位，避免按钮宽度收缩后图标右移与旧角标位置重叠。 */
+.git-sync-count-btn-wrap .sync-count.sync-count--placeholder {
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .git-sync-count-btn-wrap .sync-count.sync-count--staged,
 .git-panel-header .ant-btn-text .sync-count.sync-count--staged,
 .git-sync-row .ant-btn-text .sync-count.sync-count--staged {

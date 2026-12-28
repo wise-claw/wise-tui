@@ -278,7 +278,6 @@ fn git_cli_output_indicates_failure(text: &str) -> bool {
         "pre-receive hook declined",
         "remote: error",
         "push declined",
-        "gh001",
         "fatal:",
     ];
     MARKERS.iter().any(|marker| lower.contains(marker))

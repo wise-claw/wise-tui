@@ -688,7 +688,14 @@ pub fn workspace_window_multi_pane_storage_key(window_label: &str) -> String {
     )
 }
 
-/// 辅助窗销毁后清理按窗隔离的 tabs 与侧栏选中快照。
+pub fn workspace_window_repo_main_bindings_storage_key(window_label: &str) -> String {
+    format!(
+        "wise.repositoryMainSessionBindings.v1:{}",
+        sanitize_window_label_for_filename(window_label)
+    )
+}
+
+/// 辅助窗销毁后清理按窗隔离的 tabs、侧栏选中、多屏布局与仓库主会话绑定快照。
 pub fn cleanup_aux_main_workspace_window_assets(app: &AppHandle, window_label: &str) {
     if !window_label.starts_with(AUX_MAIN_WINDOW_LABEL_PREFIX) {
         return;
@@ -704,6 +711,8 @@ pub fn cleanup_aux_main_workspace_window_assets(app: &AppHandle, window_label: &
         let _ = db.delete_setting(&selection_key);
         let multi_pane_key = workspace_window_multi_pane_storage_key(window_label);
         let _ = db.delete_setting(&multi_pane_key);
+        let bindings_key = workspace_window_repo_main_bindings_storage_key(window_label);
+        let _ = db.delete_setting(&bindings_key);
     }
 }
 
@@ -752,9 +761,14 @@ pub fn focus_primary_webview_of_focused_main_workspace_window(app: &AppHandle) {
 /// 必须使用 `app.windows()` 而非 `app.webview_windows()`：当主窗口通过 `window.add_child`
 /// 挂载内嵌浏览器（`web_preview`）子 WebView 后，Tauri 会把该窗口的 `is_webview_window()`
 /// 判为 `false`，导致 `webview_windows()` / `get_webview_window("main")` 返回空。
+///
+/// 优先级：已聚焦主工作区窗 → 可见的 `main` → 可见的辅助主窗 → 隐藏的 `main` → 其它辅助主窗。
+/// 这样在 macOS 上隐藏 `main` 而仅留辅助窗可见时，快捷键和前台操作不会误把隐藏的 `main` 拉出来。
 pub fn resolve_main_workspace_window_for_focus(app: &AppHandle) -> Option<tauri::Window> {
     let mut focused: Option<tauri::Window> = None;
-    let mut primary: Option<tauri::Window> = None;
+    let mut visible_primary: Option<tauri::Window> = None;
+    let mut visible_aux: Option<tauri::Window> = None;
+    let mut hidden_primary: Option<tauri::Window> = None;
     let mut any_aux: Option<tauri::Window> = None;
 
     for (label, window) in app.windows() {
@@ -765,17 +779,37 @@ pub fn resolve_main_workspace_window_for_focus(app: &AppHandle) -> Option<tauri:
             focused = Some(window);
             break;
         }
+        let visible = window.is_visible().unwrap_or(true);
         if label == PRIMARY_MAIN_WINDOW_LABEL {
-            primary = Some(window);
+            if visible {
+                visible_primary = Some(window);
+            } else {
+                hidden_primary = Some(window);
+            }
+        } else if visible && visible_aux.is_none() {
+            visible_aux = Some(window);
         } else if any_aux.is_none() {
             any_aux = Some(window);
         }
     }
 
-    focused.or(primary).or(any_aux)
+    focused
+        .or(visible_primary)
+        .or(visible_aux)
+        .or(hidden_primary)
+        .or(any_aux)
 }
 
-/// 聚焦最近使用的主工作区窗口；优先已聚焦窗口，其次 `main`，再其它辅助窗。
+/// 检查是否存在除 `exclude_label` 之外仍可见的主工作区窗口。
+pub fn has_other_visible_main_workspace_windows(app: &AppHandle, exclude_label: &str) -> bool {
+    app.windows().into_iter().any(|(label, win)| {
+        is_main_workspace_window_label(&label)
+            && label != exclude_label
+            && win.is_visible().unwrap_or(false)
+    })
+}
+
+/// 聚焦最近使用的主工作区窗口；优先已聚焦窗口，其次可见窗口，再隐藏的 `main`。
 pub fn focus_main_workspace_window(app: &AppHandle) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let _ = app.show();
@@ -831,29 +865,101 @@ pub fn emit_to_main_workspace_windows<S: serde::Serialize + Clone>(
     }
 }
 
+/// 优先定向派发到指定归属窗口；若归属窗口已关闭或未记录，则回退到全部主工作区窗口。
+pub fn emit_to_window_or_main_workspaces<S: serde::Serialize + Clone>(
+    app: &AppHandle,
+    target_window: Option<&str>,
+    event: &str,
+    payload: S,
+) {
+    if let Some(label) = target_window.map(str::trim).filter(|s| !s.is_empty()) {
+        if app.get_window(label).is_some() {
+            let _ = app.emit_to(label, event, payload);
+            return;
+        }
+    }
+    emit_to_main_workspace_windows(app, event, payload);
+}
+
+static AUX_MAIN_WINDOW_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn next_aux_main_window_label(now_millis: u128) -> String {
+    let seq = AUX_MAIN_WINDOW_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{AUX_MAIN_WINDOW_LABEL_PREFIX}-{now_millis}-{seq}")
+}
+
+/// 新开主工作区窗口默认继承参考窗口的逻辑尺寸与轻微错位（+28, +28），
+/// 避免新窗口叠在原窗口正上方不易察觉或尺寸骤缩。
+fn resolve_new_window_geometry(app: &AppHandle) -> ((f64, f64), Option<(f64, f64)>) {
+    const DEFAULT_W: f64 = 1200.0;
+    const DEFAULT_H: f64 = 800.0;
+    const CASCADE_OFFSET: f64 = 28.0;
+
+    let Some(anchor) = resolve_main_workspace_window_for_focus(app) else {
+        return ((DEFAULT_W, DEFAULT_H), None);
+    };
+    let scale = anchor.scale_factor().unwrap_or(1.0).max(0.5);
+    let size = anchor
+        .inner_size()
+        .ok()
+        .map(|s| {
+            let w = (s.width as f64 / scale).clamp(960.0, 2400.0);
+            let h = (s.height as f64 / scale).clamp(640.0, 1600.0);
+            (w, h)
+        })
+        .unwrap_or((DEFAULT_W, DEFAULT_H));
+
+    let position = anchor.outer_position().ok().map(|pos| {
+        let mut x = pos.x as f64 / scale + CASCADE_OFFSET;
+        let mut y = pos.y as f64 / scale + CASCADE_OFFSET;
+        if let Ok(Some(monitor)) = anchor.current_monitor() {
+            let m_scale = monitor.scale_factor().max(0.5);
+            let work = monitor.work_area();
+            let min_x = work.position.x as f64 / m_scale;
+            let min_y = work.position.y as f64 / m_scale;
+            let max_x = min_x + (work.size.width as f64 / m_scale - size.0).max(0.0);
+            let max_y = min_y + (work.size.height as f64 / m_scale - size.1).max(0.0);
+            if x > max_x {
+                x = min_x + CASCADE_OFFSET;
+            }
+            if y > max_y {
+                y = min_y + CASCADE_OFFSET;
+            }
+            x = x.clamp(min_x, max_x.max(min_x));
+            y = y.clamp(min_y, max_y.max(min_y));
+        }
+        (x, y)
+    });
+
+    (size, position)
+}
+
 pub fn open_main_workspace_window(
     app: &AppHandle,
     repository_id: Option<i64>,
 ) -> Result<String, String> {
-    let label = format!(
-        "{AUX_MAIN_WINDOW_LABEL_PREFIX}-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|e| e.to_string())?
-            .as_millis()
-    );
+    let now_millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_millis();
+    let label = next_aux_main_window_label(now_millis);
     let mut route = String::from("index.html");
     if let Some(repo_id) = repository_id {
         route.push_str(&format!("?dockRepoId={repo_id}"));
     }
 
     let title = initial_window_title(app, repository_id);
+    let ((width, height), cascade_pos) = resolve_new_window_geometry(app);
     let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(route.into()))
         .title(title)
-        .inner_size(1060.0, 700.0)
+        .inner_size(width, height)
         // 与主窗口 tauri.conf.json 的 `dragDropEnabled:false` 对齐：禁用 Tauri 原生拖拽拦截，
         // 否则辅助窗口内 webview 的 HTML5 dragover/drop 事件会被抑制，文件树/系统文件拖到会话输入框均无法放入。
         .disable_drag_drop_handler();
+
+    if let Some((x, y)) = cascade_pos {
+        builder = builder.position(x, y);
+    }
 
     #[cfg(target_os = "macos")]
     {
@@ -872,7 +978,34 @@ pub fn open_main_workspace_window(
     Ok(label)
 }
 
-/// 关闭当前聚焦的主工作区窗口；主窗在 macOS 上为隐藏应用。
+/// macOS 主窗红点关闭 / 菜单关闭：若有其他可见主工作区窗口，仅隐藏当前主窗，
+/// 避免 `app.hide()` 连带把其他独立窗口全部藏掉；仅当主窗是最后一个可见工作区窗口时才隐藏应用。
+#[cfg(target_os = "macos")]
+pub fn hide_or_close_primary_main_window_macos(
+    app: &AppHandle,
+    win: &tauri::Window,
+) -> Result<(), String> {
+    if has_other_visible_main_workspace_windows(app, win.label()) {
+        win.hide().map_err(|e| e.to_string())?;
+        // 把焦点平滑交回任一剩余可见的主工作区窗口。
+        if let Some(next_win) = app.windows().into_iter().find_map(|(lbl, candidate)| {
+            if is_main_workspace_window_label(&lbl)
+                && lbl != win.label()
+                && candidate.is_visible().unwrap_or(false)
+            {
+                Some(candidate)
+            } else {
+                None
+            }
+        }) {
+            let _ = focus_window(&next_win);
+        }
+        return Ok(());
+    }
+    app.hide().map_err(|e| e.to_string())
+}
+
+/// 关闭当前聚焦的主工作区窗口；主窗在 macOS 上按是否仍有其他可见窗口决定仅隐藏主窗或隐藏应用。
 pub fn close_focused_main_workspace_window(app: &AppHandle) -> Result<(), String> {
     for (label, win) in app.windows() {
         if !is_main_workspace_window_label(&label) || !win.is_focused().unwrap_or(false) {
@@ -881,7 +1014,7 @@ pub fn close_focused_main_workspace_window(app: &AppHandle) -> Result<(), String
         if is_primary_main_workspace_window_label(&label) {
             #[cfg(target_os = "macos")]
             {
-                app.hide().map_err(|e| e.to_string())?;
+                hide_or_close_primary_main_window_macos(app, &win)?;
             }
             #[cfg(not(target_os = "macos"))]
             {
@@ -900,7 +1033,7 @@ pub fn close_focused_main_workspace_window(app: &AppHandle) -> Result<(), String
         if is_primary_main_workspace_window_label(&label) {
             #[cfg(target_os = "macos")]
             {
-                app.hide().map_err(|e| e.to_string())?;
+                hide_or_close_primary_main_window_macos(app, &win)?;
             }
             #[cfg(not(target_os = "macos"))]
             {
@@ -1137,6 +1270,23 @@ mod tests {
             workspace_window_multi_pane_storage_key("main-dock-123"),
             "wise.mainLayout.multiPaneState.v1:main-dock-123"
         );
+    }
+
+    #[test]
+    fn workspace_repo_main_bindings_key_matches_frontend() {
+        assert_eq!(
+            workspace_window_repo_main_bindings_storage_key("main-dock-123"),
+            "wise.repositoryMainSessionBindings.v1:main-dock-123"
+        );
+    }
+
+    #[test]
+    fn aux_main_window_labels_are_unique_within_same_millisecond() {
+        let a = next_aux_main_window_label(1_700_000_000_000);
+        let b = next_aux_main_window_label(1_700_000_000_000);
+        assert_ne!(a, b);
+        assert!(is_main_workspace_window_label(&a));
+        assert!(is_main_workspace_window_label(&b));
     }
 
     #[test]

@@ -4,6 +4,22 @@ import { extractBoundEmployeeNameFromDisplay } from "./sessionOwnerHints";
 export const REPOSITORY_MAIN_SESSION_BINDING_STORAGE_KEY = "wise.repositoryMainSessionBindings.v1";
 
 /**
+ * 仓库主会话绑定表存储键：主窗使用全局键，辅助主窗（`main-dock-*`）按窗口 label 隔离，
+ * 避免多开窗口互盖 `wise.repositoryMainSessionBindings.v1` 中的 tab id。
+ * 与后端 `main_window::workspace_window_repo_main_bindings_storage_key` 保持一致。
+ */
+export function repositoryMainSessionBindingsStorageKey(
+  windowLabel: string | null | undefined,
+): string {
+  const raw = typeof windowLabel === "string" ? windowLabel.trim() : "";
+  if (!raw || raw === "main") {
+    return REPOSITORY_MAIN_SESSION_BINDING_STORAGE_KEY;
+  }
+  const safe = raw.replace(/[^a-zA-Z0-9_-]/g, "_");
+  return `${REPOSITORY_MAIN_SESSION_BINDING_STORAGE_KEY}:${safe}`;
+}
+
+/**
  * 右栏「仓库会话」专属的侧会话绑定表（key=仓库 path，value=side session id）。
  * 与主会话绑定表隔离；侧会话不进中栏 tab 列表，不影响主会话 resolve。
  */

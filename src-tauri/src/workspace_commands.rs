@@ -7,6 +7,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tauri::Manager;
 use tauri_plugin_opener::OpenerExt;
 
 fn user_claude_agents_dir() -> Result<PathBuf, String> {
@@ -702,6 +703,9 @@ const GIT_WATCHER_DEBOUNCE: Duration = Duration::from_millis(250);
 pub(crate) struct GitWatcherState {
     watcher: Option<RecommendedWatcher>,
     watched_paths: Vec<String>,
+    /// 按窗口 label 记录各自订阅的仓库路径，取并集驱动单个 OS watcher，
+    /// 避免多开窗口彼此覆盖或关闭辅助窗时停掉其他窗口的监听。
+    paths_by_window: std::collections::HashMap<String, Vec<String>>,
 }
 
 impl GitWatcherState {
@@ -709,8 +713,32 @@ impl GitWatcherState {
         Self {
             watcher: None,
             watched_paths: Vec::new(),
+            paths_by_window: std::collections::HashMap::new(),
         }
     }
+}
+
+fn normalize_watch_paths(paths: Vec<String>) -> Vec<String> {
+    let mut normalized: Vec<String> = paths
+        .into_iter()
+        .map(|path| path.trim().to_string())
+        .filter(|path| !path.is_empty())
+        .collect();
+    normalized.sort();
+    normalized.dedup();
+    normalized
+}
+
+fn merge_watched_paths_by_window(
+    paths_by_window: &std::collections::HashMap<String, Vec<String>>,
+) -> Vec<String> {
+    let mut merged: Vec<String> = paths_by_window
+        .values()
+        .flat_map(|list| list.iter().cloned())
+        .collect();
+    merged.sort();
+    merged.dedup();
+    merged
 }
 
 #[derive(Serialize, Clone)]
@@ -719,22 +747,11 @@ struct GitChangedPayload {
     path: String,
 }
 
-#[tauri::command]
-pub(crate) fn start_git_watcher(
-    state: tauri::State<Mutex<GitWatcherState>>,
-    app: tauri::AppHandle,
-    paths: Vec<String>,
+fn reconcile_git_watcher(
+    state: &mut GitWatcherState,
+    app: &tauri::AppHandle,
 ) -> Result<(), String> {
-    let mut normalized: Vec<String> = paths
-        .into_iter()
-        .map(|path| path.trim().to_string())
-        .filter(|path| !path.is_empty())
-        .collect();
-    normalized.sort();
-    normalized.dedup();
-
-    let mut state = state.lock().map_err(|e| e.to_string())?;
-
+    let normalized = merge_watched_paths_by_window(&state.paths_by_window);
     if normalized == state.watched_paths {
         return Ok(());
     }
@@ -843,11 +860,43 @@ pub(crate) fn start_git_watcher(
 }
 
 #[tauri::command]
-pub(crate) fn stop_git_watcher(state: tauri::State<Mutex<GitWatcherState>>) -> Result<(), String> {
+pub(crate) fn start_git_watcher(
+    state: tauri::State<Mutex<GitWatcherState>>,
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    paths: Vec<String>,
+) -> Result<(), String> {
+    let normalized = normalize_watch_paths(paths);
     let mut state = state.lock().map_err(|e| e.to_string())?;
-    state.watcher = None;
-    state.watched_paths.clear();
-    Ok(())
+    let label = window.label().to_string();
+    if normalized.is_empty() {
+        state.paths_by_window.remove(&label);
+    } else {
+        state.paths_by_window.insert(label, normalized);
+    }
+    reconcile_git_watcher(&mut state, &app)
+}
+
+#[tauri::command]
+pub(crate) fn stop_git_watcher(
+    state: tauri::State<Mutex<GitWatcherState>>,
+    app: tauri::AppHandle,
+    window: tauri::Window,
+) -> Result<(), String> {
+    let mut state = state.lock().map_err(|e| e.to_string())?;
+    state.paths_by_window.remove(window.label());
+    reconcile_git_watcher(&mut state, &app)
+}
+
+pub(crate) fn forget_git_watcher_window(app: &tauri::AppHandle, window_label: &str) {
+    let Some(state_handle) = app.try_state::<Mutex<GitWatcherState>>() else {
+        return;
+    };
+    if let Ok(mut state) = state_handle.lock() {
+        if state.paths_by_window.remove(window_label).is_some() {
+            let _ = reconcile_git_watcher(&mut state, app);
+        }
+    };
 }
 
 #[derive(Serialize, Deserialize, Clone)]

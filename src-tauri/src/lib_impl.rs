@@ -24,7 +24,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
-use tauri::{Emitter, Manager};
+use tauri::Manager;
 
 /// 系统菜单「功能 → 打开 WebView 控制台…」项 id（与 `on_menu_event` 匹配）。
 #[cfg(desktop)]
@@ -185,7 +185,11 @@ pub fn run() {
                 .on_shortcut(open_default_config_shortcut, |_app, _shortcut, event| {
                     if event.state() == ShortcutState::Pressed {
                         let _ = wise_mascot::wise_main_window_focus(_app.clone());
-                        let _ = _app.emit("global-open-default-config", ());
+                        main_window::emit_to_focused_main_workspace_window(
+                            _app,
+                            "global-open-default-config",
+                            (),
+                        );
                     }
                 })
                 .map_err(|e| e.to_string())?;
@@ -376,18 +380,26 @@ pub fn run() {
                         #[cfg(target_os = "macos")]
                         main_window::disable_native_overlay_titlebar_drag(window);
                     }
-                    // macOS：主工作区窗口红点关闭 → 隐藏应用（主窗）或销毁（辅助窗）。
+                    // macOS：主工作区窗口红点关闭 → 若仍有其他可见主窗则仅隐藏主窗，否则隐藏应用；辅助窗直接销毁。
                     #[cfg(target_os = "macos")]
                     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                         if main_window::is_primary_main_workspace_window_label(window.label()) {
                             api.prevent_close();
-                            let _ = window.app_handle().hide();
+                            let _ = main_window::hide_or_close_primary_main_window_macos(
+                                window.app_handle(),
+                                window,
+                            );
                         }
                     }
                     if let tauri::WindowEvent::Destroyed = event {
                         let label = window.label().to_string();
                         main_window::forget_window_fullscreen_state(&label);
                         main_window::cleanup_aux_main_workspace_window_assets(
+                            window.app_handle(),
+                            &label,
+                        );
+                        workspace_commands::forget_git_watcher_window(window.app_handle(), &label);
+                        claude_commands::terminal::terminate_terminals_for_window(
                             window.app_handle(),
                             &label,
                         );
@@ -1404,6 +1416,17 @@ pub fn run() {
             if matches!(event, tauri::RunEvent::Reopen { .. }) {
                 let _ = app_handle.show();
                 let _ = wise_mascot::wise_main_window_focus(app_handle.clone());
+            }
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = &event {
+                if crate::finder_import::handle_opened_urls(urls) {
+                    let _ = wise_mascot::wise_main_window_focus(app_handle.clone());
+                    crate::main_window::emit_to_primary_main_workspace_window(
+                        app_handle,
+                        "finder-import-request",
+                        (),
+                    );
+                }
             }
             if matches!(event, tauri::RunEvent::Exit) {
                 crate::app_shutdown::shutdown_managed_processes(app_handle);

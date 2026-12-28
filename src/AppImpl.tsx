@@ -332,7 +332,6 @@ import {
   addProjectPrdWorkflow,
   listWorkflowProjectIds,
 } from "./services/projectPrdScope";
-import { isCurrentPrimaryMainWorkspaceWindowSync } from "./services/mainWindow";
 import { startSessionExecutionErrorLogCapture } from "./stores/sessionExecutionErrorLogStore";
 
 
@@ -531,7 +530,6 @@ export default function App() {
   const [inspectorHistorySessionId, setInspectorHistorySessionId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!isCurrentPrimaryMainWorkspaceWindowSync()) return;
     return startSessionExecutionErrorLogCapture();
   }, []);
 
@@ -1230,9 +1228,7 @@ export default function App() {
   });
 
   const sessionsStructureKey = useSyncExternalStore(
-    isCurrentPrimaryMainWorkspaceWindowSync()
-      ? subscribeClaudeSessionsStructure
-      : () => () => {},
+    subscribeClaudeSessionsStructure,
     getClaudeSessionsStructureKey,
     getClaudeSessionsStructureKey,
   );

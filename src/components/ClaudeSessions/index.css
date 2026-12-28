@@ -11589,6 +11589,27 @@ button.app-message-part-header:disabled:hover {
   border-radius: 0;
 }
 
+/* 用户提问气泡：操作按钮在右侧占据独立列，长消息铺满时正文先让出按钮区域再换行/省略，
+   避免按钮叠在文字上导致看不清。用 flex 占位可随按钮数量（复制 / 填入 / 再次执行）自适应宽度。 */
+.app-claude-message--user:not(.app-claude-message--tool-user).app-claude-message--user-sticky .app-claude-message-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.app-claude-message--user:not(.app-claude-message--tool-user).app-claude-message--user-sticky .app-claude-message-content {
+  flex: 1 1 0%;
+  width: auto;
+  min-width: 0;
+}
+
+.app-claude-message--user:not(.app-claude-message--tool-user).app-claude-message--user-sticky .app-claude-message-floating-actions {
+  position: static;
+  order: 2;
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+
 /* 思考过程：折叠态字数提示 */
 .app-message-part-reasoning-label__count {
   flex-shrink: 0;

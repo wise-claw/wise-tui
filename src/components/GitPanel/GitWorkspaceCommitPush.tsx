@@ -7,7 +7,7 @@ import {
   type GitWorkspaceRepositoryRef,
 } from "../../services/gitWorkspaceSync";
 import { gitStatusSummary } from "../../services/git";
-import { needsGitSyncWorkFromSummary, needsPublishBranch } from "../../services/gitCommitPullPush";
+import { formatGitPushError, needsGitSyncWorkFromSummary, needsPublishBranch } from "../../services/gitCommitPullPush";
 import type { GitPanelRepositoryEntry } from "../../utils/workspaceRepositoryTreeSelect";
 
 const { TextArea } = Input;
@@ -137,7 +137,9 @@ export function GitWorkspaceCommitPush({ repositoryEntries, onAfterSync }: Props
       onAfterSync?.();
 
       if (summary.failed.length > 0) {
-        const detail = summary.failed.map((item) => `${item.name}：${item.error ?? "未知错误"}`).join("；");
+        const detail = summary.failed
+          .map((item) => `${item.name}：${formatGitPushError(item.error ?? "未知错误")}`)
+          .join("；");
         message.error(`部分仓库提交推送失败：${detail}`);
         return;
       }
@@ -157,7 +159,7 @@ export function GitWorkspaceCommitPush({ repositoryEntries, onAfterSync }: Props
       setOpen(false);
     } catch (error) {
       const errMsg = error instanceof Error ? error.message : String(error);
-      message.error(`工作区提交推送失败：${errMsg}`);
+      message.error(`工作区提交推送失败：${formatGitPushError(errMsg)}`);
     } finally {
       setSubmitting(false);
       setProgressLabel("");

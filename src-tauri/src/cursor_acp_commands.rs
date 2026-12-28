@@ -276,10 +276,12 @@ async fn configure_and_begin_cursor_prompt(
 #[tauri::command]
 pub(crate) async fn execute_cursor_acp(
     app: AppHandle,
+    window: tauri::Window,
     db: tauri::State<'_, WiseDb>,
     store: tauri::State<'_, CursorAcpSessionStore>,
     params: ExecuteCursorAcpParams,
 ) -> Result<(), String> {
+    let owner_window = window.label().to_string();
     let _ = &db;
     let trimmed_prompt = params.prompt.trim();
     if trimmed_prompt.is_empty() {
@@ -604,6 +606,7 @@ pub(crate) async fn execute_cursor_acp(
                         drained_any = true;
                         handle_server_request(
                             &app_loop,
+                            Some(&owner_window),
                             &session_arc_loop,
                             &session_id_loop,
                             req,
@@ -782,6 +785,7 @@ pub(crate) async fn execute_cursor_acp(
 
 async fn handle_server_request(
     app: &AppHandle,
+    owner_window: Option<&str>,
     session_arc: &Arc<TokioMutex<CursorAcpSession>>,
     wise_session_id: &str,
     req: AcpServerRequest,
@@ -819,17 +823,32 @@ async fn handle_server_request(
                 return;
             }
             let payload = permission_event_payload(wise_session_id, &key, &params);
-            let _ = app.emit("cursor-acp:permission-request", payload);
+            crate::main_window::emit_to_window_or_main_workspaces(
+                app,
+                owner_window,
+                "cursor-acp:permission-request",
+                payload,
+            );
         }
         AcpServerRequest::AskQuestion { request_id, params } => {
             let key = request_id_key(&request_id);
             let payload = ask_question_event_payload(wise_session_id, &key, &params);
-            let _ = app.emit("cursor-acp:ask-question", payload);
+            crate::main_window::emit_to_window_or_main_workspaces(
+                app,
+                owner_window,
+                "cursor-acp:ask-question",
+                payload,
+            );
         }
         AcpServerRequest::CreatePlan { request_id, params } => {
             let key = request_id_key(&request_id);
             let payload = create_plan_event_payload(wise_session_id, &key, &params);
-            let _ = app.emit("cursor-acp:create-plan", payload);
+            crate::main_window::emit_to_window_or_main_workspaces(
+                app,
+                owner_window,
+                "cursor-acp:create-plan",
+                payload,
+            );
         }
         AcpServerRequest::Unknown {
             request_id,

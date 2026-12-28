@@ -17,6 +17,7 @@ import {
 } from "../services/appSettingsStore";
 import { isFullAccessInCodexSettings } from "../components/DefaultConfigPanel/codexDefaultSettings";
 import { isTauriIpcAlive } from "../utils/tauriEnv";
+import { getClaudeSessionSnapshot, getClaudeSessionsSnapshot } from "./claudeSessionsLiveStore";
 
 type Listener = () => void;
 
@@ -64,6 +65,11 @@ async function autoApproveFullAccessIfNeeded(
 ): Promise<boolean> {
   if (!FULL_ACCESS_AUTO_APPROVE_TYPES.has(payload.type)) return false;
   if (!isTauriIpcAlive()) return false;
+  // 多窗口兜底：若本窗口已加载会话列表且并不持有该 session_id，不代为自动审批，避免重复回包。
+  const sid = typeof payload.session_id === "string" ? payload.session_id.trim() : "";
+  if (sid && getClaudeSessionsSnapshot().length > 0 && !getClaudeSessionSnapshot(sid)) {
+    return false;
+  }
   try {
     const stored = await getAppSetting(WISE_CODEX_DEFAULT_SETTINGS_KEY);
     if (!isFullAccessInCodexSettings(stored ?? "")) return false;

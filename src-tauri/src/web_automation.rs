@@ -11414,6 +11414,7 @@ pub fn web_preview_cancel_automation(app: AppHandle, label: String) -> Result<u6
     Ok(gen)
 }
 
+#[allow(dead_code)]
 pub fn cancel_all_automations(app: &AppHandle) -> u64 {
     let gen = bump_global_cancel_generation();
     for tab in web_preview::list_preview_tabs(app) {
@@ -11424,10 +11425,27 @@ pub fn cancel_all_automations(app: &AppHandle) -> u64 {
     gen
 }
 
-/// Tauri 前端 IPC 命令：会话取消或关闭时中止全部内置浏览器 AI 自动操作并清除浮层，不抢占焦点。
+/// 仅中止归属指定主工作区窗口的内置浏览器 AI 自动操作，避免多开窗口互相打断。
+pub fn cancel_automations_for_window(app: &AppHandle, window_label: &str) -> u64 {
+    let mut last_gen = 0u64;
+    for tab in web_preview::list_preview_tabs(app) {
+        if tab.window_label != window_label {
+            continue;
+        }
+        last_gen = bump_cancel_generation(&tab.label);
+        revoke_webview_actions(app, &tab.label);
+        web_preview::emit_automation_state(app, &tab.label, false, "idle", None);
+    }
+    last_gen
+}
+
+/// Tauri 前端 IPC 命令：会话取消或关闭时仅中止当前窗口内内置浏览器 AI 自动操作并清除浮层，不抢占焦点。
 #[tauri::command]
-pub fn web_preview_cancel_all_automation(app: AppHandle) -> Result<u64, String> {
-    Ok(cancel_all_automations(&app))
+pub fn web_preview_cancel_all_automation(
+    app: AppHandle,
+    window: tauri::Window,
+) -> Result<u64, String> {
+    Ok(cancel_automations_for_window(&app, window.label()))
 }
 
 fn append_page_token(buf: &mut String, value: &Value) {

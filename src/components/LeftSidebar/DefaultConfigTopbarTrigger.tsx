@@ -4,6 +4,7 @@ import { HoverHint } from "../shared/HoverHint";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { safeUnlisten } from "../../utils/safeTauriUnlisten";
+import { isWiseWindowFocusedAsync } from "../../utils/isWiseAppFocused";
 import { IconDefaultConfig } from "./SidebarIcons";
 import "./DefaultConfigTopbarTrigger.css";
 
@@ -22,7 +23,10 @@ export function DefaultConfigTopbarTrigger() {
     let unlisten: (() => void) | undefined;
     let cancelled = false;
     void listen("global-open-default-config", () => {
-      setOpen(true);
+      void (async () => {
+        if (!(await isWiseWindowFocusedAsync())) return;
+        setOpen(true);
+      })();
     })
       .then((fn) => {
         if (!cancelled) unlisten = fn;

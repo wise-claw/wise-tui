@@ -441,6 +441,7 @@ async fn configure_and_begin_acp_prompt(
 async fn execute_acp_turn(
     engine: AcpEngine,
     app: AppHandle,
+    owner_window: String,
     store: &AcpSessionStore,
     params: AcpTurnParams,
 ) -> Result<(), String> {
@@ -712,6 +713,7 @@ async fn execute_acp_turn(
                         handle_server_request(
                             engine,
                             &app_loop,
+                            Some(&owner_window),
                             &store_loop,
                             &session_arc_loop,
                             &session_id_loop,
@@ -904,6 +906,7 @@ async fn execute_acp_turn(
 async fn handle_server_request(
     engine: AcpEngine,
     app: &AppHandle,
+    owner_window: Option<&str>,
     store: &AcpSessionStore,
     session_arc: &Arc<TokioMutex<OpencodeAcpSession>>,
     wise_session_id: &str,
@@ -926,7 +929,12 @@ async fn handle_server_request(
                 options.insert(key.clone(), (wise_session_id.to_string(), params.clone()));
             }
             let payload = permission_event_payload(wise_session_id, &key, &params);
-            let _ = app.emit(engine.permission_request_event(), payload);
+            crate::main_window::emit_to_window_or_main_workspaces(
+                app,
+                owner_window,
+                engine.permission_request_event(),
+                payload,
+            );
         }
         AcpServerRequest::Unknown {
             request_id,
@@ -1106,10 +1114,18 @@ async fn respond_acp_plan(
 #[tauri::command]
 pub(crate) async fn execute_opencode_acp(
     app: AppHandle,
+    window: tauri::Window,
     store: tauri::State<'_, OpencodeAcpSessionStore>,
     params: ExecuteOpencodeAcpParams,
 ) -> Result<(), String> {
-    execute_acp_turn(AcpEngine::OpenCode, app, &store.0, params.into()).await
+    execute_acp_turn(
+        AcpEngine::OpenCode,
+        app,
+        window.label().to_string(),
+        &store.0,
+        params.into(),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -1161,10 +1177,18 @@ pub(crate) async fn respond_opencode_acp_plan(
 #[tauri::command]
 pub(crate) async fn execute_deepseek_acp(
     app: AppHandle,
+    window: tauri::Window,
     store: tauri::State<'_, DeepseekAcpSessionStore>,
     params: ExecuteDeepseekAcpParams,
 ) -> Result<(), String> {
-    execute_acp_turn(AcpEngine::DeepSeek, app, &store.0, params.into()).await
+    execute_acp_turn(
+        AcpEngine::DeepSeek,
+        app,
+        window.label().to_string(),
+        &store.0,
+        params.into(),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -1268,10 +1292,18 @@ pub(crate) async fn deepseek_list_models(project_path: Option<String>) -> Result
 #[tauri::command]
 pub(crate) async fn execute_codebuddy_acp(
     app: AppHandle,
+    window: tauri::Window,
     store: tauri::State<'_, CodebuddyAcpSessionStore>,
     params: ExecuteCodebuddyAcpParams,
 ) -> Result<(), String> {
-    execute_acp_turn(AcpEngine::CodeBuddy, app, &store.0, params.into()).await
+    execute_acp_turn(
+        AcpEngine::CodeBuddy,
+        app,
+        window.label().to_string(),
+        &store.0,
+        params.into(),
+    )
+    .await
 }
 
 #[tauri::command]

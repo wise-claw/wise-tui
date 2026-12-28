@@ -6,19 +6,18 @@ import {
   readPersistedLeftSiderWidthFromStorage,
   writePersistedLeftSiderWidthToStorage,
 } from "../constants/mainLayoutWidths";
+import {
+  readWindowScopedUiStorage,
+  writeWindowScopedUiStorage,
+} from "../utils/windowScopedStorage";
 
 const STORAGE_RIGHT_KEY = "wise.mainLayout.rightSiderWidthPx";
 
 function readStoredWidth(key: string, fallback: number): number {
-  if (typeof window === "undefined") return fallback;
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (raw == null) return fallback;
-    const n = Number(raw);
-    return Number.isFinite(n) ? n : fallback;
-  } catch {
-    return fallback;
-  }
+  const raw = readWindowScopedUiStorage(key);
+  if (raw == null) return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : fallback;
 }
 
 // ── Hook ──
@@ -74,12 +73,8 @@ export function usePersistedMainLayoutSiderWidths(options: {
     });
     setLeftWidthPxState((prev) => (prev === l ? prev : l));
     setRightWidthPxState((prev) => (prev === r ? prev : r));
-    try {
-      writePersistedLeftSiderWidthToStorage(l);
-      window.localStorage.setItem(STORAGE_RIGHT_KEY, String(r));
-    } catch {
-      /* ignore */
-    }
+    writePersistedLeftSiderWidthToStorage(l);
+    writeWindowScopedUiStorage(STORAGE_RIGHT_KEY, String(r));
   }, []);
 
   useEffect(() => {
@@ -121,11 +116,7 @@ export function usePersistedMainLayoutSiderWidths(options: {
       peerLeftWidthPx: leftWidthRef.current,
     });
     setRightWidthPxState(clamped);
-    try {
-      window.localStorage.setItem(STORAGE_RIGHT_KEY, String(clamped));
-    } catch {
-      /* ignore */
-    }
+    writeWindowScopedUiStorage(STORAGE_RIGHT_KEY, String(clamped));
   }, []);
 
   return { leftWidthPx, rightWidthPx, setLeftWidthPx, setRightWidthPx };

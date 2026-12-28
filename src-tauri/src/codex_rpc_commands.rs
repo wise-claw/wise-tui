@@ -544,9 +544,11 @@ fn codex_rpc_thread_config_with_context(
 #[tauri::command]
 pub(crate) async fn execute_codex_rpc(
     app: AppHandle,
+    window: tauri::Window,
     db: tauri::State<'_, WiseDb>,
     mut params: ExecuteCodexRpcParams,
 ) -> Result<(), String> {
+    let owner_window = window.label().to_string();
     let dispatch_started = Instant::now();
     // Preserve this home on later manual continuation, even after the task binding is released.
     if let Some(tab)=params.tab_session_id.as_deref() {
@@ -1093,11 +1095,15 @@ pub(crate) async fn execute_codex_rpc(
                     }
                     // Check for ServerRequestResolved — emit resolved event.
                     if let ServerNotification::ServerRequestResolved { request_id, .. } = &notification {
-                        use tauri::Emitter;
-                        let _ = app_loop.emit("codex-rpc:approval-resolved", json!({
-                            "session_id": &session_id_loop,
-                            "request_id": request_id,
-                        }));
+                        crate::main_window::emit_to_window_or_main_workspaces(
+                            &app_loop,
+                            Some(&owner_window),
+                            "codex-rpc:approval-resolved",
+                            json!({
+                                "session_id": &session_id_loop,
+                                "request_id": request_id,
+                            }),
+                        );
                     }
                     // app-server 每轮都会回放同一份配置警告；同一会话只写入一次。
                     if let Some(notice_key) = host_notice_dedupe_key(&notification) {
@@ -1169,13 +1175,13 @@ pub(crate) async fn execute_codex_rpc(
                     // Handle different server request types.
                     match &request {
                         ServerRequest::McpServerElicitationRequest { request_id, ref params } => {
-                            emit_mcp_elicitation_request(&app_loop, &session_id_loop, *request_id, params);
+                            emit_mcp_elicitation_request(&app_loop, Some(&owner_window), &session_id_loop, *request_id, params);
                         }
                         ServerRequest::DynamicToolCall { request_id, ref params } => {
-                            emit_dynamic_tool_request(&app_loop, &session_id_loop, *request_id, params);
+                            emit_dynamic_tool_request(&app_loop, Some(&owner_window), &session_id_loop, *request_id, params);
                         }
                         _ => {
-                            emit_approval_request(&app_loop, &session_id_loop, &request);
+                            emit_approval_request(&app_loop, Some(&owner_window), &session_id_loop, &request);
                         }
                     }
                 }

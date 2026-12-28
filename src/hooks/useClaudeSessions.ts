@@ -3189,10 +3189,9 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
     };
   }, [buildMemoryKeepSessionIds, companionMemoryLimits.globalBudget, pruneLiveSessionSidecars, setSessions, tabsHydrated]);
 
-  /** 长驻 streaming 子进程：空闲 TTL + 全局活进程上限自动回收（仅主窗口）。 */
+  /** 长驻 streaming 子进程：空闲 TTL + 全局活进程上限自动回收（各主工作区窗口回收各自持有的进程）。 */
   useEffect(() => {
     if (!tabsHydrated) return;
-    if (!isCurrentPrimaryMainWorkspaceWindowSync()) return;
 
     let cancelled = false;
     let timer: number | null = null;

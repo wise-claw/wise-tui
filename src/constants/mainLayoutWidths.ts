@@ -49,17 +49,22 @@ function normalizePersistedLeftSiderWidthPx(width: number): number {
   return width;
 }
 
+import {
+  readWindowScopedUiStorage,
+  writeWindowScopedUiStorage,
+} from "../utils/windowScopedStorage";
+
 export function readPersistedLeftSiderWidthFromStorage(): number {
   if (typeof window === "undefined") {
     return MAIN_LAYOUT_LEFT_SIDER_WIDTH_PX;
   }
   try {
-    const v2Raw = window.localStorage.getItem(MAIN_LAYOUT_LEFT_SIDER_WIDTH_STORAGE_KEY);
+    const v2Raw = readWindowScopedUiStorage(MAIN_LAYOUT_LEFT_SIDER_WIDTH_STORAGE_KEY);
     if (v2Raw != null) {
       const v2 = Number(v2Raw);
       return resolvePersistedLeftSiderWidthPx(Number.isFinite(v2) ? v2 : null);
     }
-    const legacyRaw = window.localStorage.getItem(MAIN_LAYOUT_LEFT_SIDER_WIDTH_STORAGE_KEY_LEGACY);
+    const legacyRaw = readWindowScopedUiStorage(MAIN_LAYOUT_LEFT_SIDER_WIDTH_STORAGE_KEY_LEGACY);
     if (legacyRaw == null) {
       return MAIN_LAYOUT_LEFT_SIDER_WIDTH_PX;
     }
@@ -75,11 +80,7 @@ export function readPersistedLeftSiderWidthFromStorage(): number {
 
 export function writePersistedLeftSiderWidthToStorage(widthPx: number): void {
   if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(MAIN_LAYOUT_LEFT_SIDER_WIDTH_STORAGE_KEY, String(widthPx));
-  } catch {
-    /* ignore */
-  }
+  writeWindowScopedUiStorage(MAIN_LAYOUT_LEFT_SIDER_WIDTH_STORAGE_KEY, String(widthPx));
 }
 
 /** 右栏可拖动宽度范围。 */

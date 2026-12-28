@@ -7,7 +7,7 @@ import {
   normalizeRepositoryPathKey as normalizeRepositoryPathForMatch,
   parseRepositoryMainSessionBindings,
   repositoryPathsMatch,
-  REPOSITORY_MAIN_SESSION_BINDING_STORAGE_KEY,
+  repositoryMainSessionBindingsStorageKey,
   resolveRepositoryForSession,
   resolveBoundMainSessionId,
   resolveMainOwnerAgentNameForRepositoryPath,
@@ -15,6 +15,7 @@ import {
   isProjectMainSessionBindingKey,
   shouldReleasePreviousMainSessionHostOnRebind,
 } from "../utils/repositoryMainSessionBinding";
+import { getCurrentMainWorkspaceWindowLabel } from "../services/mainWindow";
 import {
   isOmcBatchHistoryStubSessionId,
   parseOmcBatchHistoryStubAnchorSessionId,
@@ -81,7 +82,10 @@ export function useAppSessionRouting({
     let cancelled = false;
     void (async () => {
       try {
-        const raw = await getAppSetting(REPOSITORY_MAIN_SESSION_BINDING_STORAGE_KEY);
+        const storageKey = repositoryMainSessionBindingsStorageKey(
+          getCurrentMainWorkspaceWindowLabel(),
+        );
+        const raw = await getAppSetting(storageKey);
         if (cancelled) return;
         const fromDisk = parseRepositoryMainSessionBindings(raw);
         setRepositoryMainSessionBindings((current) => ({ ...fromDisk, ...current }));

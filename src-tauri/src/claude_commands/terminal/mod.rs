@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::{Emitter, Manager};
+use tauri::Manager;
 
 use super::{claude_path_search_prefixes, merge_path_env};
 use frame::{empty_frame, set_palette_is_dark, TerminalFrameDto};
@@ -29,9 +29,15 @@ const TERMINAL_DIM_MIN: u16 = 1;
 const TERMINAL_DIM_MAX: u16 = 1024;
 /// 写入端遇到 Interrupted/WouldBlock 时的最大重试次数。
 const TERMINAL_WRITE_RETRIES: u32 = 5;
-/// 终端事件只推给主窗口。`emit` 是广播：mascot 是另一个 WebView，
-/// 它不渲染终端，却要为每帧整屏 JSON 付出反序列化和 GC 的代价。
-const TERMINAL_EVENT_WINDOW: &str = "main";
+
+fn emit_terminal_event<S: serde::Serialize + Clone>(
+    app: &tauri::AppHandle,
+    owner_window: Option<&str>,
+    event: &str,
+    payload: S,
+) {
+    crate::main_window::emit_to_window_or_main_workspaces(app, owner_window, event, payload);
+}
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -212,6 +218,7 @@ fn replay_output(
 
 struct TerminalSession {
     info: TerminalSessionInfo,
+    owner_window: Option<String>,
     master: Box<dyn portable_pty::MasterPty + Send>,
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     killer: Box<dyn ChildKiller + Send + Sync>,
@@ -287,6 +294,7 @@ impl TerminalManager {
         workspace_id: String,
         terminal_id: String,
         session_key: String,
+        owner_window: Option<String>,
         app: tauri::AppHandle,
         cleanup_script_path: Option<PathBuf>,
     ) {
@@ -339,8 +347,9 @@ impl TerminalManager {
                         cursor = guard.append_output_for_key(&session_key, chunk);
                     }
                 }
-                let _ = app.emit_to(
-                    TERMINAL_EVENT_WINDOW,
+                emit_terminal_event(
+                    &app,
+                    owner_window.as_deref(),
                     "terminal-output",
                     serde_json::json!({
                         "workspaceId": workspace_id,
@@ -391,8 +400,9 @@ impl TerminalManager {
                 .map(|status| status.exit_code())
                 .unwrap_or(0);
 
-            let _ = app.emit_to(
-                TERMINAL_EVENT_WINDOW,
+            emit_terminal_event(
+                &app,
+                owner_window.as_deref(),
                 "terminal-exit",
                 serde_json::json!({
                     "workspaceId": workspace_id,
@@ -425,6 +435,7 @@ impl TerminalManager {
         cwd: String,
         title: Option<String>,
         source: Option<String>,
+        owner_window: Option<String>,
         app: &tauri::AppHandle,
     ) -> Result<(), String> {
         let key = session_key(&workspace_id, &terminal_id);
@@ -499,6 +510,7 @@ impl TerminalManager {
             workspace_clone,
             terminal_clone,
             session_key_clone,
+            owner_window.clone(),
             app_clone,
             None,
         );
@@ -516,8 +528,9 @@ impl TerminalManager {
             pid: 0,
         };
 
-        let _ = app.emit_to(
-            TERMINAL_EVENT_WINDOW,
+        emit_terminal_event(
+            app,
+            owner_window.as_deref(),
             "terminal-created",
             serde_json::json!({
                 "workspaceId": workspace_id,
@@ -536,6 +549,7 @@ impl TerminalManager {
             key,
             TerminalSession {
                 info,
+                owner_window,
                 master,
                 writer,
                 killer,
@@ -633,8 +647,9 @@ impl TerminalManager {
             pid,
         };
 
-        let _ = app.emit_to(
-            TERMINAL_EVENT_WINDOW,
+        emit_terminal_event(
+            app,
+            None,
             "terminal-created",
             serde_json::json!({
                 "workspaceId": workspace_id,
@@ -659,6 +674,7 @@ impl TerminalManager {
             workspace_clone,
             terminal_clone,
             session_key_clone,
+            None,
             app_clone,
             Some(script_cleanup),
         );
@@ -667,6 +683,7 @@ impl TerminalManager {
             key.clone(),
             TerminalSession {
                 info,
+                owner_window: None,
                 master,
                 writer,
                 killer,
@@ -832,6 +849,28 @@ impl TerminalManager {
         count
     }
 
+    /// 辅助主窗口销毁时结束归属该窗口的交互/Agent 终端 PTY，避免孤儿 shell 残留，
+    /// 不影响其它窗口或后台脚本。
+    pub(crate) fn terminate_for_window(&mut self, window_label: &str) -> usize {
+        let keys: Vec<String> = self
+            .sessions
+            .iter()
+            .filter(|(_, s)| {
+                s.owner_window.as_deref() == Some(window_label)
+                    && s.info.source != "background-script"
+            })
+            .map(|(k, _)| k.clone())
+            .collect();
+        let mut count = 0;
+        for key in keys {
+            if let Some(session) = self.sessions.remove(&key) {
+                terminate_terminal_session(session);
+                count += 1;
+            }
+        }
+        count
+    }
+
     fn close_repository_runner(&mut self, workspace_id: &str, cwd: &str) -> Result<(), String> {
         const RUNNER_TERMINAL_ID: &str = "topbar-runner";
         let exact_key = session_key(workspace_id, RUNNER_TERMINAL_ID);
@@ -859,10 +898,22 @@ impl TerminalManager {
     }
 }
 
+pub(crate) fn terminate_terminals_for_window(app: &tauri::AppHandle, window_label: &str) {
+    if !window_label.starts_with(crate::main_window::AUX_MAIN_WINDOW_LABEL_PREFIX) {
+        return;
+    }
+    if let Some(manager) = app.try_state::<Mutex<TerminalManager>>() {
+        if let Ok(mut guard) = manager.lock() {
+            guard.terminate_for_window(window_label);
+        }
+    }
+}
+
 #[tauri::command]
 pub(crate) fn terminal_open(
     manager: tauri::State<std::sync::Mutex<TerminalManager>>,
     app: tauri::AppHandle,
+    window: tauri::Window,
     workspace_id: String,
     terminal_id: String,
     cols: u16,
@@ -879,6 +930,7 @@ pub(crate) fn terminal_open(
         cwd,
         title,
         source,
+        Some(window.label().to_string()),
         &app,
     )
 }
@@ -1166,6 +1218,7 @@ mod tests {
                 cursor: 0,
                 pid: 0,
             },
+            owner_window: Some("main".to_string()),
             master: panic_master_placeholder(),
             writer,
             killer: panic_killer_placeholder(),

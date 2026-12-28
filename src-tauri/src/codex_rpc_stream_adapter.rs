@@ -1856,10 +1856,10 @@ fn assistant_content_line(blocks: Vec<Value>) -> String {
 /// Emit a Tauri event for an approval request so the frontend can show a dialog.
 pub fn emit_approval_request(
     app: &tauri::AppHandle,
+    target_window: Option<&str>,
     session_id: &str,
     request: &ServerRequest,
 ) {
-    use tauri::Emitter;
     let payload = match request {
         ServerRequest::CommandExecutionRequestApproval { request_id, params } => {
             serde_json::json!({
@@ -1907,17 +1907,22 @@ pub fn emit_approval_request(
         }
     };
 
-    let _ = app.emit("codex-rpc:approval-request", payload);
+    crate::main_window::emit_to_window_or_main_workspaces(
+        app,
+        target_window,
+        "codex-rpc:approval-request",
+        payload,
+    );
 }
 
 /// Emit a Tauri event for an MCP elicitation request so the frontend can prompt the user.
 pub fn emit_mcp_elicitation_request(
     app: &tauri::AppHandle,
+    target_window: Option<&str>,
     session_id: &str,
     request_id: u64,
     params: &crate::codex_rpc_types::McpElicitationParams,
 ) {
-    use tauri::Emitter;
     let payload = serde_json::json!({
         "session_id": session_id,
         "request_id": request_id,
@@ -1927,17 +1932,22 @@ pub fn emit_mcp_elicitation_request(
         "message": params.message,
         "requested_schema": params.requested_schema,
     });
-    let _ = app.emit("codex-rpc:mcp-elicitation-request", payload);
+    crate::main_window::emit_to_window_or_main_workspaces(
+        app,
+        target_window,
+        "codex-rpc:mcp-elicitation-request",
+        payload,
+    );
 }
 
 /// Emit a Tauri event for a dynamic tool call server request.
 pub fn emit_dynamic_tool_request(
     app: &tauri::AppHandle,
+    target_window: Option<&str>,
     session_id: &str,
     request_id: u64,
     params: &crate::codex_rpc_types::DynamicToolCallRequestParams,
 ) {
-    use tauri::Emitter;
     let payload = serde_json::json!({
         "session_id": session_id,
         "request_id": request_id,
@@ -1948,7 +1958,12 @@ pub fn emit_dynamic_tool_request(
         "tool": params.tool,
         "arguments": params.arguments,
     });
-    let _ = app.emit("codex-rpc:dynamic-tool-request", payload);
+    crate::main_window::emit_to_window_or_main_workspaces(
+        app,
+        target_window,
+        "codex-rpc:dynamic-tool-request",
+        payload,
+    );
 }
 
 /// Best-effort text extraction from a thread item's raw JSON.

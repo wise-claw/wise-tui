@@ -7,6 +7,7 @@ import { resetOverlayDragCursorOnInteractiveHover } from "../../services/windowC
 import { useCallback, useEffect, type PointerEvent as ReactPointerEvent } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { safeUnlisten } from "../../utils/safeTauriUnlisten";
+import { isWiseWindowFocusedAsync } from "../../utils/isWiseAppFocused";
 import "./NewMainWindowTopbarTrigger.css";
 import { SidebarViewsMenu, type SidebarViewsMenuProps } from "./SidebarViewsMenu";
 
@@ -37,7 +38,12 @@ export function LeftSidebarTopbar({
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let cancelled = false;
-    void listen("global-open-default-config", () => onOpenAuthor("defaults"))
+    void listen("global-open-default-config", () => {
+      void (async () => {
+        if (!(await isWiseWindowFocusedAsync())) return;
+        onOpenAuthor("defaults");
+      })();
+    })
       .then((fn) => { if (cancelled) safeUnlisten(fn); else unlisten = fn; })
       .catch(() => {});
     return () => { cancelled = true; safeUnlisten(unlisten); };

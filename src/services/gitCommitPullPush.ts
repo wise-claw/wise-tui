@@ -97,6 +97,102 @@ export function isGitMergeConflictError(errMsg: string): boolean {
   return GIT_MERGE_CONFLICT_MARKERS.some((marker) => lower.includes(marker));
 }
 
+const MAX_COMPACT_GIT_ERROR_CHARS = 72;
+
+function truncateCompactText(text: string, maxChars = MAX_COMPACT_GIT_ERROR_CHARS): string {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  if (normalized.length <= maxChars) return normalized;
+  return `${normalized.slice(0, maxChars - 1).trimEnd()}…`;
+}
+
+/**
+ * 将冗长的 git push 原始报错精简为适合 Toast 展示的一行短文案。
+ */
+export function formatGitPushError(errMsg: string): string {
+  const cleaned = errMsg
+    .replace(/^(?:(?:推送失败|提交推送失败|工作区提交推送失败)\s*[:：]\s*)+/i, "")
+    .replace(/^(?:push|pull)\s+failed(?:\s+with\s+exit\s+code\s+[\w\s]+)?\s*[:：]?\s*/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!cleaned) return "未知错误";
+
+  const lower = cleaned.toLowerCase();
+
+  // GitHub GH001 超大文件提示（提取文件名与大小）
+  if (
+    lower.includes("gh001")
+    || lower.includes("large files detected")
+    || lower.includes("exceeds github's file size limit")
+  ) {
+    const fileMatch = cleaned.match(/File\s+(\S+)\s+is\s+([\d.]+\s*[KMG]?B)/i);
+    if (fileMatch) {
+      return `文件过大（${fileMatch[1]}，${fileMatch[2]}），建议改用 Git LFS`;
+    }
+    return "存在超大文件，建议改用 Git LFS";
+  }
+
+  if (
+    lower.includes("non-fast-forward")
+    || lower.includes("fetch first")
+    || lower.includes("updates were rejected")
+  ) {
+    return "远端有新提交，请先拉取后重试";
+  }
+
+  if (lower.includes("pre-receive hook declined") || lower.includes("push declined")) {
+    return "远端钩子拒绝了本次推送";
+  }
+
+  if (
+    lower.includes("authentication failed")
+    || lower.includes("permission denied")
+    || lower.includes("could not read username")
+    || lower.includes("repository not found")
+  ) {
+    return "认证失败或无推送权限";
+  }
+
+  if (
+    lower.includes("could not resolve host")
+    || lower.includes("connection refused")
+    || lower.includes("timed out")
+    || lower.includes("failed to connect")
+    || lower.includes("unable to access")
+  ) {
+    return "网络连接异常，请稍后重试";
+  }
+
+  if (lower.includes("[remote rejected]") || lower.includes("[rejected]")) {
+    const reasonMatch = cleaned.match(/\[(?:remote\s+)?rejected\][^(\n]*\(([^)]+)\)/i);
+    if (reasonMatch?.[1]) {
+      return truncateCompactText(`远端拒绝推送（${reasonMatch[1].trim()}）`);
+    }
+    return "远端拒绝推送，请检查分支规则或权限";
+  }
+
+  // 通用兜底：去掉 remote:/error:/fatal:/warning: 前缀和 URL，取核心短句
+  const candidateLines = errMsg
+    .split(/\r?\n/)
+    .map((line) =>
+      line
+        .replace(/^(?:(?:推送失败|提交推送失败)\s*[:：]\s*)+/i, "")
+        .replace(/^(?:push|pull)\s+failed\s*[:：]\s*/i, "")
+        .replace(/^(?:remote:\s*)?(?:warning|error|fatal|hint):\s*/i, "")
+        .replace(/https?:\/\/\S+/gi, "")
+        .replace(/\s+/g, " ")
+        .trim(),
+    )
+    .filter((line) => line && !/^To\s+\S+$/i.test(line) && !/^[0-9a-f]+\.\.[0-9a-f]+/i.test(line));
+
+  const preferredLine =
+    candidateLines.find((line) => !/^See\s+for\s+more\s+information/i.test(line))
+    ?? candidateLines[0]
+    ?? cleaned.replace(/https?:\/\/\S+/gi, "").trim();
+
+  return truncateCompactText(preferredLine || "未知错误");
+}
+
 export async function commitPullPushRepository(
   path: string,
   message: string,

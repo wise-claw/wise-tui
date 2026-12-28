@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { message } from "antd";
 import { listAgents } from "../services/agentRegistry";
 import { pathIsAccessibleDirectory } from "../services/repository";
@@ -63,6 +64,16 @@ export function useFinderRepositoryImport(enabled: boolean, importPath: (path: s
     }, 3000);
     const wake = () => { void poll(); };
     window.addEventListener("focus", wake);
-    return () => { disposed = true; window.clearInterval(timer); window.removeEventListener("focus", wake); };
+    let unlisten: (() => void) | undefined;
+    void listen("finder-import-request", wake).then((off) => {
+      if (disposed) off();
+      else unlisten = off;
+    }).catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+      window.clearInterval(timer);
+      window.removeEventListener("focus", wake);
+    };
   }, [enabled]);
 }

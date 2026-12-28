@@ -10,7 +10,10 @@ import { listen } from "@tauri-apps/api/event";
 import { getAppThemeState } from "../stores/appThemeStore";
 import { collectTauriListeners } from "../utils/safeTauriUnlisten";
 import { clampWebPreviewZoom } from "../utils/webPreviewUrl";
-import { getCurrentMainWorkspaceWindowLabel } from "./mainWindow";
+import {
+  getCurrentMainWorkspaceWindowLabel,
+  isPrimaryMainWorkspaceWindowLabel,
+} from "./mainWindow";
 
 export interface WebPreviewBounds {
   x: number;
@@ -99,17 +102,30 @@ export function isWebPreviewRuntimeAvailable(): boolean {
   );
 }
 
-function labelFor(tabId: string): string {
-  return `web-preview-${tabId}`;
+export function webPreviewLabelFor(
+  tabId: string,
+  windowLabel: string | null | undefined = getCurrentMainWorkspaceWindowLabel(),
+): string {
+  const raw = typeof windowLabel === "string" ? windowLabel.trim() : "";
+  if (!raw || isPrimaryMainWorkspaceWindowLabel(raw)) {
+    return `web-preview-${tabId}`;
+  }
+  const safeWindow = raw.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const candidate = `web-preview-${safeWindow}-${tabId}`;
+  // 后端 validate_label 限制长度 <= 100；超长时截断窗口前缀并保留 tabId 尾部唯一性。
+  if (candidate.length <= 100) return candidate;
+  const maxWinLen = Math.max(1, 100 - "web-preview--".length - tabId.length);
+  return `web-preview-${safeWindow.slice(0, maxWinLen)}-${tabId}`;
 }
 
 function getOrCreateEntry(tabId: string): RuntimeEntry {
   let entry = entries.get(tabId);
   if (!entry) {
+    const windowLabel = getCurrentMainWorkspaceWindowLabel() ?? "main";
     entry = {
       tabId,
-      label: labelFor(tabId),
-      windowLabel: getCurrentMainWorkspaceWindowLabel() ?? "main",
+      label: webPreviewLabelFor(tabId, windowLabel),
+      windowLabel,
       created: false,
       lastUrl: null,
       wantVisible: false,
@@ -619,7 +635,7 @@ export async function automateWebPreview<T = Record<string, unknown>>(
 export async function cancelWebPreviewAutomation(tabId: string): Promise<void> {
   if (!isWebPreviewRuntimeAvailable()) return;
   const entry = entries.get(tabId);
-  const label = entry?.label ?? labelFor(tabId);
+  const label = entry?.label ?? webPreviewLabelFor(tabId);
   await invoke("web_preview_cancel_automation", { label });
 }
 

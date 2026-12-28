@@ -3,6 +3,7 @@ import { Input, Modal, Typography, message } from "antd";
 import type { SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
 import {
   commitPullPushRepository,
+  formatGitPushError,
   gitCommitPullPushNoopMessage,
   gitCommitPullPushSuccessMessage,
   isGitMergeConflictError,
@@ -162,7 +163,7 @@ export function reportGitPushError(errMsg: string): void {
     message.warning("拉取/合并存在冲突，请手动解决后重试");
     return;
   }
-  message.error(`推送失败: ${errMsg}`);
+  message.error(`推送失败：${formatGitPushError(errMsg)}`);
 }
 
 export async function startGitPanelPush(options: {

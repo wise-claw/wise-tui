@@ -60,7 +60,8 @@ export const GitSyncActions = memo(function GitSyncActions({
     : ahead > 0
       ? `推送，领先 ${ahead} 个提交`
       : "推送";
-  const showPushBadge = !compact && !loading.push && (ahead > 0 || needsPublish);
+  const hasPushBadge = !compact && (ahead > 0 || needsPublish);
+  const showPushBadge = hasPushBadge && !loading.push;
 
   return (
     <Space size={compact ? 0 : 1} className="git-header-sync-actions">
@@ -141,12 +142,17 @@ export const GitSyncActions = memo(function GitSyncActions({
             aria-busy={loading.push}
             onMouseDown={(event) => invokeSyncAction(event, "push", loading, onPush)}
           />
-          {showPushBadge ? (
+          {hasPushBadge ? (
             <span
               className={`sync-count ${
                 needsPublish && ahead <= 0 ? "sync-count--publish" : "sync-count--ahead"
-              }`}
-              onMouseDown={(event) => invokeSyncAction(event, "push", loading, onPush)}
+              }${showPushBadge ? "" : " sync-count--placeholder"}`}
+              aria-hidden={!showPushBadge || undefined}
+              onMouseDown={
+                showPushBadge
+                  ? (event) => invokeSyncAction(event, "push", loading, onPush)
+                  : undefined
+              }
             >
               {needsPublish && ahead <= 0 ? "新" : ahead}
             </span>

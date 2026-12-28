@@ -46,4 +46,19 @@ describe("repositoryMainSessionBindingsPersist", () => {
     expect(writes.length).toBeGreaterThanOrEqual(1);
     expect(JSON.parse(writes.at(-1)!)).toEqual({ "/a": "s2", "/b": "s3" });
   });
+
+  test("isolates storage key per main workspace window", async () => {
+    const writtenKeys: string[] = [];
+    setAppSetting.mockImplementation(async (key: string) => {
+      writtenKeys.push(key);
+    });
+
+    await persistRepositoryMainSessionBindings({ "/a": "tab-main" }, "main");
+    await persistRepositoryMainSessionBindings({ "/a": "tab-aux" }, "main-dock-42");
+
+    expect(writtenKeys).toEqual([
+      "wise.repositoryMainSessionBindings.v1",
+      "wise.repositoryMainSessionBindings.v1:main-dock-42",
+    ]);
+  });
 });
