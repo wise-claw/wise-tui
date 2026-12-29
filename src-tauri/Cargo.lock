@@ -6701,7 +6701,7 @@ dependencies = [
 
 [[package]]
 name = "wise"
-version = "2.0.9"
+version = "2.0.10"
 dependencies = [
  "anyhow",
  "async-trait",

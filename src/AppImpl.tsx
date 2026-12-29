@@ -459,15 +459,16 @@ export default function App() {
       }
       return;
     }
-    prevSmallScreenRef.current = false;
-    setSmallScreenMode(false);
-    if (autoCollapsedBySmallScreenRef.current) {
-      autoCollapsedBySmallScreenRef.current = false;
-      setCollapsed(false);
-    }
+    const shouldRestoreSidebar = autoCollapsedBySmallScreenRef.current;
+    autoCollapsedBySmallScreenRef.current = false;
     const snapshot = preSmallScreenWindowSizeRef.current;
     preSmallScreenWindowSizeRef.current = null;
+    prevSmallScreenRef.current = false;
+    setSmallScreenMode(false);
     await exitMainWindowSmallScreenSize(snapshot);
+    if (shouldRestoreSidebar) {
+      setCollapsed(false);
+    }
   }, []);
 
   useEffect(() => {

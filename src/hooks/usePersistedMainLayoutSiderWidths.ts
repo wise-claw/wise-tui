@@ -43,13 +43,16 @@ export function usePersistedMainLayoutSiderWidths(options: {
   leftWidthRef.current = leftWidthPx;
   rightWidthRef.current = rightWidthPx;
 
+  const preferredLeftWidthRef = useRef(leftWidthPx);
+  const preferredRightWidthRef = useRef(rightWidthPx);
+
   const clampBothToViewport = useCallback(() => {
     if (typeof window === "undefined") return;
     const inner = window.innerWidth;
     const lc = leftCollapsedRef.current;
     const rc = rightCollapsedRef.current;
-    let l = leftWidthRef.current;
-    let r = rightWidthRef.current;
+    let l = preferredLeftWidthRef.current;
+    let r = preferredRightWidthRef.current;
     l = clampMainLayoutLeftWidthPx(l, {
       innerWidth: inner,
       leftCollapsed: lc,
@@ -73,19 +76,25 @@ export function usePersistedMainLayoutSiderWidths(options: {
     });
     setLeftWidthPxState((prev) => (prev === l ? prev : l));
     setRightWidthPxState((prev) => (prev === r ? prev : r));
-    writePersistedLeftSiderWidthToStorage(l);
-    writeWindowScopedUiStorage(STORAGE_RIGHT_KEY, String(r));
   }, []);
 
   useEffect(() => {
     const normalized = readPersistedLeftSiderWidthFromStorage();
+    preferredLeftWidthRef.current = normalized;
     setLeftWidthPxState(normalized);
     writePersistedLeftSiderWidthToStorage(normalized);
-  }, []);
+    clampBothToViewport();
+  }, [clampBothToViewport]);
 
   useEffect(() => {
     clampBothToViewport();
   }, [leftCollapsed, rightCollapsed, clampBothToViewport]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.addEventListener("resize", clampBothToViewport);
+    return () => window.removeEventListener("resize", clampBothToViewport);
+  }, [clampBothToViewport]);
 
   const setLeftWidthPx = useCallback((next: number) => {
     if (typeof window === "undefined") return;
@@ -97,6 +106,7 @@ export function usePersistedMainLayoutSiderWidths(options: {
       peerRightWidthPx: rightWidthRef.current,
       peerLeftWidthPx: leftWidthRef.current,
     });
+    preferredLeftWidthRef.current = clamped;
     setLeftWidthPxState(clamped);
     try {
       writePersistedLeftSiderWidthToStorage(clamped);
@@ -115,6 +125,7 @@ export function usePersistedMainLayoutSiderWidths(options: {
       peerRightWidthPx: rightWidthRef.current,
       peerLeftWidthPx: leftWidthRef.current,
     });
+    preferredRightWidthRef.current = clamped;
     setRightWidthPxState(clamped);
     writeWindowScopedUiStorage(STORAGE_RIGHT_KEY, String(clamped));
   }, []);
