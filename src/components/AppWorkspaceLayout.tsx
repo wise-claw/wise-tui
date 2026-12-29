@@ -813,6 +813,8 @@ export interface AppWorkspaceLayoutProps {
   activeRepositoryPath: string | null | undefined;
   dark: boolean;
   collapsed: boolean;
+  /** 窗口处于小屏模式（宽 <= 阈值或经快捷键/新建小屏窗口进入）。 */
+  smallScreenMode?: boolean;
   /** 顶层 ViewMode；Inspector / 主屏分发 / 旧布尔判定都按它派发。 */
   viewMode: ViewMode;
   /** Cockpit 定时自动化 Hub 关闭（返回上一 ViewMode）。 */
@@ -915,6 +917,7 @@ export function AppWorkspaceLayout({
   activeRepositoryPath,
   dark,
   collapsed,
+  smallScreenMode = false,
   viewMode,
   onCloseCockpitAutomationHub,
   onCloseCockpit,
@@ -2057,8 +2060,9 @@ export function AppWorkspaceLayout({
               ) : null}
               <Layout
                 className={`app-main-layout${authorMode ? " app-main-layout--author" : ""}${
-                  workspaceWelcomeFullscreen ? " app-main-layout--welcome-hidden" : ""
-                }`}
+                  smallScreenMode ? " app-main-layout--small-screen" : ""
+                }${workspaceWelcomeFullscreen ? " app-main-layout--welcome-hidden" : ""}`}
+                data-small-screen={smallScreenMode ? "true" : undefined}
                 style={{ minWidth: 0, flex: 1, minHeight: 0, height: "100%" }}
               >
                 <ActivityBar

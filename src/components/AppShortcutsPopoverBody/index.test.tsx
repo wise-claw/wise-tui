@@ -13,6 +13,8 @@ describe("AppShortcutsPopoverBody", () => {
     expect(html).toContain("Ctrl+J");
     expect(html).toContain("⌘K");
     expect(html).toContain("Ctrl+K");
+    expect(html).toContain("⌘⇧9");
+    expect(html).toContain("切换小屏模式");
     expect(html).not.toContain("Ctrl+F");
     expect(html).not.toContain("Ctrl+Shift+F");
   });

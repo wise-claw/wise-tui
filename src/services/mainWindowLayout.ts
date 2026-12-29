@@ -12,6 +12,11 @@ import {
   MAIN_LAYOUT_MULTI_PANE_EXPAND_BUFFER_PX,
   MAIN_LAYOUT_RESIZE_HANDLE_PX,
   MAIN_LAYOUT_RIGHT_SIDER_WIDTH_PX,
+  MAIN_WINDOW_SMALL_SCREEN_DEFAULT_HEIGHT_PX,
+  MAIN_WINDOW_SMALL_SCREEN_DEFAULT_WIDTH_PX,
+  MAIN_WINDOW_SMALL_SCREEN_MIN_HEIGHT_PX,
+  MAIN_WINDOW_SMALL_SCREEN_MIN_WIDTH_PX,
+  MAIN_WINDOW_SMALL_SCREEN_THRESHOLD_PX,
   type PaneCount,
 } from "../constants/mainLayoutWidths";
 
@@ -242,16 +247,81 @@ export async function syncMainWindowMinLogicalSize(options: {
   const clampedToMonitor = clampMinWindowWidthToMonitor(theoreticalMin, monitorWidth);
   // 不要再把 OS 最小宽度抬到当前窗口宽度之上：挂载竞态、侧栏展开等布局状态变化时，
   // 若理论最小宽度大于当前 inner 宽度，setMinSize 会把用户已缩小的窗口重新撑大。
+  // 同时上限钳制到小屏模式最小宽度，确保左栏展开时用户也能拖窄跨过阈值触发自动收起。
   const currentInnerWidth = typeof window !== "undefined" ? window.innerWidth : null;
+  const smallScreenCap = Math.min(clampedToMonitor, MAIN_WINDOW_SMALL_SCREEN_MIN_WIDTH_PX);
   const minWidth =
     currentInnerWidth != null && Number.isFinite(currentInnerWidth) && currentInnerWidth > 0
-      ? Math.min(clampedToMonitor, Math.max(320, currentInnerWidth))
-      : clampedToMonitor;
+      ? Math.min(smallScreenCap, Math.max(320, currentInnerWidth))
+      : smallScreenCap;
   try {
-    await getCurrentWindow().setMinSize(new LogicalSize(minWidth, 480));
+    await getCurrentWindow().setMinSize(
+      new LogicalSize(minWidth, MAIN_WINDOW_SMALL_SCREEN_MIN_HEIGHT_PX),
+    );
   } catch {
     /* 浏览器 dev / 非 Tauri */
   }
+}
+
+/** 进入小屏模式前保存的逻辑窗口内尺寸快照。 */
+export interface MainWindowLogicalSizeSnapshot {
+  width: number;
+  height: number;
+}
+
+/** 快捷键进入小屏模式：缩窄到小屏默认宽度并限制高度上限，返回进入前的逻辑尺寸快照。 */
+export async function enterMainWindowSmallScreenSize(): Promise<MainWindowLogicalSizeSnapshot | null> {
+  try {
+    const win = getCurrentWindow();
+    const [innerSize, scaleFactor] = await Promise.all([win.innerSize(), win.scaleFactor()]);
+    const scale = Number.isFinite(scaleFactor) && scaleFactor > 0 ? scaleFactor : 1;
+    const before: MainWindowLogicalSizeSnapshot = {
+      width: Math.round(innerSize.width / scale),
+      height: Math.round(innerSize.height / scale),
+    };
+    if (await win.isFullscreen()) {
+      try {
+        await win.setFullscreen(false);
+      } catch {
+        await toggleMainWindowFullscreen();
+      }
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 180));
+    }
+    if (await win.isMaximized()) {
+      await win.unmaximize().catch(() => {});
+    }
+    const targetWidth = MAIN_WINDOW_SMALL_SCREEN_DEFAULT_WIDTH_PX;
+    const targetHeight = Math.max(
+      MAIN_WINDOW_SMALL_SCREEN_MIN_HEIGHT_PX,
+      Math.min(before.height, MAIN_WINDOW_SMALL_SCREEN_DEFAULT_HEIGHT_PX),
+    );
+    await setMainWindowLogicalInnerSize(targetWidth, targetHeight, {
+      minLogicalWidth: MAIN_WINDOW_SMALL_SCREEN_MIN_WIDTH_PX,
+    });
+    return before;
+  } catch {
+    return null;
+  }
+}
+
+/** 退出小屏模式：若有大于阈值的进入前快照则恢复，否则回到默认窗口尺寸。 */
+export async function exitMainWindowSmallScreenSize(
+  previousSize?: MainWindowLogicalSizeSnapshot | null,
+): Promise<void> {
+  if (
+    previousSize &&
+    Number.isFinite(previousSize.width) &&
+    Number.isFinite(previousSize.height) &&
+    previousSize.width > MAIN_WINDOW_SMALL_SCREEN_THRESHOLD_PX
+  ) {
+    try {
+      await setMainWindowLogicalInnerSize(previousSize.width, previousSize.height);
+      return;
+    } catch {
+      /* 非 Tauri / 回退默认尺寸 */
+    }
+  }
+  await restoreMainWindowDefaultSize();
 }
 
 /** 主窗口默认逻辑尺寸（与 `src-tauri/tauri.conf.json` main window 保持一致）。 */

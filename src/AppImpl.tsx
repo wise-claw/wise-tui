@@ -156,7 +156,17 @@ import {
 import { bindWorkspaceRequirementExecutionSession } from "./services/workspaceRequirementsStore";
 import { toggleWorkspaceQuickActionsPanel } from "./stores/workspaceQuickActionsPanelStore";
 import { reloadAppWindow } from "./services/window";
-import { restoreMainWindowDefaultSize, toggleMainWindowFullscreen } from "./services/mainWindowLayout";
+import {
+  enterMainWindowSmallScreenSize,
+  exitMainWindowSmallScreenSize,
+  restoreMainWindowDefaultSize,
+  toggleMainWindowFullscreen,
+  type MainWindowLogicalSizeSnapshot,
+} from "./services/mainWindowLayout";
+import {
+  isSmallScreenLogicalWidth,
+  resolveInitialSmallScreenMode,
+} from "./constants/mainLayoutWidths";
 import {
   getCurrentMainWorkspaceWindowLabel,
   isPrimaryMainWorkspaceWindowLabel,
@@ -415,7 +425,81 @@ export default function App() {
   const [repositorySplitTemplate, setRepositorySplitTemplate] = useState("");
   const [projectSplitTemplate, setProjectSplitTemplate] = useState("");
   const { dark } = useAppTheme();
-  const [collapsed, setCollapsed] = useState(false);
+  const [smallScreenMode, setSmallScreenMode] = useState(() =>
+    typeof window !== "undefined"
+      ? resolveInitialSmallScreenMode({
+          innerWidth: window.innerWidth,
+          search: window.location.search,
+        })
+      : false,
+  );
+  const [collapsed, setCollapsed] = useState(() => smallScreenMode);
+  const collapsedRef = useRef(collapsed);
+  collapsedRef.current = collapsed;
+  const autoCollapsedBySmallScreenRef = useRef(smallScreenMode);
+  const prevSmallScreenRef = useRef(smallScreenMode);
+  const preSmallScreenWindowSizeRef = useRef<MainWindowLogicalSizeSnapshot | null>(null);
+
+  const toggleLeftSidebarManually = useCallback(() => {
+    autoCollapsedBySmallScreenRef.current = false;
+    setCollapsed((prev) => !prev);
+  }, []);
+
+  const handleToggleSmallScreenMode = useCallback(async () => {
+    if (!prevSmallScreenRef.current) {
+      prevSmallScreenRef.current = true;
+      setSmallScreenMode(true);
+      if (!collapsedRef.current) {
+        autoCollapsedBySmallScreenRef.current = true;
+        setCollapsed(true);
+      }
+      const snapshot = await enterMainWindowSmallScreenSize();
+      if (snapshot) {
+        preSmallScreenWindowSizeRef.current = snapshot;
+      }
+      return;
+    }
+    prevSmallScreenRef.current = false;
+    setSmallScreenMode(false);
+    if (autoCollapsedBySmallScreenRef.current) {
+      autoCollapsedBySmallScreenRef.current = false;
+      setCollapsed(false);
+    }
+    const snapshot = preSmallScreenWindowSizeRef.current;
+    preSmallScreenWindowSizeRef.current = null;
+    await exitMainWindowSmallScreenSize(snapshot);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has("smallScreen")) return;
+    params.delete("smallScreen");
+    const next = params.toString();
+    const newUrl = `${window.location.pathname}${next ? `?${next}` : ""}${window.location.hash}`;
+    window.history.replaceState(null, "", newUrl);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleResize = () => {
+      const nextSmall = isSmallScreenLogicalWidth(window.innerWidth);
+      if (nextSmall === prevSmallScreenRef.current) return;
+      prevSmallScreenRef.current = nextSmall;
+      setSmallScreenMode(nextSmall);
+      if (nextSmall) {
+        if (!collapsedRef.current) {
+          autoCollapsedBySmallScreenRef.current = true;
+          setCollapsed(true);
+        }
+      } else if (autoCollapsedBySmallScreenRef.current) {
+        autoCollapsedBySmallScreenRef.current = false;
+        setCollapsed(false);
+      }
+    };
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
   const {
     mounted: terminalPanelMounted,
     collapsed: terminalCollapsed,
@@ -3175,7 +3259,7 @@ export default function App() {
       ) {
         e.preventDefault();
         if (!e.repeat) {
-          setCollapsed((c) => !c);
+          toggleLeftSidebarManually();
         }
         return;
       }
@@ -3302,6 +3386,21 @@ export default function App() {
         });
         return;
       }
+      // ⌘⇧9 / Ctrl+Shift+9：切换小屏模式
+      if (
+        mod &&
+        e.shiftKey &&
+        !e.altKey &&
+        (e.code === "Digit9" || e.key === "9" || e.key === "(")
+      ) {
+        const target = e.target;
+        if (target instanceof Element && target.closest(".screenshot-editor")) return;
+        e.preventDefault();
+        if (!e.repeat) {
+          void handleToggleSmallScreenMode();
+        }
+        return;
+      }
       // ⌘⇧0 / Ctrl+Shift+0：快速恢复主窗口到原始默认尺寸（1200×800）并居中
       if (
         mod &&
@@ -3326,7 +3425,7 @@ export default function App() {
     }
     window.addEventListener("keydown", handleGlobalKey, { capture: true });
     return () => window.removeEventListener("keydown", handleGlobalKey, { capture: true });
-  }, [handleToggleTerminal]);
+  }, [handleToggleSmallScreenMode, handleToggleTerminal, toggleLeftSidebarManually]);
 
   /** ⌘Enter / Ctrl+Enter：来回切换窗口全屏。
    * 捕获阶段拦截：会话输入框是 Tiptap contentEditable，Semi 会把无 Shift 的 Enter
@@ -3582,11 +3681,11 @@ export default function App() {
 
   const handleActivityBarSelectChat = useCallback(() => {
     if (viewMode.isChat) {
-      setCollapsed((prev) => !prev);
+      toggleLeftSidebarManually();
       return;
     }
     viewMode.enter({ kind: "chat" });
-  }, [viewMode]);
+  }, [toggleLeftSidebarManually, viewMode]);
 
   const handleOpenBotInStudio = useCallback(
     (botId?: string) => {
@@ -3734,8 +3833,8 @@ export default function App() {
   }, []);
 
   const handleToggleSidebar = useCallback(() => {
-    setCollapsed((c) => !c);
-  }, []);
+    toggleLeftSidebarManually();
+  }, [toggleLeftSidebarManually]);
 
   const handleOpenTaskDetail = useCallback((taskId: string) => {
     setMonitorDrawerTarget({ type: "task", taskId });
@@ -4038,6 +4137,7 @@ export default function App() {
     <LazyAppWorkspaceLayout
       dark={dark}
       collapsed={collapsed}
+      smallScreenMode={smallScreenMode}
       viewMode={viewMode.view}
       onCloseCockpitAutomationHub={viewMode.back}
       onCloseCockpit={exitCockpit}

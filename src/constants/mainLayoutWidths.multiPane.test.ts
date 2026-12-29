@@ -6,6 +6,7 @@ import {
   computeMultiPaneTargetWindowWidth,
   computePaneSwitchWindowWidth,
   computeRestoreMultiPaneLogicalWidth,
+  isSmallScreenLogicalWidth,
   MAIN_LAYOUT_CENTER_MIN_WIDTH_WHILE_RESIZE_PX,
   MAIN_LAYOUT_LEFT_SIDER_WIDTH_PX,
   MAIN_LAYOUT_MONITOR_WIDTH_MARGIN_PX,
@@ -13,7 +14,9 @@ import {
   MAIN_LAYOUT_MULTI_PANE_UNIT_PX,
   MAIN_LAYOUT_RESIZE_HANDLE_PX,
   MAIN_LAYOUT_RIGHT_SIDER_WIDTH_PX,
+  MAIN_WINDOW_SMALL_SCREEN_THRESHOLD_PX,
   previousPaneCountInCycle,
+  resolveInitialSmallScreenMode,
 } from "./mainLayoutWidths";
 
 describe("computePaneSwitchWindowWidth", () => {
@@ -236,5 +239,24 @@ describe("computeRestoreMultiPaneLogicalWidth (monitor clamp)", () => {
   test("monitor 为 null 时与不传行为一致", () => {
     expect(computeRestoreMultiPaneLogicalWidth(4, 900, undefined, null))
       .toBe(computeRestoreMultiPaneLogicalWidth(4, 900));
+  });
+});
+
+describe("small screen mode helpers", () => {
+  test("isSmallScreenLogicalWidth matches threshold boundary", () => {
+    expect(isSmallScreenLogicalWidth(MAIN_WINDOW_SMALL_SCREEN_THRESHOLD_PX)).toBe(true);
+    expect(isSmallScreenLogicalWidth(780)).toBe(true);
+    expect(isSmallScreenLogicalWidth(MAIN_WINDOW_SMALL_SCREEN_THRESHOLD_PX + 1)).toBe(false);
+    expect(isSmallScreenLogicalWidth(0)).toBe(false);
+    expect(isSmallScreenLogicalWidth(-100)).toBe(false);
+    expect(isSmallScreenLogicalWidth(Number.NaN)).toBe(false);
+  });
+
+  test("resolveInitialSmallScreenMode respects query param and innerWidth", () => {
+    expect(resolveInitialSmallScreenMode({ innerWidth: 1200, search: "" })).toBe(false);
+    expect(resolveInitialSmallScreenMode({ innerWidth: 900, search: "" })).toBe(true);
+    expect(resolveInitialSmallScreenMode({ innerWidth: 1200, search: "?smallScreen=1" })).toBe(true);
+    expect(resolveInitialSmallScreenMode({ innerWidth: 1200, search: "?dockRepoId=5&smallScreen=1" })).toBe(true);
+    expect(resolveInitialSmallScreenMode({ innerWidth: 1200, search: "?smallScreen=0" })).toBe(false);
   });
 });

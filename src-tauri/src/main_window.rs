@@ -888,6 +888,32 @@ fn next_aux_main_window_label(now_millis: u128) -> String {
     format!("{AUX_MAIN_WINDOW_LABEL_PREFIX}-{now_millis}-{seq}")
 }
 
+pub const SMALL_SCREEN_WIDTH_THRESHOLD_PX: f64 = 900.0;
+const NEW_WINDOW_MIN_LOGICAL_WIDTH: f64 = 420.0;
+const NEW_WINDOW_MIN_LOGICAL_HEIGHT: f64 = 420.0;
+
+fn clamp_inherited_window_size(width: f64, height: f64) -> (f64, f64) {
+    (
+        width.clamp(NEW_WINDOW_MIN_LOGICAL_WIDTH, 2400.0),
+        height.clamp(NEW_WINDOW_MIN_LOGICAL_HEIGHT, 1600.0),
+    )
+}
+
+fn build_aux_main_window_route(repository_id: Option<i64>, small_screen: bool) -> String {
+    let mut query_parts = Vec::new();
+    if let Some(repo_id) = repository_id {
+        query_parts.push(format!("dockRepoId={repo_id}"));
+    }
+    if small_screen {
+        query_parts.push(String::from("smallScreen=1"));
+    }
+    if query_parts.is_empty() {
+        String::from("index.html")
+    } else {
+        format!("index.html?{}", query_parts.join("&"))
+    }
+}
+
 /// 新开主工作区窗口默认继承参考窗口的逻辑尺寸与轻微错位（+28, +28），
 /// 避免新窗口叠在原窗口正上方不易察觉或尺寸骤缩。
 fn resolve_new_window_geometry(app: &AppHandle) -> ((f64, f64), Option<(f64, f64)>) {
@@ -902,11 +928,7 @@ fn resolve_new_window_geometry(app: &AppHandle) -> ((f64, f64), Option<(f64, f64
     let size = anchor
         .inner_size()
         .ok()
-        .map(|s| {
-            let w = (s.width as f64 / scale).clamp(960.0, 2400.0);
-            let h = (s.height as f64 / scale).clamp(640.0, 1600.0);
-            (w, h)
-        })
+        .map(|s| clamp_inherited_window_size(s.width as f64 / scale, s.height as f64 / scale))
         .unwrap_or((DEFAULT_W, DEFAULT_H));
 
     let position = anchor.outer_position().ok().map(|pos| {
@@ -943,16 +965,14 @@ pub fn open_main_workspace_window(
         .map_err(|e| e.to_string())?
         .as_millis();
     let label = next_aux_main_window_label(now_millis);
-    let mut route = String::from("index.html");
-    if let Some(repo_id) = repository_id {
-        route.push_str(&format!("?dockRepoId={repo_id}"));
-    }
-
     let title = initial_window_title(app, repository_id);
     let ((width, height), cascade_pos) = resolve_new_window_geometry(app);
+    let small_screen = width <= SMALL_SCREEN_WIDTH_THRESHOLD_PX;
+    let route = build_aux_main_window_route(repository_id, small_screen);
     let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(route.into()))
         .title(title)
         .inner_size(width, height)
+        .min_inner_size(NEW_WINDOW_MIN_LOGICAL_WIDTH, NEW_WINDOW_MIN_LOGICAL_HEIGHT)
         // 与主窗口 tauri.conf.json 的 `dragDropEnabled:false` 对齐：禁用 Tauri 原生拖拽拦截，
         // 否则辅助窗口内 webview 的 HTML5 dragover/drop 事件会被抑制，文件树/系统文件拖到会话输入框均无法放入。
         .disable_drag_drop_handler();
@@ -1349,5 +1369,29 @@ mod tests {
         assert!(!is_same_drag_session(None, 42, Some(7)));
         assert!(has_origin_moved((100.0, 200.0), (100.6, 200.0), 0.5));
         assert!(!has_origin_moved((100.0, 200.0), (100.2, 200.1), 0.5));
+    }
+
+    #[test]
+    fn clamp_inherited_window_size_preserves_small_screen_dimensions() {
+        assert_eq!(clamp_inherited_window_size(600.0, 520.0), (600.0, 520.0));
+        assert_eq!(clamp_inherited_window_size(320.0, 300.0), (420.0, 420.0));
+        assert_eq!(clamp_inherited_window_size(3000.0, 2000.0), (2400.0, 1600.0));
+    }
+
+    #[test]
+    fn build_aux_main_window_route_formats_all_combinations() {
+        assert_eq!(build_aux_main_window_route(None, false), "index.html");
+        assert_eq!(
+            build_aux_main_window_route(Some(42), false),
+            "index.html?dockRepoId=42"
+        );
+        assert_eq!(
+            build_aux_main_window_route(None, true),
+            "index.html?smallScreen=1"
+        );
+        assert_eq!(
+            build_aux_main_window_route(Some(42), true),
+            "index.html?dockRepoId=42&smallScreen=1"
+        );
     }
 }

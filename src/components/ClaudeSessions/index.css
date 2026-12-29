@@ -13280,3 +13280,56 @@ button.app-message-part-header:disabled:hover {
   padding-top: 0;
   border-top: none;
 }
+
+/* ── Small-screen mode: topbar layout polish ── */
+.app-main-layout--small-screen .app-chat-topbar {
+  padding-inline: 10px;
+  gap: 6px;
+}
+
+.app-main-layout--small-screen .app-chat-topbar-left--collapsed,
+.app-main-layout--small-screen .app-chat-topbar-leading--collapsed .app-chat-topbar-left {
+  margin-left: 36px;
+  max-width: calc(100% - 36px);
+}
+
+.app-main-layout--small-screen .app-chat-topbar-left--collapsed.app-chat-topbar-left--file-tree-rail,
+.app-main-layout--small-screen .app-chat-topbar-leading--collapsed .app-chat-topbar-left--file-tree-rail {
+  margin-left: 0;
+  max-width: 100%;
+}
+
+.app-main-layout--small-screen .app-chat-topbar-leading-cluster {
+  gap: 4px;
+}
+
+.app-main-layout--small-screen .app-chat-topbar-right > * + * {
+  margin-left: 1px;
+}
+
+.app-main-layout--small-screen .app-chat-topbar-right > .app-topbar-divider {
+  margin-inline: 2px;
+}
+
+.app-main-layout--small-screen .app-topbar-pane-context .app-claude-pane-repository-dropdown {
+  flex: 0 0 auto;
+  max-width: 220px;
+  padding: 0 6px;
+}
+
+.app-main-layout--small-screen .app-topbar-pane-context .app-chat-topbar-git-stats {
+  padding: 0 5px;
+  gap: 2px;
+}
+
+.app-main-layout--small-screen .app-topbar-pane-context .app-chat-topbar-git-stats__branch {
+  max-width: 72px;
+  padding-right: 4px;
+  margin-right: 2px;
+}
+
+.app-main-layout--small-screen .app-topbar-pane-context .app-claude-pane-session-picker {
+  flex: 1 2.5 auto;
+  min-width: 48px;
+  max-width: 140px;
+}

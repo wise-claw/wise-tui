@@ -360,3 +360,27 @@
   border-top: 1px solid var(--ant-color-split, #e8e8e8);
   color: var(--ant-color-text-secondary, #667085);
 }
+
+/* ── Small-screen mode: icon-only model picker ── */
+.app-main-layout--small-screen .app-composer-model-picker {
+  max-width: none;
+}
+
+.app-main-layout--small-screen .app-composer-model-picker-bar-label,
+.app-main-layout--small-screen .app-composer-model-picker__chevron {
+  display: none;
+}
+
+.app-main-layout--small-screen
+  .app-composer-model-picker
+  .app-composer-model-picker__select {
+  width: 24px;
+  height: 24px;
+  max-width: 24px;
+  margin-inline: 0;
+  gap: 0;
+  padding: 0;
+  justify-content: center;
+  border-color: transparent;
+  border-radius: var(--wise-chip-radius);
+}

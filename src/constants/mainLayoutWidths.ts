@@ -400,3 +400,44 @@ export function computeMinLogicalInnerWidthForDualPaneLayout(options: {
 }): number {
   return computeMinLogicalInnerWidthForMultiPaneLayout(2, options);
 }
+
+// ── Small-screen mode ──
+
+/** 主窗口逻辑宽度 <= 该阈值时自动收起左栏并进入小屏模式。 */
+export const MAIN_WINDOW_SMALL_SCREEN_THRESHOLD_PX = 900;
+
+/** OS 允许主窗口缩窄到的最小逻辑宽度（需小于小屏阈值，保证左栏展开时也能拖窄进入小屏）。 */
+export const MAIN_WINDOW_SMALL_SCREEN_MIN_WIDTH_PX = 420;
+
+/** OS 允许主窗口缩窄到的最小逻辑高度。 */
+export const MAIN_WINDOW_SMALL_SCREEN_MIN_HEIGHT_PX = 420;
+
+/** 快捷键进入小屏模式时的目标逻辑宽度。 */
+export const MAIN_WINDOW_SMALL_SCREEN_DEFAULT_WIDTH_PX = 660;
+
+/** 快捷键进入小屏模式时的默认逻辑高度上限。 */
+export const MAIN_WINDOW_SMALL_SCREEN_DEFAULT_HEIGHT_PX = 520;
+
+/** 判断逻辑内宽是否处于小屏模式阈值内。 */
+export function isSmallScreenLogicalWidth(widthPx: number): boolean {
+  return (
+    Number.isFinite(widthPx) &&
+    widthPx > 0 &&
+    widthPx <= MAIN_WINDOW_SMALL_SCREEN_THRESHOLD_PX
+  );
+}
+
+/** 窗口启动时根据 URL 查询参数与初始内宽判断是否以小屏模式初始化。 */
+export function resolveInitialSmallScreenMode(input: {
+  innerWidth: number;
+  search: string;
+}): boolean {
+  try {
+    if (new URLSearchParams(input.search).get("smallScreen") === "1") {
+      return true;
+    }
+  } catch {
+    /* ignore malformed search */
+  }
+  return isSmallScreenLogicalWidth(input.innerWidth);
+}

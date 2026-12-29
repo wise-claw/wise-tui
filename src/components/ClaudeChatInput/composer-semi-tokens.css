@@ -1315,6 +1315,7 @@
 }
 
 .app-composer-runtime-settings-btn__engine-label {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1649,4 +1650,62 @@
 .app-claude-composer[data-footer-labels-compact="wrap"] .app-claude-semi-footer-toolbar-right {
   flex-wrap: wrap;
   row-gap: 4px;
+}
+
+/* ── Small-screen mode: icon-only engine & reasoning controls, compact footer spacing ── */
+.app-main-layout--small-screen .app-composer-runtime-settings-btn__engine-label,
+.app-main-layout--small-screen .app-composer-runtime-settings-btn__proxy-badge,
+.app-main-layout--small-screen .app-composer-runtime-settings-btn__chevron,
+.app-main-layout--small-screen .app-composer-reasoning-tag .app-codex-permission-mode-pill__label {
+  display: none;
+}
+
+.app-main-layout--small-screen
+  .app-composer-runtime-settings-btn.app-composer-runtime-settings-btn--with-engine {
+  width: 24px;
+  height: 24px;
+  max-width: 24px;
+  margin-inline: 0;
+  gap: 0;
+  padding: 0;
+  justify-content: center;
+  border-color: transparent;
+}
+
+.app-main-layout--small-screen
+  .app-composer-runtime-settings-btn.app-composer-runtime-settings-btn--with-engine:not(:hover) {
+  background: transparent;
+}
+
+.app-main-layout--small-screen
+  button.app-codex-permission-mode-pill.app-composer-reasoning-tag {
+  width: 24px;
+  height: 24px;
+  max-width: 24px;
+  margin-inline: 0;
+  gap: 0;
+  padding: 0;
+  justify-content: center;
+  border-color: transparent;
+  border-radius: var(--wise-chip-radius);
+}
+
+.app-main-layout--small-screen .app-composer-model-reasoning-group,
+.app-main-layout--small-screen .app-composer-model-reasoning-group:hover {
+  background: transparent;
+  border-color: transparent;
+}
+
+.app-main-layout--small-screen .app-composer-reasoning-tag .app-composer-reasoning-tag__icon {
+  display: inline-flex;
+}
+
+.app-main-layout--small-screen .app-claude-composer .semi-aiChatInput-footer {
+  column-gap: 6px;
+}
+
+.app-main-layout--small-screen .app-claude-composer .app-claude-semi-footer-toolbar-left,
+.app-main-layout--small-screen .app-claude-composer .app-claude-semi-footer-toolbar-right {
+  gap: 3px;
+  column-gap: 3px;
 }
