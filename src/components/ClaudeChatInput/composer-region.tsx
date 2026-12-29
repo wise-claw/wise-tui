@@ -219,7 +219,6 @@ import { inferPendingQueueTargetFromPrompt } from "../../utils/pendingQueueExecu
 import { SESSION_EXECUTION_ENGINE_LABELS } from "../../constants/sessionExecutionEngine";
 import { parseExecutionEnvironmentDispatch } from "../../utils/executionEnvironmentDispatch";
 import { isOmcMonitorDispatchMentionName } from "../../utils/omcMonitorEmployeeSession";
-import { captureScreenshot, screenshotResultToImagePart } from "../../services/screenshot";
 import {
   noteComposerScreenshotFocus,
   registerGlobalAtMentionShortcutRecipient,
@@ -3463,25 +3462,6 @@ function ComposerInner({
     });
   }, [session.id]);
 
-  const handleScreenshot = useCallback(async () => {
-    const result = await captureScreenshot();
-    if (!result) return;
-    const part = screenshotResultToImagePart(result);
-    // 必须走 ref：await screencapture 期间 draftBucketKey/setImages 可能已换新
-    setImagesRef.current((prev) => [...prev, part]);
-    // screencapture 结束后系统焦点在别处：先聚焦当前输入面，再在下一帧聚焦编辑器（WKWebView 上更稳）
-    try {
-      await wiseFocusActiveComposerSurface();
-    } catch {
-      /* 浏览器 dev / 非 Tauri */
-    }
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        aiChatRef.current?.focusEditor?.("end");
-      });
-    });
-  }, []);
-
   useLayoutEffect(() => {
     if (!hudChrome) return;
     onHudOverlayChange?.(Boolean(triggerMode) || hudRepoSelect.overlayWanted);
@@ -3570,7 +3550,6 @@ function ComposerInner({
     }
     const hasLeftIcons =
       composerFooterChrome.showComposerFooterAttachButton ||
-      composerFooterChrome.showComposerFooterScreenshotButton ||
       (composerFooterChrome.showComposerFooterVoiceButton && speechDictation.supported);
     return (
       <div
@@ -3593,22 +3572,6 @@ function ComposerInner({
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <line x1="12" y1="5" x2="12" y2="19" />
                   <line x1="5" y1="12" x2="19" y2="12" />
-                </svg>
-              </Button>
-            ) : null}
-            {composerFooterChrome.showComposerFooterScreenshotButton ? (
-              <Button
-                type="text"
-                size="small"
-                className="app-claude-composer-screenshot-btn"
-                onClick={handleScreenshot}
-                title="截屏并标注（F3）：智能框选、画框、箭头、滚动截屏"
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <rect x="2" y="3" width="20" height="14" rx="2" />
-                  <circle cx="12" cy="10" r="3" />
-                  <path d="M7 21h10" />
-                  <path d="M12 17v4" />
                 </svg>
               </Button>
             ) : null}
@@ -3778,7 +3741,6 @@ function ComposerInner({
     composerFooterChrome,
     showActionStopButton,
     handleFileAttach,
-    handleScreenshot,
     hudChrome,
     isAntigravityEngine,
     isClaudeEngine,

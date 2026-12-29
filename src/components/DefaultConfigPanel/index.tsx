@@ -236,11 +236,6 @@ export function DefaultConfigPanel() {
         checked: composerFooterChrome.showComposerFooterAttachButton,
       },
       {
-        label: "截屏",
-        value: "screenshot",
-        checked: composerFooterChrome.showComposerFooterScreenshotButton,
-      },
-      {
         label: "语音",
         value: "voice",
         checked: composerFooterChrome.showComposerFooterVoiceButton,
@@ -382,9 +377,6 @@ export function DefaultConfigPanel() {
     switch (value) {
       case "attach":
         void composerFooterChrome.saveAttachButton(checked);
-        break;
-      case "screenshot":
-        void composerFooterChrome.saveScreenshotButton(checked);
         break;
       case "voice":
         void composerFooterChrome.saveVoiceButton(checked);
