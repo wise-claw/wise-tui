@@ -68,6 +68,7 @@ export const GitSyncActions = memo(function GitSyncActions({
       <HoverHint title="获取远程" placement="top">
         <span className="git-sync-count-btn-wrap">
           <Button
+            key={loading.fetch ? "fetch-busy" : "fetch-idle"}
             type="text"
             size="small"
             className={`git-sync-count-btn${loading.fetch ? " git-sync-count-btn--busy" : ""}`}
@@ -90,6 +91,7 @@ export const GitSyncActions = memo(function GitSyncActions({
       >
         <span className="git-sync-count-btn-wrap">
           <Button
+            key={loading.pull ? "pull-busy" : "pull-idle"}
             type="text"
             size="small"
             className={`git-sync-count-btn${loading.pull ? " git-sync-count-btn--busy" : ""}`}
@@ -132,6 +134,7 @@ export const GitSyncActions = memo(function GitSyncActions({
       <HoverHint title={`${pushTitle}（${GIT_PUSH_SHORTCUT_LABEL}）`} placement="top">
         <span className="git-sync-count-btn-wrap">
           <Button
+            key={loading.push ? "push-busy" : "push-idle"}
             type="text"
             size="small"
             className={`git-sync-count-btn${loading.push ? " git-sync-count-btn--busy" : ""}${
@@ -144,6 +147,7 @@ export const GitSyncActions = memo(function GitSyncActions({
           />
           {hasPushBadge ? (
             <span
+              key={showPushBadge ? "push-badge-show" : "push-badge-hide"}
               className={`sync-count ${
                 needsPublish && ahead <= 0 ? "sync-count--publish" : "sync-count--ahead"
               }${showPushBadge ? "" : " sync-count--placeholder"}`}

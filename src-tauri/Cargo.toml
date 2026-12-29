@@ -1,6 +1,6 @@
 [package]
 name = "wise"
-version = "2.0.10"
+version = "2.0.11"
 description = "Wise desktop orchestration client"
 authors = ["Wise contributors"]
 license = "Apache-2.0"

@@ -392,6 +392,7 @@
   gap: 3px;
   flex-shrink: 0;
   line-height: 0;
+  isolation: isolate;
 }
 
 .git-sync-count-btn-wrap > .sync-count--ahead {
@@ -1272,7 +1273,7 @@
 }
 
 .git-sync-count-btn--busy {
-  opacity: 0.72;
+  color: var(--ant-color-text-tertiary);
   cursor: wait !important;
 }
 
@@ -1364,6 +1365,8 @@
 /* 运行中隐藏角标但保留占位，避免按钮宽度收缩后图标右移与旧角标位置重叠。 */
 .git-sync-count-btn-wrap .sync-count.sync-count--placeholder {
   visibility: hidden;
+  opacity: 0;
+  color: transparent;
   pointer-events: none;
 }
 
