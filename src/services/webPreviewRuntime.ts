@@ -29,6 +29,20 @@ export type WebPreviewRuntimeEvent =
   | { type: "new-window"; url: string }
   | { type: "close-tab" }
   | {
+      type: "load-error";
+      url: string;
+      domain: string;
+      code: number;
+      message: string;
+    }
+  | {
+      type: "process-terminated";
+      url: string;
+      recovered: boolean;
+      crashCount: number;
+      error?: string | null;
+    }
+  | {
       type: "automation";
       active: boolean;
       action: string;
@@ -213,6 +227,40 @@ async function startGlobalListeners(): Promise<void> {
       const p = e.payload;
       if (typeof p?.label !== "string") return;
       dispatch(p.label, { type: "close-tab" });
+    }),
+    listen<{
+      label?: string;
+      url?: string;
+      domain?: string;
+      code?: number;
+      message?: string;
+    }>("web-preview://load-error", (e) => {
+      const p = e.payload;
+      if (typeof p?.label !== "string") return;
+      dispatch(p.label, {
+        type: "load-error",
+        url: typeof p.url === "string" ? p.url : "",
+        domain: typeof p.domain === "string" ? p.domain : "",
+        code: typeof p.code === "number" ? p.code : 0,
+        message: typeof p.message === "string" ? p.message : "页面加载失败",
+      });
+    }),
+    listen<{
+      label?: string;
+      url?: string;
+      recovered?: boolean;
+      crashCount?: number;
+      error?: string | null;
+    }>("web-preview://process-terminated", (e) => {
+      const p = e.payload;
+      if (typeof p?.label !== "string") return;
+      dispatch(p.label, {
+        type: "process-terminated",
+        url: typeof p.url === "string" ? p.url : "",
+        recovered: p.recovered === true,
+        crashCount: typeof p.crashCount === "number" ? p.crashCount : 0,
+        error: typeof p.error === "string" ? p.error : null,
+      });
     }),
     listen<{
       label?: string;

@@ -44,6 +44,7 @@ import { WorkspaceSettingsDropdown } from "./WorkspaceSettingsDropdown";
 import { RepositoryWorkspaceSessionTree } from "./RepositoryWorkspaceSessionTree";
 import { projectRepositoryListPropsEqual } from "./projectRepositoryListPropsEqual";
 import { MultiRepoWorkspaceRows } from "./MultiRepoWorkspaceRows";
+import { useSyncWorkspaceGitDirtyPaths } from "../../stores/workspaceGitDirtyStore";
 import {
   openCreateMultiRepoWorkspaceModal,
   setActiveMultiRepoWorkspaceId,
@@ -271,6 +272,11 @@ function ProjectRepositoryListInner({
     () => filterVisibleWorkspaceRepositories(flatRepositories, hiddenWorkspaceRepositoryIds),
     [flatRepositories, hiddenWorkspaceRepositoryIds],
   );
+  const dirtyCheckPaths = useMemo(
+    () => (sectionCollapsed ? [] : visibleRepositories.map((repo) => repo.path)),
+    [sectionCollapsed, visibleRepositories],
+  );
+  useSyncWorkspaceGitDirtyPaths(dirtyCheckPaths);
   const { visible: showRepositoryNumbers } = useWorkspaceRepositoryNumbers();
   const workspaceRowReorderEnabled =
     Boolean(onReorderWorkspaceRepositories) && visibleRepositories.length > 1;

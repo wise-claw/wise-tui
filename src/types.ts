@@ -530,6 +530,15 @@ export interface GitStatusSummaryResponse {
   upstream: string | null;
 }
 
+/** 左侧工作区列表批量变更检测结果（仅使用 libgit2 statuses，不含 diff 行数）。 */
+export interface GitWorkspaceDirtyStatus {
+  path: string;
+  isGitRepo: boolean;
+  changedCount: number;
+  stagedCount: number;
+  unstagedCount: number;
+}
+
 export interface GitLogEntry {
   sha: string;
   summary: string;

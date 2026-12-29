@@ -204,6 +204,14 @@
   text-overflow: ellipsis;
 }
 
+.multi-repo-ws-member-chip__dirty-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--ant-color-warning, #f59e0b);
+}
+
 .multi-repo-ws-member-chip__remove {
   display: inline-flex;
   align-items: center;

@@ -44,6 +44,134 @@ fn strip_data_url_prefix(raw: &str) -> &str {
     }
 }
 
+/// Decoded screenshot frame shared across Vision OCR, SF Symbols matching,
+/// control-geometry refinement, and perceptual visual diff (`dhash64`) so
+/// base64 decoding, SHA-256 hashing, and grayscale conversion each happen at most once.
+pub(super) struct FrameBuffer {
+    pub(super) bytes: std::sync::Arc<Vec<u8>>,
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) sha256: [u8; 32],
+    #[cfg(target_os = "macos")]
+    gray: std::sync::OnceLock<Option<std::sync::Arc<Vec<u8>>>>,
+    #[cfg(target_os = "macos")]
+    dhash: std::sync::OnceLock<Option<u64>>,
+}
+
+impl FrameBuffer {
+    pub(super) fn from_base64(
+        image_base64: &str,
+        width: u32,
+        height: u32,
+    ) -> Result<std::sync::Arc<Self>, String> {
+        use sha2::{Digest, Sha256};
+        let cleaned = strip_data_url_prefix(image_base64);
+        if cleaned.is_empty() || width == 0 || height == 0 {
+            return Err("缺少有效截图或像素尺寸，无法执行原生 Apple Vision OCR".to_string());
+        }
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(cleaned)
+            .map_err(|e| format!("解码截图 base64 失败：{e}"))?;
+        let sha256 = Sha256::new()
+            .chain_update(width.to_be_bytes())
+            .chain_update(height.to_be_bytes())
+            .chain_update(&bytes)
+            .finalize()
+            .into();
+        Ok(std::sync::Arc::new(Self {
+            bytes: std::sync::Arc::new(bytes),
+            width,
+            height,
+            sha256,
+            #[cfg(target_os = "macos")]
+            gray: std::sync::OnceLock::new(),
+            #[cfg(target_os = "macos")]
+            dhash: std::sync::OnceLock::new(),
+        }))
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn gray_pixels_cached(&self) -> Option<std::sync::Arc<Vec<u8>>> {
+        if let Some(cached) = self.gray.get() {
+            if cached.is_some() {
+                super::metrics()
+                    .frame_decodes_saved
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            return cached.clone();
+        }
+        let decoded = gray_pixels(&self.bytes, self.width, self.height).map(std::sync::Arc::new);
+        let _ = self.gray.set(decoded);
+        self.gray.get().cloned().flatten()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn dhash64_cached(&self) -> Option<u64> {
+        if let Some(cached) = self.dhash.get() {
+            return *cached;
+        }
+        let hash = self
+            .gray_pixels_cached()
+            .and_then(|g| compute_dhash64(&g, self.width, self.height));
+        let _ = self.dhash.set(hash);
+        hash
+    }
+}
+
+/// Computes a 64-bit difference hash (`dhash64`) over a grayscale frame on a 9×8 grid.
+/// Pure Rust, <0.15ms on typical desktop screenshots.
+pub(super) fn compute_dhash64(gray: &[u8], width: u32, height: u32) -> Option<u64> {
+    if width < 9 || height < 8 {
+        return None;
+    }
+    let w = width as usize;
+    let h = height as usize;
+    let needed = w.checked_mul(h)?;
+    if gray.len() < needed {
+        return None;
+    }
+    let mut cells = [[0u8; 9]; 8];
+    for r in 0..8 {
+        let y0 = r * h / 8;
+        let y1 = ((r + 1) * h / 8).max(y0 + 1).min(h);
+        for c in 0..9 {
+            let x0 = c * w / 9;
+            let x1 = ((c + 1) * w / 9).max(x0 + 1).min(w);
+            let mut sum = 0u64;
+            let mut count = 0u64;
+            let y_step = ((y1 - y0) / 8).max(1);
+            let x_step = ((x1 - x0) / 8).max(1);
+            let mut y = y0;
+            while y < y1 {
+                let row = &gray[y * w..(y + 1) * w];
+                let mut x = x0;
+                while x < x1 {
+                    sum += u64::from(row[x]);
+                    count += 1;
+                    x += x_step;
+                }
+                y += y_step;
+            }
+            cells[r][c] = if count > 0 { (sum / count) as u8 } else { 0 };
+        }
+    }
+    let mut hash = 0u64;
+    let mut bit = 0u32;
+    for row in &cells {
+        for c in 0..8 {
+            if row[c] > row[c + 1] {
+                hash |= 1u64 << bit;
+            }
+            bit += 1;
+        }
+    }
+    Some(hash)
+}
+
+pub(super) fn dhash_hamming(a: u64, b: u64) -> u32 {
+    (a ^ b).count_ones()
+}
+
 /// Decode in the same coordinate system as system-symbol matching. No
 /// screenshot is retained after the current lookup. Call off the async worker.
 #[cfg(target_os = "macos")]
@@ -280,7 +408,8 @@ mod macos_impl {
             // VNRequestTextRecognitionLevel: accurate = 0, fast = 1.
             let level = if mode == Mode::Fast { 1isize } else { 0isize };
             let _: () = msg_send![req.0, setRecognitionLevel: level];
-            let _: () = msg_send![req.0, setUsesLanguageCorrection: true];
+            // Skip dictionary beam-search language correction on fast preview passes for lower latency.
+            let _: () = msg_send![req.0, setUsesLanguageCorrection: mode != Mode::Fast];
 
             let lang_zh_hans = NSString::from_str("zh-Hans");
             let lang_zh_hant = NSString::from_str("zh-Hant");
@@ -924,10 +1053,52 @@ async fn run_bounded_vision(
         })
 }
 
-// Keep only one short-lived set of recognized labels, never the screenshot.
+// Keep a small bounded LRU set of recognized labels, never the screenshots.
 // A new capture must still be obtained for each click. Its bytes and exact
 // dimensions must match before an OCR result can be shared, even across calls
 // with different confidence thresholds and output limits.
+#[cfg(target_os = "macos")]
+const MAX_OCR_CACHE_ENTRIES: usize = 8;
+#[cfg(target_os = "macos")]
+const OCR_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(15);
+
+#[cfg(target_os = "macos")]
+type SharedOcrEntry = std::sync::Arc<[tokio::sync::OnceCell<std::sync::Arc<Recognition>>; 4]>;
+
+#[cfg(target_os = "macos")]
+struct RecentOcr {
+    key: [u8; 32],
+    created: Instant,
+    result: SharedOcrEntry,
+}
+
+#[cfg(target_os = "macos")]
+fn ocr_cache_lookup(
+    entries: &mut std::collections::VecDeque<RecentOcr>,
+    key: [u8; 32],
+    ttl: std::time::Duration,
+    max_entries: usize,
+) -> (SharedOcrEntry, bool) {
+    use std::sync::Arc;
+    entries.retain(|e| e.created.elapsed() < ttl);
+    if let Some(pos) = entries.iter().position(|e| e.key == key) {
+        let entry = entries.remove(pos).unwrap();
+        let shared = Arc::clone(&entry.result);
+        entries.push_back(entry);
+        return (shared, true);
+    }
+    while entries.len() >= max_entries {
+        entries.pop_front();
+    }
+    let result = SharedOcrEntry::default();
+    entries.push_back(RecentOcr {
+        key,
+        created: Instant::now(),
+        result: Arc::clone(&result),
+    });
+    (result, false)
+}
+
 #[cfg(target_os = "macos")]
 async fn recognize_cached(
     bytes: std::sync::Arc<Vec<u8>>,
@@ -936,56 +1107,28 @@ async fn recognize_cached(
     key: [u8; 32],
     pass: Pass,
 ) -> Result<(std::sync::Arc<Recognition>, bool), String> {
+    use std::collections::VecDeque;
+    use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex, OnceLock};
-    use tokio::sync::OnceCell;
 
-    // One TTL for one immutable frame. Never let a read-only preview
-    // or a language-specific fallback satisfy a subsequent write check.
-    type Shared = Arc<[OnceCell<Arc<Recognition>>; 4]>;
-    struct Recent {
-        key: [u8; 32],
-        created: Instant,
-        result: Shared,
-    }
-    const TTL: std::time::Duration = std::time::Duration::from_secs(5);
-    static CACHE: OnceLock<Mutex<Option<Recent>>> = OnceLock::new();
-    let (result, reused) = {
-        let mut recent = CACHE
+    static CACHE: OnceLock<Mutex<VecDeque<RecentOcr>>> = OnceLock::new();
+    let (result, slot_hit) = {
+        let mut cache = CACHE
             .get_or_init(Default::default)
             .lock()
             .unwrap_or_else(|p| p.into_inner());
-        if let Some(entry) = recent
-            .as_ref()
-            .filter(|e| e.key == key && e.created.elapsed() < TTL)
-        {
-            (entry.result.clone(), true)
-        } else {
-            let result = Shared::default();
-            *recent = Some(Recent {
-                key,
-                created: Instant::now(),
-                result: result.clone(),
-            });
-            (result, false)
-        }
+        ocr_cache_lookup(&mut cache, key, OCR_CACHE_TTL, MAX_OCR_CACHE_ENTRIES)
     };
-    if !reused {
+    if !slot_hit {
         // Drop plaintext even if there is no subsequent OCR request. A timer
         // for an older capture must never evict a newer entry.
         let weak = Arc::downgrade(&result);
         tokio::spawn(async move {
-            tokio::time::sleep(TTL).await;
+            tokio::time::sleep(OCR_CACHE_TTL).await;
             if let Some(result) = weak.upgrade() {
-                let mut recent = CACHE
-                    .get()
-                    .unwrap()
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner());
-                if recent
-                    .as_ref()
-                    .is_some_and(|e| Arc::ptr_eq(&e.result, &result))
-                {
-                    *recent = None;
+                if let Some(mutex) = CACHE.get() {
+                    let mut cache = mutex.lock().unwrap_or_else(|p| p.into_inner());
+                    cache.retain(|e| !Arc::ptr_eq(&e.result, &result));
                 }
             }
         });
@@ -994,6 +1137,11 @@ async fn recognize_cached(
     // across Vision work. Failed or cancelled recognition is not memoized.
     let cell = &result[pass as usize];
     let reused = cell.initialized();
+    if reused {
+        super::metrics().ocr_cache_hits.fetch_add(1, Ordering::Relaxed);
+    } else {
+        super::metrics().ocr_cache_misses.fetch_add(1, Ordering::Relaxed);
+    }
     let regions = cell
         .get_or_try_init(|| async move {
             run_bounded_vision(bytes, width, height, pass)
@@ -1004,6 +1152,7 @@ async fn recognize_cached(
     Ok((regions.clone(), reused))
 }
 
+#[cfg(test)]
 pub async fn recognize_text_regions_from_base64(
     image_base64: &str,
     image_width: u32,
@@ -1011,12 +1160,19 @@ pub async fn recognize_text_regions_from_base64(
     max_regions: usize,
     min_confidence: f32,
 ) -> Result<Value, String> {
+    let frame = FrameBuffer::from_base64(image_base64, image_width, image_height)?;
+    recognize_frame(frame, max_regions, min_confidence).await
+}
+
+pub(super) async fn recognize_frame(
+    frame: std::sync::Arc<FrameBuffer>,
+    max_regions: usize,
+    min_confidence: f32,
+) -> Result<Value, String> {
     // Keep the recognizer's competing futures out of every enclosing
     // desktop action. Poll in place to preserve cancellation on drop.
-    Box::pin(recognize(
-        image_base64,
-        image_width,
-        image_height,
+    Box::pin(recognize_with_frame(
+        frame,
         max_regions,
         min_confidence,
         &[],
@@ -1024,13 +1180,22 @@ pub async fn recognize_text_regions_from_base64(
     .await
 }
 
+pub(super) async fn locate_text_frame(
+    frame: std::sync::Arc<FrameBuffer>,
+    targets: &[&str],
+) -> Result<Value, String> {
+    Box::pin(recognize_with_frame(frame, 1024, 0.25, targets)).await
+}
+
+#[allow(dead_code)]
 pub(super) async fn locate_text(
     image: &str,
     width: u32,
     height: u32,
     targets: &[&str],
 ) -> Result<Value, String> {
-    Box::pin(recognize(image, width, height, 1024, 0.25, targets)).await
+    let frame = FrameBuffer::from_base64(image, width, height)?;
+    locate_text_frame(frame, targets).await
 }
 
 #[cfg(any(test, target_os = "macos"))]
@@ -1048,33 +1213,20 @@ fn latin_labels(targets: &[&str]) -> bool {
         })
 }
 
-async fn recognize(
-    image_base64: &str,
-    image_width: u32,
-    image_height: u32,
+async fn recognize_with_frame(
+    frame: std::sync::Arc<FrameBuffer>,
     max_regions: usize,
     min_confidence: f32,
     targets: &[&str],
 ) -> Result<Value, String> {
-    let cleaned = strip_data_url_prefix(image_base64);
-    if cleaned.is_empty() || image_width == 0 || image_height == 0 {
-        return Err("缺少有效截图或像素尺寸，无法执行原生 Apple Vision OCR".to_string());
-    }
     let started = Instant::now();
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(cleaned)
-        .map_err(|e| format!("解码截图 base64 失败：{e}"))?;
     #[cfg(target_os = "macos")]
     {
-        use sha2::{Digest, Sha256};
         use std::sync::Arc;
-        let key = Sha256::new()
-            .chain_update(image_width.to_be_bytes())
-            .chain_update(image_height.to_be_bytes())
-            .chain_update(&bytes)
-            .finalize()
-            .into();
-        let bytes = Arc::new(bytes);
+        let key = frame.sha256;
+        let image_width = frame.width;
+        let image_height = frame.height;
+        let bytes = Arc::clone(&frame.bytes);
         let recognize_pass = |pass| {
             let bytes = Arc::clone(&bytes);
             async move {
@@ -1148,7 +1300,7 @@ async fn recognize(
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (started, bytes, max_regions, min_confidence, targets);
+        let _ = (started, frame, max_regions, min_confidence, targets);
         Err("原生 Apple Vision OCR 仅支持 macOS".to_string())
     }
 }
@@ -1458,5 +1610,58 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[test]
+    fn frame_buffer_computes_dhash64_and_distinguishes_frames() {
+        let mut grad = vec![0u8; 36 * 24];
+        for r in 0..24 {
+            for c in 0..36 {
+                grad[r * 36 + c] = (c * 7) as u8;
+            }
+        }
+        let h1 = compute_dhash64(&grad, 36, 24).unwrap();
+        let h1_same = compute_dhash64(&grad, 36, 24).unwrap();
+        assert_eq!(dhash_hamming(h1, h1_same), 0);
+
+        // Reverse horizontal gradient so every pairwise bit flips.
+        let mut rev = vec![0u8; 36 * 24];
+        for r in 0..24 {
+            for c in 0..36 {
+                rev[r * 36 + c] = ((35 - c) * 7) as u8;
+            }
+        }
+        let h2 = compute_dhash64(&rev, 36, 24).unwrap();
+        assert!(dhash_hamming(h1, h2) >= 40);
+        assert!(compute_dhash64(&[0u8; 10], 8, 8).is_none());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn ocr_lru_cache_retains_multiple_frames_and_evicts_oldest() {
+        use std::collections::VecDeque;
+        let mut cache = VecDeque::new();
+        let ttl = std::time::Duration::from_secs(15);
+        for i in 0u8..8 {
+            let (_, hit) = ocr_cache_lookup(&mut cache, [i; 32], ttl, 8);
+            assert!(!hit);
+        }
+        // Key 0 is still warm at capacity 8 and moves to MRU.
+        let (_, hit0) = ocr_cache_lookup(&mut cache, [0; 32], ttl, 8);
+        assert!(hit0);
+        // Inserting key 8 evicts key 1 (LRU), preserving key 0.
+        let (_, hit8) = ocr_cache_lookup(&mut cache, [8; 32], ttl, 8);
+        assert!(!hit8);
+        assert!(ocr_cache_lookup(&mut cache, [0; 32], ttl, 8).1);
+        assert!(!ocr_cache_lookup(&mut cache, [1; 32], ttl, 8).1);
+    }
+
+    #[test]
+    fn frame_buffer_decodes_once_with_stable_sha256() {
+        let b64 = base64::engine::general_purpose::STANDARD.encode(b"fake-png-bytes");
+        let f1 = FrameBuffer::from_base64(&b64, 100, 50).unwrap();
+        let f2 = FrameBuffer::from_base64(&format!("data:image/png;base64,{b64}"), 100, 50).unwrap();
+        assert_eq!(f1.sha256, f2.sha256);
+        assert_eq!(&*f1.bytes, b"fake-png-bytes");
     }
 }

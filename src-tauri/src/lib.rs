@@ -151,6 +151,8 @@ mod chrome_page_monitor_bridge;
 mod stagehand_browse;
 mod web_automation;
 mod web_preview;
+#[cfg(target_os = "macos")]
+mod web_preview_macos;
 
 pub(crate) use claude_commands::validate_claude_skill_name;
 pub use lib_impl::run;

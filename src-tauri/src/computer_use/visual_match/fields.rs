@@ -2,7 +2,6 @@
 //! All distances scale with the observed label height. No screen position,
 //! display scale, theme, or application-specific layout is assumed.
 use super::{normalize_ocr_label, unquote, words, Index, Proposals, Row, Value};
-use base64::Engine;
 use std::sync::LazyLock;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -714,22 +713,22 @@ fn resolve(
         .collect()
 }
 
-pub(super) async fn refine<'a>(
+pub(super) async fn refine_frame<'a>(
     index: &Proposals<'_>,
-    pixels: &str,
-    width: u32,
-    height: u32,
+    frame: std::sync::Arc<super::super::vision_ocr::FrameBuffer>,
     targets: &[&str],
     points: &mut [Option<(i64, i64, String, &'a Value)>],
 ) {
     static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     static ENGINE: LazyLock<Value> = LazyLock::new(|| Value::from("control_geometry"));
+    let width = frame.width;
+    let height = frame.height;
     if width == 0
         || height == 0
         || width > 16384
         || height > 16384
         || width.saturating_mul(height) > 16_000_000
-        || pixels.len() > 32 * 1024 * 1024
+        || frame.bytes.len() > 24 * 1024 * 1024
         || targets.len() > 32
     {
         return;
@@ -742,17 +741,10 @@ pub(super) async fn refine<'a>(
     let Ok(permit) = SLOTS.acquire().await else {
         return;
     };
-    let data = pixels
-        .split_once("base64,")
-        .map_or(pixels, |(_, s)| s)
-        .to_owned();
     let count = targets.len();
     let task = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(data.trim())
-            .ok()?;
-        let gray = super::super::vision_ocr::gray_pixels(&bytes, width, height)?;
+        let gray = frame.gray_pixels_cached()?;
         Some(resolve(&Gray { bytes: &gray, w, h }, requests, count))
     });
     if let Ok(Some(hits)) = task.await {
@@ -761,6 +753,23 @@ pub(super) async fn refine<'a>(
                 *slot = Some((x.into(), y.into(), text, &ENGINE));
             }
         }
+    }
+}
+
+#[allow(dead_code)]
+pub(super) async fn refine<'a>(
+    index: &Proposals<'_>,
+    pixels: &str,
+    width: u32,
+    height: u32,
+    targets: &[&str],
+    points: &mut [Option<(i64, i64, String, &'a Value)>],
+) {
+    if pixels.len() > 32 * 1024 * 1024 {
+        return;
+    }
+    if let Ok(frame) = super::super::vision_ocr::FrameBuffer::from_base64(pixels, width, height) {
+        refine_frame(index, frame, targets, points).await;
     }
 }
 

@@ -72,32 +72,39 @@ bool wise_capture_bounds(int pid, unsigned int wid, double out[4]) {
     return false;
 }
 
-// AX and Core Graphics expose different identifiers. Accept only a one-to-one
-// geometry match in BOTH directions, including overlapped windows of one app.
+// AX and Core Graphics expose different identifiers. Start with an O(1)
+// window lookup to reject missing/offscreen/non-standard windows immediately,
+// then verify one-to-one geometry matching across onscreen layer-0 windows.
 static id FindWindow(pid_t pid, CGWindowID wid, id app, CGRect *frame, BOOL *settling) {
     *settling = NO;
-    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID));
-    NSMutableArray<NSValue *> *frames = [NSMutableArray array];
+    NSArray *single = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionIncludingWindow, wid));
     BOOL found = NO;
+    for (NSDictionary *item in single) {
+        if ([item[(__bridge NSString *)kCGWindowNumber] unsignedIntValue] != wid ||
+            [item[(__bridge NSString *)kCGWindowOwnerPID] intValue] != pid) continue;
+        if (![item[(__bridge NSString *)kCGWindowIsOnscreen] boolValue] ||
+            [item[(__bridge NSString *)kCGWindowLayer] intValue] != 0) return nil;
+        NSDictionary *bounds = item[(__bridge NSString *)kCGWindowBounds];
+        CGRect rect;
+        if (!bounds || !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bounds, &rect) ||
+            CGRectIsEmpty(rect)) return nil;
+        *frame = rect;
+        found = YES;
+        break;
+    }
+    if (!found) return nil;
+
+    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+    NSUInteger matches = 0;
     for (NSDictionary *item in windows) {
         if ([item[(__bridge NSString *)kCGWindowOwnerPID] intValue] != pid) continue;
+        if ([item[(__bridge NSString *)kCGWindowLayer] intValue] != 0) continue;
         CGRect rect;
         NSDictionary *bounds = item[(__bridge NSString *)kCGWindowBounds];
         if (!bounds || !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bounds, &rect)) continue;
-        [frames addObject:[NSValue valueWithBytes:&rect objCType:@encode(CGRect)]];
-        if ([item[(__bridge NSString *)kCGWindowNumber] unsignedIntValue] == wid) {
-            if (![item[(__bridge NSString *)kCGWindowIsOnscreen] boolValue] ||
-                [item[(__bridge NSString *)kCGWindowLayer] intValue] != 0) return nil;
-            *frame = rect;
-            found = YES;
-        }
-    }
-    if (!found) return nil;
-    NSUInteger matches = 0;
-    for (NSValue *value in frames) {
-        CGRect bounds;
-        [value getValue:&bounds size:sizeof(bounds)];
-        if (SameFrame(*frame, bounds)) matches++;
+        if (SameFrame(*frame, rect)) matches++;
     }
     if (matches != 1) return nil;
     id match = nil;
@@ -214,9 +221,27 @@ static BOOL StaticTextContains(id node, NSString *needle) {
 }
 
 // Internal scan states only. A complete miss can be observed. An
-// unsupported or incomplete tree must go straight to the driver.
+// unsupported or incomplete tree returns -12 (read-only no-write miss)
+// so Rust can cache that the window should skip native AX scans.
 static const int Absent = 2;
 static const int PendingEnabled = -11;
+static const int UnsupportedTree = -12;
+static const NSUInteger MaxScanNodes = 256;
+
+static BOOL IsLeafRole(NSString *role) {
+    return [role isEqual:@"AXStaticText"] ||
+        [role isEqual:@"AXImage"] ||
+        [role isEqual:@"AXTextField"] ||
+        [role isEqual:@"AXTextArea"] ||
+        [role isEqual:@"AXButton"] ||
+        [role isEqual:@"AXCheckBox"] ||
+        [role isEqual:@"AXRadioButton"] ||
+        [role isEqual:@"AXSlider"] ||
+        [role isEqual:@"AXMenuItem"] ||
+        [role isEqual:@"AXPopUpButton"] ||
+        [role isEqual:@"AXMenuButton"] ||
+        [role isEqual:@"AXDisclosureTriangle"];
+}
 
 // Only compare identities within this request. Do not keep a target across
 // actions. A changed child list invalidates the earlier uniqueness proof.
@@ -297,13 +322,15 @@ static int ScanControls(id app, id window, CGRect bounds, NSString *targetRole, 
             }
             continue; // Nested document controls cannot be top-level areas.
         }
-        if ([attrs[1] isKindOfClass:NSArray.class]) {
-            if ([attrs[1] count] > 128 - queue.count) { unsupported = YES; continue; }
-            [queue addObjectsFromArray:attrs[1]];
-            if (i == 0) children = attrs[1];
-        } else if (attrs[1] != NSNull.null &&
-                   (CFGetTypeID((__bridge CFTypeRef)attrs[1]) != AXValueGetTypeID() ||
-                    AXValueGetType((__bridge AXValueRef)attrs[1]) != kAXValueAXErrorType)) return 0;
+        if (i == 0 || !IsLeafRole(role)) {
+            if ([attrs[1] isKindOfClass:NSArray.class]) {
+                if ([attrs[1] count] > MaxScanNodes - queue.count) { unsupported = YES; continue; }
+                [queue addObjectsFromArray:attrs[1]];
+                if (i == 0) children = attrs[1];
+            } else if (attrs[1] != NSNull.null &&
+                       (CFGetTypeID((__bridge CFTypeRef)attrs[1]) != AXValueGetTypeID() ||
+                        AXValueGetType((__bridge AXValueRef)attrs[1]) != kAXValueAXErrorType)) return 0;
+        }
         if (![role isEqual:targetRole]) continue;
         if (proof) {
             if (StaticTextContains(node, name)) match = node;
@@ -315,7 +342,8 @@ static int ScanControls(id app, id window, CGRect bounds, NSString *targetRole, 
             match = node;
         }
     }
-    if (unsupported || !children || Now() > deadline) return 0;
+    if (unsupported) return UnsupportedTree;
+    if (!children || Now() > deadline) return 0;
     if (!fields && !match) return Absent;
     if (writeChildren) {
         *writeChildren = children;
@@ -489,18 +517,13 @@ int wise_ax_perform_fields(int pid, unsigned int wid, const char *const *labels,
                 id node = fields[name];
                 if (!node || node == NSNull.null) return 0;
                 if ([node isEqual:@NO]) return -2;
-                code = Validate(app, window, children, bounds, node, @"AXTextField", name);
-                if (code != 1) {
-                    // After a prior write succeeded, structural drift (-7) or off-bounds (0)
-                    // may simply mean the app updated its layout; hand back the suffix cleanly.
-                    if (*completed > 0 && (code == -7 || code == 0)) return 0;
-                    return code;
-                }
                 AXUIElementRef element = (__bridge AXUIElementRef)node;
                 Boolean writable = false;
                 BOOL supported = AXUIElementIsAttributeSettable(element, kAXValueAttribute, &writable) == kAXErrorSuccess && writable;
                 code = Validate(app, window, children, bounds, node, @"AXTextField", name);
                 if (code != 1) {
+                    // After a prior write succeeded, structural drift (-7) or off-bounds (0)
+                    // may simply mean the app updated its layout; hand back the suffix cleanly.
                     if (*completed > 0 && (code == -7 || code == 0)) return 0;
                     return code;
                 }
@@ -962,6 +985,279 @@ int wise_ax_confirm(int pid, unsigned int wid, const char *roleName, const char 
                 if (registered) CFRunLoopRemoveSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(observer), mode);
                 CFRelease(observer);
             }
+        }
+    }
+}
+
+// Unified heterogeneous multi-action AX transaction over a single window + BFS scan.
+// Ops: 1 = SetValue, 2 = SetChecked (value "1"/"0"), 3 = Press.
+// Returning 0 or UnsupportedTree (-12) with *completed == 0 guarantees no write was sent.
+typedef struct {
+    int op;
+    const char *role;
+    const char *label;
+    const char *value;
+} WiseAxPlanStep;
+
+static void IndexMultiControl(NSMutableDictionary *controls, NSString *role, id key, id node) {
+    if (![key isKindOfClass:NSString.class]) return;
+    NSString *lookupKey = [NSString stringWithFormat:@"%@\x1f%@", role, key];
+    id previous = controls[lookupKey];
+    if (!previous || [previous isEqual:node]) return;
+    controls[lookupKey] = previous == NSNull.null ? node : @NO;
+}
+
+static int ScanMultiRoleControls(id app, id window, CGRect bounds, NSSet<NSString *> *wantedRoles,
+                                 NSMutableDictionary *controls, double deadline,
+                                 WriteAllowed allowed, const void *context,
+                                 NSArray **writeChildren) {
+    if ([AXRead(window, CFSTR("AXSheets")) count] || OtherModal(app, window)) return -5;
+    NSMutableArray *queue = [NSMutableArray arrayWithObject:window];
+    NSArray *children = nil;
+    NSArray *keys = @[@"AXRole", @"AXChildren", @"AXTitle", @"AXDescription"];
+    BOOL unsupported = NO;
+    for (NSUInteger i = 0; i < queue.count; i++) {
+        if (!allowed(context)) return -4;
+        if (Now() > deadline) return 0;
+        if (unsupported && i > children.count) break;
+        id node = queue[i];
+        AXUIElementSetMessagingTimeout((__bridge AXUIElementRef)node, 0.075f);
+        NSArray *attrs = ReadGroup(node, keys);
+        NSString *role = attrs[0];
+        if ([role isEqual:@"AXSheet"]) return -5;
+        if (![role isKindOfClass:NSString.class] || [role isEqual:@"AXWebArea"] ||
+            [role isEqual:@"AXTable"] || [role isEqual:@"AXOutline"] || [role isEqual:@"AXBrowser"]) {
+            unsupported = YES;
+            continue;
+        }
+        if (unsupported) continue;
+        if (i == 0 || !IsLeafRole(role)) {
+            if ([attrs[1] isKindOfClass:NSArray.class]) {
+                if ([attrs[1] count] > MaxScanNodes - queue.count) { unsupported = YES; continue; }
+                [queue addObjectsFromArray:attrs[1]];
+                if (i == 0) children = attrs[1];
+            } else if (attrs[1] != NSNull.null &&
+                       (CFGetTypeID((__bridge CFTypeRef)attrs[1]) != AXValueGetTypeID() ||
+                        AXValueGetType((__bridge AXValueRef)attrs[1]) != kAXValueAXErrorType)) return 0;
+        }
+        if ([wantedRoles containsObject:role]) {
+            IndexMultiControl(controls, role, attrs[2], node);
+            IndexMultiControl(controls, role, attrs[3], node);
+        }
+    }
+    if (unsupported) return UnsupportedTree;
+    if (!children || Now() > deadline) return 0;
+    *writeChildren = children;
+    return 1;
+}
+
+int wise_ax_perform_plan(int pid, unsigned int wid, const WiseAxPlanStep *steps,
+                         size_t count, size_t *completed, uint64_t *changedMask,
+                         WriteAllowed allowed, const void *context) {
+    if (!completed || !changedMask) return 0;
+    *completed = 0;
+    *changedMask = 0;
+    if (!steps || count < 1 || count > 32) return 0;
+    @autoreleasepool {
+        BOOL sentCurrent = NO;
+        @try {
+            if (!allowed(context)) return -4;
+            NSMutableDictionary *controls = [NSMutableDictionary dictionaryWithCapacity:count];
+            NSMutableSet<NSString *> *wantedRoles = [NSMutableSet setWithCapacity:4];
+            NSMutableArray<NSString *> *roles = [NSMutableArray arrayWithCapacity:count];
+            NSMutableArray<NSString *> *labels = [NSMutableArray arrayWithCapacity:count];
+            NSMutableArray *values = [NSMutableArray arrayWithCapacity:count];
+            for (size_t i = 0; i < count; i++) {
+                const WiseAxPlanStep *s = &steps[i];
+                if (s->op < 1 || s->op > 3 || !s->role || !s->label) return 0;
+                NSString *role = [NSString stringWithUTF8String:s->role];
+                NSString *label = [NSString stringWithUTF8String:s->label];
+                if (!role.length || !label.length) return 0;
+                id valObj = NSNull.null;
+                if (s->op == 1 || s->op == 2) {
+                    if (!s->value) return 0;
+                    NSString *val = [NSString stringWithUTF8String:s->value];
+                    if (!val) return 0;
+                    if (s->op == 2 && ![val isEqualToString:@"0"] && ![val isEqualToString:@"1"]) return 0;
+                    valObj = val;
+                }
+                [wantedRoles addObject:role];
+                [roles addObject:role];
+                [labels addObject:label];
+                [values addObject:valObj];
+                NSString *lookupKey = [NSString stringWithFormat:@"%@\x1f%@", role, label];
+                if (!controls[lookupKey]) controls[lookupKey] = NSNull.null;
+            }
+            id app;
+            CGRect bounds;
+            id window = OpenWindow(pid, wid, &app, &bounds, allowed, context);
+            if (!window) return allowed(context) ? 0 : -4;
+            double deadline = Now() + fmin(0.450, 0.140 + 0.030 * (double)count);
+            NSArray *children = nil;
+            int code = ScanMultiRoleControls(app, window, bounds, wantedRoles, controls,
+                                             deadline, allowed, context, &children);
+            if (code != 1) return code;
+            for (size_t i = 0; i < count; i++) {
+                sentCurrent = NO;
+                if (!allowed(context)) return -4;
+                if (Now() > deadline) return 0;
+                int op = steps[i].op;
+                NSString *role = roles[i];
+                NSString *label = labels[i];
+                NSString *lookupKey = [NSString stringWithFormat:@"%@\x1f%@", role, label];
+                id node = controls[lookupKey];
+                if (!node || node == NSNull.null) return 0;
+                if ([node isEqual:@NO]) return -2;
+                AXUIElementRef element = (__bridge AXUIElementRef)node;
+                if (op == 1) {
+                    NSString *text = values[i];
+                    Boolean writable = false;
+                    BOOL supported = AXUIElementIsAttributeSettable(element, kAXValueAttribute, &writable) == kAXErrorSuccess && writable;
+                    code = Validate(app, window, children, bounds, node, role, label);
+                    if (code != 1) {
+                        if (*completed > 0 && (code == -7 || code == 0)) return 0;
+                        return code;
+                    }
+                    if (!supported || Now() > deadline) return 0;
+                    if (AXUIElementSetMessagingTimeout(element, 1.5f) != kAXErrorSuccess) return 0;
+                    if (!allowed(context)) return -4;
+                    sentCurrent = YES;
+                    if (AXUIElementSetAttributeValue(element, kAXValueAttribute, (__bridge CFStringRef)text) != kAXErrorSuccess) {
+                        return -1;
+                    }
+                    if (![AXRead(node, kAXValueAttribute) isEqual:text]) {
+                        return -3;
+                    }
+                    *changedMask |= (UINT64_C(1) << i);
+                } else if (op == 2) {
+                    int desired = [values[i] isEqualToString:@"1"] ? 1 : 0;
+                    CFArrayRef raw = NULL;
+                    AXError status = AXUIElementCopyActionNames(element, &raw);
+                    NSArray *actions = CFBridgingRelease(raw);
+                    code = Validate(app, window, children, bounds, node, role, label);
+                    if (code != 1) {
+                        if (*completed > 0 && (code == -7 || code == 0)) return 0;
+                        return code;
+                    }
+                    int before = CheckedValue(node);
+                    if (!allowed(context)) return -4;
+                    if (before < 0) return -8;
+                    if (Now() > deadline) return 0;
+                    if (before != desired) {
+                        if (status != kAXErrorSuccess || ![actions containsObject:@"AXPress"]) return 0;
+                        if (AXUIElementSetMessagingTimeout(element, 1.5f) != kAXErrorSuccess) return 0;
+                        if (!allowed(context)) return -4;
+                        sentCurrent = YES;
+                        if (AXUIElementPerformAction(element, kAXPressAction) != kAXErrorSuccess) return -1;
+                        if (CheckedValue(node) != desired) return -3;
+                        if (Validate(app, window, children, bounds, node, role, label) != 1) return -1;
+                        *changedMask |= (UINT64_C(1) << i);
+                    }
+                } else {
+                    CFArrayRef raw = NULL;
+                    AXError status = AXUIElementCopyActionNames(element, &raw);
+                    NSArray *actions = CFBridgingRelease(raw);
+                    code = Validate(app, window, children, bounds, node, role, label);
+                    if (code != 1) {
+                        if (*completed > 0 && (code == -7 || code == 0)) return 0;
+                        return code;
+                    }
+                    if (status != kAXErrorSuccess || ![actions containsObject:@"AXPress"] || Now() > deadline) return 0;
+                    if (AXUIElementSetMessagingTimeout(element, 1.5f) != kAXErrorSuccess) return 0;
+                    if (!allowed(context)) return -4;
+                    sentCurrent = YES;
+                    if (AXUIElementPerformAction(element, kAXPressAction) != kAXErrorSuccess) return -1;
+                    *changedMask |= (UINT64_C(1) << i);
+                }
+                sentCurrent = NO;
+                *completed = i + 1;
+            }
+            return 1;
+        } @catch (NSException *error) {
+            return sentCurrent ? -1 : 0;
+        }
+    }
+}
+
+static NSString *NormalizeMenuLabel(NSString *raw) {
+    NSString *trimmed = [raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if ([trimmed hasSuffix:@"..."]) {
+        trimmed = [[trimmed substringToIndex:trimmed.length - 3] stringByAppendingString:@"…"];
+    }
+    return [trimmed lowercaseString];
+}
+
+// Direct AXMenuBar invocation avoiding AppleScript/System Events startup overhead.
+// Returns 1 on success, 0 on clean pre-write miss (safe to delegate to driver),
+// and negative codes for terminal/ambiguous/disabled/post-write errors.
+int wise_ax_invoke_menu(int pid, const char *const *path, size_t count,
+                        WriteAllowed allowed, const void *context) {
+    @autoreleasepool {
+        BOOL sent = NO;
+        @try {
+            if (!AXIsProcessTrusted() || pid <= 0 || !path || count < 2 || count > 8) return 0;
+            if (!allowed(context)) return -4;
+            NSMutableArray<NSString *> *segments = [NSMutableArray arrayWithCapacity:count];
+            for (size_t i = 0; i < count; i++) {
+                if (!path[i]) return 0;
+                NSString *seg = [NSString stringWithUTF8String:path[i]];
+                if (!seg.length) return 0;
+                [segments addObject:NormalizeMenuLabel(seg)];
+            }
+            id app = CFBridgingRelease(AXUIElementCreateApplication(pid));
+            if (!app) return 0;
+            AXUIElementSetMessagingTimeout((__bridge AXUIElementRef)app, 0.075f);
+            id focused = AXRead(app, kAXFocusedWindowAttribute);
+            if (focused && ([AXRead(focused, kAXModalAttribute) boolValue] ||
+                            [AXRead(focused, CFSTR("AXSheets")) count])) {
+                return 0;
+            }
+            id menuBar = AXRead(app, kAXMenuBarAttribute);
+            if (!menuBar || CFGetTypeID((__bridge CFTypeRef)menuBar) != AXUIElementGetTypeID()) return 0;
+            id currentContainer = menuBar;
+            for (size_t i = 0; i < count; i++) {
+                if (!allowed(context)) return -4;
+                AXUIElementSetMessagingTimeout((__bridge AXUIElementRef)currentContainer, 0.075f);
+                NSArray *items = AXRead(currentContainer, kAXChildrenAttribute);
+                if (![items isKindOfClass:NSArray.class]) return 0;
+                NSString *want = segments[i];
+                id match = nil;
+                for (id item in items) {
+                    NSArray *attrs = ReadGroup(item, @[@"AXRole", @"AXTitle", @"AXDescription", @"AXEnabled"]);
+                    if (!attrs) continue;
+                    NSString *title = [attrs[1] isKindOfClass:NSString.class] ? attrs[1] : @"";
+                    NSString *desc = [attrs[2] isKindOfClass:NSString.class] ? attrs[2] : @"";
+                    BOOL matched = (title.length && [NormalizeMenuLabel(title) isEqualToString:want]) ||
+                                   (desc.length && [NormalizeMenuLabel(desc) isEqualToString:want]);
+                    if (!matched) continue;
+                    if (match) return -2;
+                    match = item;
+                    if ([attrs[3] isEqual:@NO]) return -6;
+                }
+                if (!match) return 0;
+                if (i + 1 < count) {
+                    NSArray *subChildren = AXRead(match, kAXChildrenAttribute);
+                    if (![subChildren isKindOfClass:NSArray.class] || subChildren.count != 1) return 0;
+                    id submenu = subChildren[0];
+                    if (![AXRead(submenu, kAXRoleAttribute) isEqual:@"AXMenu"]) return 0;
+                    currentContainer = submenu;
+                } else {
+                    NSArray *subChildren = AXRead(match, kAXChildrenAttribute);
+                    if ([subChildren isKindOfClass:NSArray.class] && subChildren.count > 0) return 0;
+                    AXUIElementRef leaf = (__bridge AXUIElementRef)match;
+                    CFArrayRef rawActions = NULL;
+                    AXError status = AXUIElementCopyActionNames(leaf, &rawActions);
+                    NSArray *actions = CFBridgingRelease(rawActions);
+                    if (status != kAXErrorSuccess || ![actions containsObject:@"AXPress"]) return 0;
+                    if (AXUIElementSetMessagingTimeout(leaf, 1.5f) != kAXErrorSuccess) return 0;
+                    if (!allowed(context)) return -4;
+                    sent = YES;
+                    return AXUIElementPerformAction(leaf, kAXPressAction) == kAXErrorSuccess ? 1 : -1;
+                }
+            }
+            return 0;
+        } @catch (NSException *error) {
+            return sent ? -1 : 0;
         }
     }
 }

@@ -30,6 +30,63 @@ mod visual_match;
 mod workflow;
 
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Lock-free runtime performance counters surfaced via gateway `/health` diagnostics.
+#[derive(Default)]
+pub struct ComputerUseMetrics {
+    pub ax_plan_hits: AtomicU64,
+    pub ax_plan_steps: AtomicU64,
+    pub ax_menu_hits: AtomicU64,
+    pub ax_unsupported_skips: AtomicU64,
+    pub mcp_calls: AtomicU64,
+    pub mcp_concurrent_peak: AtomicU64,
+    pub mcp_timeout_recoveries: AtomicU64,
+    pub mcp_reconnects: AtomicU64,
+    pub ocr_cache_hits: AtomicU64,
+    pub ocr_cache_misses: AtomicU64,
+    pub frame_decodes_saved: AtomicU64,
+    pub auto_heals_succeeded: AtomicU64,
+}
+
+impl ComputerUseMetrics {
+    pub fn record_concurrent_peak(&self, active: u64) {
+        let mut prev = self.mcp_concurrent_peak.load(Ordering::Relaxed);
+        while active > prev {
+            match self.mcp_concurrent_peak.compare_exchange_weak(
+                prev,
+                active,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => break,
+                Err(actual) => prev = actual,
+            }
+        }
+    }
+
+    pub fn snapshot(&self) -> serde_json::Value {
+        serde_json::json!({
+            "axPlanHits": self.ax_plan_hits.load(Ordering::Relaxed),
+            "axPlanSteps": self.ax_plan_steps.load(Ordering::Relaxed),
+            "axMenuHits": self.ax_menu_hits.load(Ordering::Relaxed),
+            "axUnsupportedSkips": self.ax_unsupported_skips.load(Ordering::Relaxed),
+            "mcpCalls": self.mcp_calls.load(Ordering::Relaxed),
+            "mcpConcurrentPeak": self.mcp_concurrent_peak.load(Ordering::Relaxed),
+            "mcpTimeoutRecoveries": self.mcp_timeout_recoveries.load(Ordering::Relaxed),
+            "mcpReconnects": self.mcp_reconnects.load(Ordering::Relaxed),
+            "ocrCacheHits": self.ocr_cache_hits.load(Ordering::Relaxed),
+            "ocrCacheMisses": self.ocr_cache_misses.load(Ordering::Relaxed),
+            "frameDecodesSaved": self.frame_decodes_saved.load(Ordering::Relaxed),
+            "autoHealsSucceeded": self.auto_heals_succeeded.load(Ordering::Relaxed),
+        })
+    }
+}
+
+pub fn metrics() -> &'static ComputerUseMetrics {
+    static METRICS: std::sync::OnceLock<ComputerUseMetrics> = std::sync::OnceLock::new();
+    METRICS.get_or_init(ComputerUseMetrics::default)
+}
 
 pub const CONFIG_SETTING_KEY: &str = "computer_use:config:v1";
 pub const GATEWAY_CREDENTIALS_SETTING_KEY: &str = "computer_use:gateway_endpoint:v1";

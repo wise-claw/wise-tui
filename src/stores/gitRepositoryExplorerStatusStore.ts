@@ -20,6 +20,7 @@ import {
   applyGitRepositoryStatsFromStatus,
   registerGitRepositoryStatsExplorerBridge,
 } from "./gitRepositoryStatsStore";
+import { applyWorkspaceGitDirtyFromGitStatus } from "./workspaceGitDirtyStore";
 
 const VISIBLE_POLL_INTERVAL_MS = 5000;
 const HIDDEN_POLL_INTERVAL_MS = 30000;
@@ -214,6 +215,7 @@ function applyStatusToEntry(pathKey: string, entry: PathEntry, status: GitStatus
     behind: status.behind,
     branch: status.branch,
   });
+  applyWorkspaceGitDirtyFromGitStatus(pathKey, status);
   const nextIndex = buildExplorerGitStatusIndex(status);
   if (explorerGitStatusIndexEqual(entry.index, nextIndex)) {
     return false;

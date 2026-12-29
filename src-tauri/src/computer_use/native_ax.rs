@@ -5,6 +5,39 @@ use std::ffi::{c_char, c_void, CString};
 
 type Check = extern "C" fn(*const c_void) -> bool;
 
+#[repr(C)]
+struct WiseAxPlanStep {
+    op: i32,
+    role: *const c_char,
+    label: *const c_char,
+    value: *const c_char,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum PlanOp {
+    SetValue(String),
+    SetChecked(bool),
+    Press,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct PlanStepSpec {
+    pub(super) op: PlanOp,
+    pub(super) role: &'static std::ffi::CStr,
+    pub(super) label: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum NativePlanOutcome {
+    UnsupportedTree,
+    Miss,
+    Executed {
+        completed: usize,
+        changed_mask: u64,
+        error: Option<String>,
+    },
+}
+
 extern "C" {
     fn wise_ax_prime(accessibility: bool);
     fn wise_ax_prepare_capture(pid: i32, wid: u32, allowed: Check, context: *const c_void);
@@ -67,6 +100,7 @@ extern "C" {
         allowed: Check,
         context: *const c_void,
     ) -> i32;
+    #[allow(dead_code)]
     fn wise_ax_perform_fields(
         pid: i32,
         wid: u32,
@@ -74,6 +108,23 @@ extern "C" {
         values: *const *const c_char,
         count: usize,
         completed: *mut usize,
+        allowed: Check,
+        context: *const c_void,
+    ) -> i32;
+    fn wise_ax_perform_plan(
+        pid: i32,
+        wid: u32,
+        steps: *const WiseAxPlanStep,
+        count: usize,
+        completed: *mut usize,
+        changed_mask: *mut u64,
+        allowed: Check,
+        context: *const c_void,
+    ) -> i32;
+    fn wise_ax_invoke_menu(
+        pid: i32,
+        path: *const *const c_char,
+        count: usize,
         allowed: Check,
         context: *const c_void,
     ) -> i32;
@@ -248,9 +299,82 @@ fn batch_text_field_write(step: &BatchStep) -> Option<(&str, &str)> {
     (role == c"AXTextField").then_some((name, value))
 }
 
+pub(super) fn plan_step(step: &BatchStep) -> Option<PlanStepSpec> {
+    let spec = match step {
+        BatchStep::SetValue {
+            role: Some(role),
+            name: Some(name),
+            element_token: None,
+            nth: None,
+            value,
+        } => {
+            let ax_role = match role.trim().to_ascii_lowercase().as_str() {
+                "axtextfield" | "textfield" | "axsearchfield" | "searchfield" => c"AXTextField",
+                "axtextarea" | "textarea" => c"AXTextArea",
+                _ => return None,
+            };
+            if value.len() > 65536 || value.contains('\0') {
+                return None;
+            }
+            PlanStepSpec {
+                op: PlanOp::SetValue(value.clone()),
+                role: ax_role,
+                label: name.clone(),
+            }
+        }
+        BatchStep::SetChecked(target) => PlanStepSpec {
+            op: PlanOp::SetChecked(target.checked),
+            role: c"AXCheckBox",
+            label: target.name.clone(),
+        },
+        BatchStep::Click {
+            role: Some(role),
+            name: Some(name),
+            element_token: None,
+            nth: None,
+            x: None,
+            y: None,
+            from_zoom: false,
+            capture_id: None,
+            button: None,
+            clicks: None | Some(1),
+            ax_action: None,
+            modifiers,
+            delivery_mode: None,
+            fallback_visual_target: None,
+            timeout_ms: None,
+            expect_change: false,
+        } if modifiers.is_empty() => {
+            let ax_role = match role.trim().to_ascii_lowercase().as_str() {
+                "axbutton" | "button" => c"AXButton",
+                "axradiobutton" | "radiobutton" | "radio" => c"AXRadioButton",
+                "axpopupbutton" | "popupbutton" => c"AXPopUpButton",
+                "axmenubutton" | "menubutton" => c"AXMenuButton",
+                "axtab" | "tab" => c"AXTab",
+                "axdisclosuretriangle" | "disclosuretriangle" => c"AXDisclosureTriangle",
+                _ => return None,
+            };
+            PlanStepSpec {
+                op: PlanOp::Press,
+                role: ax_role,
+                label: name.clone(),
+            }
+        }
+        _ => return None,
+    };
+    (!spec.label.trim().is_empty() && !spec.label.contains('\0')).then_some(spec)
+}
+
+pub(super) fn menu_path_valid(path: &[String]) -> bool {
+    (2..=8).contains(&path.len())
+        && path
+            .iter()
+            .all(|seg| !seg.trim().is_empty() && !seg.contains('\0') && seg.len() <= 512)
+}
+
 fn result(code: i32) -> Option<Result<(), String>> {
     match code {
-        0 => None,
+        0 | -12 => None,
         1 => Some(Ok(())),
         -2 => Some(Err(
             "原生窗口中存在多个同名控件，未操作。请指定 elementToken 或 nth。".into(),
@@ -263,6 +387,9 @@ fn result(code: i32) -> Option<Result<(), String>> {
             .unwrap_or_else(|| super::control::INTERRUPTED.into()))),
         -5 => Some(Err(
             "[WINDOW_MODAL] 目标窗口被对话框阻挡，未操作。请先检查弹窗。".into(),
+        )),
+        -8 => Some(Err(
+            "复选框为混合状态或无法读取勾选状态，未操作。".into(),
         )),
         -3 => Some(Err(
             "[ACTION_OUTCOME_UNKNOWN] 已发送赋值，但回读值不符。请先检查窗口，不要直接重试。"
@@ -441,6 +568,7 @@ pub(super) async fn perform(window: (i64, i64), step: &BatchStep) -> Option<Resu
 /// and AX tree scan, while still checking the cancellation permit and validating live window
 /// geometry/children/sheet invariants before every individual write.
 /// Returns `None` only on a clean pre-write miss (`completed == 0 && code == 0`).
+#[allow(dead_code)]
 pub(super) async fn perform_fields(
     window: (i64, i64),
     steps: &[BatchStep],
@@ -499,6 +627,147 @@ pub(super) async fn perform_fields(
         return None;
     }
     Some((completed, result(code).and_then(Result::err)))
+}
+
+/// Executes a contiguous heterogeneous prefix of native semantic AX steps (`SetValue` on
+/// textfield/searchfield/textarea, `SetChecked`, and an optional trailing `Press`) in ONE
+/// window + BFS scan while preserving strict per-step cancellation and read-back invariants.
+pub(super) async fn perform_plan(window: (i64, i64), steps: &[BatchStep]) -> NativePlanOutcome {
+    let mut specs = Vec::with_capacity(steps.len().min(32));
+    for step in steps.iter().take(32) {
+        let Some(spec) = plan_step(step) else {
+            break;
+        };
+        let is_press = matches!(spec.op, PlanOp::Press);
+        specs.push(spec);
+        // Stop immediately after a Press because it may open a sheet or mutate window layout.
+        if is_press {
+            break;
+        }
+    }
+    if specs.is_empty() {
+        return NativePlanOutcome::Miss;
+    }
+    let has_checked = specs.iter().any(|s| matches!(s.op, PlanOp::SetChecked(_)));
+    if let Some(state) = PRIMING.get() {
+        match state.wait(!has_checked).await {
+            Ok(true) => (),
+            Ok(false) => return NativePlanOutcome::Miss,
+            Err(error) => {
+                return NativePlanOutcome::Executed {
+                    completed: 0,
+                    changed_mask: 0,
+                    error: Some(error),
+                };
+            }
+        }
+    }
+    let (Ok(pid), Ok(wid)) = (i32::try_from(window.0), u32::try_from(window.1)) else {
+        return NativePlanOutcome::Miss;
+    };
+    let count = specs.len();
+    let prepared: Option<Vec<_>> = specs
+        .into_iter()
+        .map(|spec| {
+            let label = CString::new(spec.label).ok()?;
+            let (op, value) = match spec.op {
+                PlanOp::SetValue(v) => (1, Some(CString::new(v).ok()?)),
+                PlanOp::SetChecked(checked) => {
+                    (2, Some(CString::new(if checked { "1" } else { "0" }).ok()?))
+                }
+                PlanOp::Press => (3, None),
+            };
+            Some((op, spec.role, label, value))
+        })
+        .collect();
+    let Some(prepared) = prepared else {
+        return NativePlanOutcome::Miss;
+    };
+    let permit = super::control::current();
+    let (code, completed, changed_mask) = tokio::task::spawn_blocking(move || {
+        let c_steps: Vec<WiseAxPlanStep> = prepared
+            .iter()
+            .map(|(op, role, label, value)| WiseAxPlanStep {
+                op: *op,
+                role: role.as_ptr(),
+                label: label.as_ptr(),
+                value: value.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
+            })
+            .collect();
+        let mut completed = 0usize;
+        let mut changed_mask = 0u64;
+        // SAFETY: c_steps, all backing CStrings, static role strings, and permit outlive the synchronous call.
+        let code = unsafe {
+            wise_ax_perform_plan(
+                pid,
+                wid,
+                c_steps.as_ptr(),
+                count,
+                &mut completed,
+                &mut changed_mask,
+                allowed,
+                std::ptr::from_ref(&permit).cast(),
+            )
+        };
+        (code, completed, changed_mask)
+    })
+    .await
+    .unwrap_or((-1, 0, 0));
+    if completed > count || (code == 1) != (completed == count) {
+        return NativePlanOutcome::Executed {
+            completed: completed.min(count),
+            changed_mask,
+            error: Some("[ACTION_OUTCOME_UNKNOWN] 批量原生执行回执不一致，已停止操作。".into()),
+        };
+    }
+    if code == -12 && completed == 0 {
+        return NativePlanOutcome::UnsupportedTree;
+    }
+    if code == 0 && completed == 0 {
+        return NativePlanOutcome::Miss;
+    }
+    NativePlanOutcome::Executed {
+        completed,
+        changed_mask,
+        error: result(code).and_then(Result::err),
+    }
+}
+
+/// Directly invokes a native macOS `AXMenuBar` item chain without AppleScript/System Events.
+/// Returns `None` on a clean pre-write miss so the caller can delegate to `cua-driver`.
+pub(super) async fn invoke_menu(pid: i64, path: &[String]) -> Option<Result<(), String>> {
+    if !menu_path_valid(path) {
+        return None;
+    }
+    if let Some(state) = PRIMING.get() {
+        match state.wait(true).await {
+            Ok(true) => (),
+            Ok(false) => return None,
+            Err(error) => return Some(Err(error)),
+        }
+    }
+    let pid = i32::try_from(pid).ok()?;
+    let segments: Vec<CString> = path
+        .iter()
+        .map(|s| CString::new(s.trim()).ok())
+        .collect::<Option<Vec<_>>>()?;
+    let permit = super::control::current();
+    let code = tokio::task::spawn_blocking(move || {
+        let ptrs: Vec<*const c_char> = segments.iter().map(|s| s.as_ptr()).collect();
+        // SAFETY: ptrs, segments, and permit remain alive until the synchronous call returns.
+        unsafe {
+            wise_ax_invoke_menu(
+                pid,
+                ptrs.as_ptr(),
+                ptrs.len(),
+                allowed,
+                std::ptr::from_ref(&permit).cast(),
+            )
+        }
+    })
+    .await
+    .unwrap_or(-1);
+    result(code)
 }
 
 // None is a read-only miss. The driver may take over, but duplicate,
@@ -960,9 +1229,46 @@ mod tests {
     #[test]
     fn only_a_proven_no_write_can_fall_back() {
         assert!(result(0).is_none());
+        assert!(result(-12).is_none());
         assert!(result(1).unwrap().is_ok());
-        for code in [-1, -2, -3, -4, -5, -6, -7, 99] {
+        for code in [-1, -2, -3, -4, -5, -6, -7, -8, 99] {
             assert!(result(code).unwrap().is_err());
         }
+    }
+
+    #[test]
+    fn plan_step_and_menu_path_validate_eligibility() {
+        let tf: BatchStep = serde_json::from_value(
+            json!({"action":"set_value","role":"textfield","name":"标题","value":"hi"}),
+        )
+        .unwrap();
+        assert!(matches!(plan_step(&tf).unwrap().op, PlanOp::SetValue(_)));
+
+        let ta: BatchStep = serde_json::from_value(
+            json!({"action":"set_value","role":"textarea","name":"备注","value":"body"}),
+        )
+        .unwrap();
+        assert_eq!(plan_step(&ta).unwrap().role, c"AXTextArea");
+
+        let cb: BatchStep =
+            serde_json::from_value(json!({"action":"set_checked","name":"启用","checked":true}))
+                .unwrap();
+        assert_eq!(plan_step(&cb).unwrap().op, PlanOp::SetChecked(true));
+
+        let btn: BatchStep =
+            serde_json::from_value(json!({"action":"click","role":"tab","name":"常规"})).unwrap();
+        assert_eq!(plan_step(&btn).unwrap().op, PlanOp::Press);
+        assert_eq!(plan_step(&btn).unwrap().role, c"AXTab");
+
+        let bad_click: BatchStep = serde_json::from_value(
+            json!({"action":"click","role":"button","name":"提交","expectChange":true}),
+        )
+        .unwrap();
+        assert!(plan_step(&bad_click).is_none());
+
+        assert!(menu_path_valid(&["File".into(), "Export...".into()]));
+        assert!(!menu_path_valid(&["File".into()]));
+        assert!(!menu_path_valid(&["File".into(), " ".into()]));
+        assert!(!menu_path_valid(&["File".into(), "A\0B".into()]));
     }
 }

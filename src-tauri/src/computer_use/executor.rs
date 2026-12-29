@@ -9,7 +9,9 @@ use crate::computer_use::grounding::locate_element_visual;
 use crate::computer_use::mcp_client::{call_cua_mcp_persistent, replay_safe, McpFailure};
 use crate::computer_use::safety::{guard_batch_safety, guard_protected_app, guard_resolved_process};
 use crate::computer_use::store::{insert_trajectory, record_skill_outcome_conn};
-use crate::computer_use::vision_ocr::{recognize_text_regions_from_base64, warm_local_vision};
+use crate::computer_use::vision_ocr::{
+    locate_text_frame, recognize_frame, warm_local_vision, FrameBuffer,
+};
 use crate::computer_use::{ComputerUseConfig, GroundingProvider, DEFAULT_CUA_SESSION_NAME};
 use crate::cua_driver::{ensure_cua_daemon_running, resolve_cua_driver_executable_cached};
 use crate::wise_db::{unix_now_ms, WiseDb};
@@ -32,6 +34,8 @@ const MAX_ELEMENT_ANCHORS_PER_WINDOW: usize = 512;
 const MAX_RESOLVED_WINDOWS: usize = 128;
 const MAX_TRACKED_WINDOWS: usize = 64;
 const WINDOW_CACHE_TTL: Duration = Duration::from_secs(15);
+const CAPABILITY_CACHE_TTL: Duration = Duration::from_secs(15);
+const VISUAL_CHANGE_HAMMING_THRESHOLD: u32 = 4;
 
 /// Medium-TTL cache for `(session, app_lower, title_lower) -> (pid, window_id)` so consecutive
 /// LLM turns (`desktop_inspect` -> `desktop_act_batch` -> `desktop_verify`) skip redundant
@@ -125,6 +129,10 @@ struct WindowState {
     capture_size: Option<CaptureSize>,
     zoom: Option<ZoomProjection>,
     anchors: HashMap<String, ElementAnchor>,
+    native_ax_unsupported_until: Option<Instant>,
+    empty_ax_observed_at: Option<Instant>,
+    last_visual_dhash: Option<u64>,
+    visual_changed_since_batch: bool,
 }
 
 impl WindowState {
@@ -135,6 +143,72 @@ impl WindowState {
         self.capture_size = None;
         self.zoom = None;
     }
+}
+
+fn window_skips_native_ax(session: Option<&str>, pid: i64, window_id: i64) -> bool {
+    let mut cache = window_cache();
+    let Some(state) = cache.get(&(effective_session(session), pid, window_id)) else {
+        return false;
+    };
+    if let Some(until) = state.native_ax_unsupported_until {
+        if Instant::now() < until {
+            return true;
+        }
+        state.native_ax_unsupported_until = None;
+    }
+    false
+}
+
+fn mark_window_native_ax_unsupported(session: Option<&str>, pid: i64, window_id: i64) {
+    let mut cache = window_cache();
+    let state = cache.get_or_insert((effective_session(session), pid, window_id));
+    state.native_ax_unsupported_until = Some(Instant::now() + CAPABILITY_CACHE_TTL);
+}
+
+fn window_known_empty_ax(session: Option<&str>, pid: i64, window_id: i64) -> bool {
+    let mut cache = window_cache();
+    let Some(state) = cache.get(&(effective_session(session), pid, window_id)) else {
+        return false;
+    };
+    if let Some(at) = state.empty_ax_observed_at {
+        if at.elapsed() <= CAPABILITY_CACHE_TTL {
+            return true;
+        }
+        state.empty_ax_observed_at = None;
+    }
+    false
+}
+
+fn mark_window_empty_ax(session: Option<&str>, pid: i64, window_id: i64, is_empty: bool) {
+    let mut cache = window_cache();
+    let state = cache.get_or_insert((effective_session(session), pid, window_id));
+    state.empty_ax_observed_at = is_empty.then(Instant::now);
+}
+
+fn update_window_visual_dhash(
+    session: Option<&str>,
+    pid: i64,
+    window_id: i64,
+    dhash: u64,
+) -> Option<u32> {
+    let mut cache = window_cache();
+    let state = cache.get_or_insert((effective_session(session), pid, window_id));
+    let dist = state
+        .last_visual_dhash
+        .map(|prev| super::vision_ocr::dhash_hamming(prev, dhash));
+    state.last_visual_dhash = Some(dhash);
+    if dist.is_some_and(|d| d >= VISUAL_CHANGE_HAMMING_THRESHOLD) {
+        state.visual_changed_since_batch = true;
+    }
+    dist
+}
+
+fn take_window_visual_changed(session: Option<&str>, pid: i64, window_id: i64) -> bool {
+    let mut cache = window_cache();
+    let Some(state) = cache.get(&(effective_session(session), pid, window_id)) else {
+        return false;
+    };
+    std::mem::replace(&mut state.visual_changed_since_batch, false)
 }
 
 type WindowKey = (String, i64, i64);
@@ -224,6 +298,9 @@ pub(super) fn invalidate_activated_app(pid: i64) {
         if *owner == pid {
             state.invalidate_pixels();
             state.geometry_invalid = true;
+            state.last_visual_dhash = None;
+            state.visual_changed_since_batch = false;
+            state.native_ax_unsupported_until = None;
         }
     }
 }
@@ -1943,7 +2020,13 @@ pub async fn desktop_inspect(
     {
         warm_local_vision();
     }
-    let need_capture_for_regions = req.parse_visual_regions;
+    let proactive_screenshot = config.auto_visual_regions_on_empty_ax
+        && !req.parse_visual_regions
+        && req.include_accessibility_tree != Some(false)
+        && req.query.as_deref().is_none_or(|q| q.trim().is_empty())
+        && req.since.as_deref().is_none_or(|q| q.trim().is_empty())
+        && window_known_empty_ax(session, pid, window_id);
+    let need_capture_for_regions = req.parse_visual_regions || proactive_screenshot;
     let mut args = Map::new();
     args.insert("pid".to_string(), json!(pid));
     args.insert("window_id".to_string(), json!(window_id));
@@ -2026,11 +2109,14 @@ pub async fn desktop_inspect(
     }
 
     // A filtered miss or an empty diff says nothing about the full AX tree.
-    let wants_auto_regions = config.auto_visual_regions_on_empty_ax
-        && req.include_accessibility_tree != Some(false)
+    let is_full_ax_inspect = req.include_accessibility_tree != Some(false)
         && req.query.as_deref().is_none_or(|q| q.trim().is_empty())
-        && req.since.as_deref().is_none_or(|q| q.trim().is_empty())
-        && snapshot_tree_looks_empty_or_degraded(&raw);
+        && req.since.as_deref().is_none_or(|q| q.trim().is_empty());
+    let ax_looks_empty = is_full_ax_inspect && snapshot_tree_looks_empty_or_degraded(&raw);
+    if is_full_ax_inspect {
+        mark_window_empty_ax(session, pid, window_id, ax_looks_empty);
+    }
+    let wants_auto_regions = config.auto_visual_regions_on_empty_ax && ax_looks_empty;
     let should_parse_regions = req.parse_visual_regions || wants_auto_regions;
 
     if should_parse_regions {
@@ -2050,16 +2136,20 @@ pub async fn desktop_inspect(
         let cap_id = extract_capture_id(&raw);
         let mut populated_by_native = false;
         if let Some((img_b64, width, height)) = img_info {
-            if let Ok(regions) =
-                recognize_text_regions_from_base64(img_b64, width, height, 80, 0.35).await
-            {
-                if let Some(obj) = raw.as_object_mut() {
-                    obj.insert("visualRegions".to_string(), regions);
-                    if let Some(ref cid) = cap_id {
-                        obj.insert("capture_id".to_string(), json!(cid));
-                    }
+            if let Ok(frame) = FrameBuffer::from_base64(img_b64, width, height) {
+                #[cfg(target_os = "macos")]
+                if let Some(dhash) = frame.dhash64_cached() {
+                    update_window_visual_dhash(session, pid, window_id, dhash);
                 }
-                populated_by_native = true;
+                if let Ok(regions) = recognize_frame(frame, 80, 0.35).await {
+                    if let Some(obj) = raw.as_object_mut() {
+                        obj.insert("visualRegions".to_string(), regions);
+                        if let Some(ref cid) = cap_id {
+                            obj.insert("capture_id".to_string(), json!(cid));
+                        }
+                    }
+                    populated_by_native = true;
+                }
             }
         }
 
@@ -3298,6 +3388,16 @@ pub async fn desktop_locate_many(
     let cid = extract_capture_id(&snap).ok_or("当前窗口缺少截图标识，请重新检查窗口。")?;
     let (pixels, width, height) =
         extract_screenshot_and_size(&snap).ok_or("未取得有效截图及像素尺寸，请重新检查窗口。")?;
+    let frame = FrameBuffer::from_base64(pixels, width, height)?;
+    #[cfg(target_os = "macos")]
+    if let (Some(pid), Some(wid)) = (
+        snap["resolvedPid"].as_i64(),
+        snap["resolvedWindowId"].as_i64(),
+    ) {
+        if let Some(dhash) = frame.dhash64_cached() {
+            update_window_visual_dhash(session, pid, wid, dhash);
+        }
+    }
     let controls = super::semantic_point::Controls::new(&snap, width, height);
     let mut results: Vec<_> = req.targets.iter().map(|s| controls.resolve(s)).collect();
     #[cfg(test)]
@@ -3312,7 +3412,7 @@ pub async fn desktop_locate_many(
     // Icon-only batches can still finish without ever initializing Vision.
     let text_targets: Vec<_> = unresolved.iter().copied()
         .filter(|q| !q.trim().starts_with("symbol:")).collect();
-    let recognize = || super::vision_ocr::locate_text(pixels, width, height, &text_targets);
+    let recognize = || locate_text_frame(std::sync::Arc::clone(&frame), &text_targets);
     // The live AX read and shape search share no data. Keep their indices
     // in the same compact order and let exclusion win over a shape hit.
     let check_disabled = async {
@@ -3335,7 +3435,7 @@ pub async fn desktop_locate_many(
     };
     let ((blocked, early_ocr), shapes) = tokio::join!(
         filtered_ocr,
-        super::symbols::locate(pixels, width, height, &unresolved),
+        super::symbols::locate_frame(std::sync::Arc::clone(&frame), &unresolved),
     );
     #[cfg(test)]
     if std::env::var_os("WISE_CU_PROFILE").is_some() {
@@ -3381,7 +3481,9 @@ pub async fn desktop_locate_many(
         if let Ok(regions) = regions {
             let index = super::visual_match::Proposals::new(&regions);
             let queries: Vec<_> = remaining.iter().map(|&i| req.targets[i].as_str()).collect();
-            let points = index.locate(pixels, width, height, &queries).await;
+            let points = index
+                .locate_frame(std::sync::Arc::clone(&frame), &queries)
+                .await;
             for (i, point) in remaining.into_iter().zip(points) {
                 if let Some((x, y, text, engine)) = point {
                     if (0..i64::from(width)).contains(&x) && (0..i64::from(height)).contains(&y) {
@@ -3530,6 +3632,17 @@ async fn locate_visual_target(
     let will_run_local_ocr =
         (local_only || (config.auto_visual_regions_on_empty_ax && simple_label))
             && !target.trim().starts_with("symbol:");
+    let shared_frame = if has_symbol_alias || will_run_local_ocr {
+        Some(FrameBuffer::from_base64(img_b64, width, height)?)
+    } else {
+        None
+    };
+    #[cfg(target_os = "macos")]
+    if let Some(ref frame) = shared_frame {
+        if let Some(dhash) = frame.dhash64_cached() {
+            update_window_visual_dhash(session, resolved_pid, resolved_wid, dhash);
+        }
+    }
     let run_excluded = async {
         #[cfg(target_os = "macos")]
         if needs_excluded_check && config.native_ax_actions {
@@ -3544,27 +3657,22 @@ async fn locate_visual_target(
     let mut symbol_hit: Option<Value> = None;
     let target_slice = [target];
     if has_symbol_alias {
+        let frame = std::sync::Arc::clone(shared_frame.as_ref().unwrap());
         let (excluded, mut points) = tokio::join!(
             run_excluded,
-            super::symbols::locate(img_b64, width, height, &target_slice),
+            super::symbols::locate_frame(frame, &target_slice),
         );
         if excluded {
             return Err("原生控件已禁用、受保护或被对话框遮挡。".into());
         }
         symbol_hit = points.pop().flatten();
     } else if will_run_local_ocr {
+        let frame = std::sync::Arc::clone(shared_frame.as_ref().unwrap());
         let ocr_fut = async {
             if proposals {
-                super::vision_ocr::locate_text(img_b64, width, height, &target_slice).await
+                locate_text_frame(frame, &target_slice).await
             } else {
-                recognize_text_regions_from_base64(
-                    img_b64,
-                    width,
-                    height,
-                    1024,
-                    if for_click { 0.0 } else { 0.25 },
-                )
-                .await
+                recognize_frame(frame, 1024, if for_click { 0.0 } else { 0.25 }).await
             }
         };
         let (excluded, ocr_res) = tokio::join!(run_excluded, ocr_fut);
@@ -3597,16 +3705,15 @@ async fn locate_visual_target(
         }
     };
     if will_run_local_ocr {
+        let frame = shared_frame.as_ref().unwrap();
         let regions = match precomputed_ocr {
             Some(res) => res,
             None if proposals => {
-                super::vision_ocr::locate_text(img_b64, width, height, &[target]).await
+                locate_text_frame(std::sync::Arc::clone(frame), &[target]).await
             }
             None => {
-                recognize_text_regions_from_base64(
-                    img_b64,
-                    width,
-                    height,
+                recognize_frame(
+                    std::sync::Arc::clone(frame),
                     1024,
                     if for_click { 0.0 } else { 0.25 },
                 )
@@ -3616,7 +3723,10 @@ async fn locate_visual_target(
         if let Ok(regions) = regions {
             let found = if proposals {
                 super::visual_match::Proposals::new(&regions)
-                    .locate(img_b64, width, height, &[target]).await.pop().flatten()
+                    .locate_frame(std::sync::Arc::clone(frame), &[target])
+                    .await
+                    .pop()
+                    .flatten()
             } else {
                 choose(&regions)?.map(|(x, y, text)| (x, y, text, &regions["engine"]))
             };
@@ -4659,6 +4769,7 @@ pub enum HealingHint {
     EscalatePixel,
     EscalateForeground,
     EscalateVisualOcr,
+    EscalatePaste,
 }
 
 fn looks_like_ax_target_miss(lower: &str) -> bool {
@@ -4668,6 +4779,14 @@ fn looks_like_ax_target_miss(lower: &str) -> bool {
         || lower.contains("ax_not_found")
         || lower.contains("no element matching")
         || lower.contains("cannot find element")
+}
+
+fn looks_like_ax_value_unsupported(lower: &str) -> bool {
+    lower.contains("attribute_not_settable")
+        || lower.contains("not_settable")
+        || lower.contains("cannot_set_value")
+        || lower.contains("axvalue_unsupported")
+        || lower.contains("unsupported_action")
 }
 
 fn scan_healing_hint_in_value(val: &Value, allow_foreground: bool) -> Option<HealingHint> {
@@ -4681,6 +4800,9 @@ fn scan_healing_hint_in_value(val: &Value, allow_foreground: bool) -> Option<Hea
                     }
                     if allow_foreground && looks_like_foreground_escalation_reason(&lower) {
                         return Some(HealingHint::EscalateForeground);
+                    }
+                    if looks_like_ax_value_unsupported(&lower) {
+                        return Some(HealingHint::EscalatePaste);
                     }
                     if looks_like_ax_target_miss(&lower) {
                         return Some(HealingHint::EscalateVisualOcr);
@@ -4741,6 +4863,9 @@ pub fn detect_healing_hint(
         }
         if allow_foreground && looks_like_foreground_escalation_reason(&lower) {
             return Some(HealingHint::EscalateForeground);
+        }
+        if looks_like_ax_value_unsupported(&lower) {
+            return Some(HealingHint::EscalatePaste);
         }
         if looks_like_ax_target_miss(&lower) {
             return Some(HealingHint::EscalateVisualOcr);
@@ -4809,7 +4934,8 @@ pub fn extract_visual_fallback_target_with_anchor(
         }
         BatchStep::DoubleClick { name, nth, .. }
         | BatchStep::RightClick { name, nth, .. }
-        | BatchStep::TripleClick { name, nth, .. } => {
+        | BatchStep::TripleClick { name, nth, .. }
+        | BatchStep::Type { name, nth, .. } => {
             let label = name
                 .as_deref()
                 .map(str::trim)
@@ -4873,6 +4999,16 @@ pub fn build_visual_healed_step(
             ..
         }
         | BatchStep::RightClick {
+            element_token,
+            role,
+            name,
+            x,
+            y,
+            from_zoom,
+            capture_id,
+            ..
+        }
+        | BatchStep::Type {
             element_token,
             role,
             name,
@@ -5017,6 +5153,41 @@ pub fn build_healed_step_with_anchor(
                 } else {
                     None
                 }
+            }
+            _ => None,
+        },
+        HealingHint::EscalatePaste => match &cloned {
+            BatchStep::SetValue {
+                element_token,
+                role,
+                name,
+                nth,
+                value,
+            } if value.is_ascii()
+                && value.len() <= 128
+                && value.bytes().all(|b| (0x20..=0x7e).contains(&b)) =>
+            {
+                let (ax_x, ax_y) = anchor.map_or((None, None), |a| (a.x, a.y));
+                let has_target = element_token.is_some()
+                    || role.as_deref().is_some_and(|s| !s.trim().is_empty())
+                    || name.as_deref().is_some_and(|s| !s.trim().is_empty())
+                    || (ax_x.is_some() && ax_y.is_some());
+                if !has_target {
+                    return None;
+                }
+                Some(BatchStep::Type {
+                    text: value.clone(),
+                    element_token: element_token.clone(),
+                    role: role.clone(),
+                    name: name.clone(),
+                    nth: *nth,
+                    x: ax_x,
+                    y: ax_y,
+                    from_zoom: false,
+                    capture_id: None,
+                    submit: false,
+                    delivery_mode: None,
+                })
             }
             _ => None,
         },
@@ -5262,41 +5433,96 @@ pub async fn execute_act_batch(
             break;
         }
         #[cfg(target_os = "macos")]
-        if allow_native && matches!(req.steps[cursor], BatchStep::SetValue { .. }) {
+        if allow_native
+            && resolved_window.is_some_and(|(p, w)| !window_skips_native_ax(session, p, w))
+            && matches!(
+                req.steps[cursor],
+                BatchStep::SetValue { .. } | BatchStep::SetChecked(_) | BatchStep::Click { .. }
+            )
+            && super::native_ax::plan_step(&req.steps[cursor]).is_some()
+        {
             if let Some(window) = resolved_window {
-                super::skydive::notify_live_step_start(cursor, &req.steps[cursor], resolved_window);
-                let batch_started = Instant::now();
-                if let Some((completed, error)) =
-                    super::native_ax::perform_fields(window, &req.steps[cursor..]).await
+                // Only route single Click through `perform_plan` when it is NOT immediately
+                // followed by a wait/assert that can share a driver observation.
+                let is_single_eligible = matches!(
+                    req.steps[cursor],
+                    BatchStep::SetValue { .. } | BatchStep::SetChecked(_)
+                ) || req
+                    .steps
+                    .get(cursor + 1)
+                    .is_some_and(|next| super::native_ax::plan_step(next).is_none());
+                // Prefer `perform_plan` for heterogeneous runs (2+ steps) or any SetValue head.
+                // Standalone SetChecked goes straight to `native_ax::set_checked` to avoid extra scan on miss.
+                let plan_len = req.steps[cursor..]
+                    .iter()
+                    .take(32)
+                    .take_while(|s| super::native_ax::plan_step(s).is_some())
+                    .count();
+                if is_single_eligible
+                    && (plan_len >= 2 || matches!(req.steps[cursor], BatchStep::SetValue { .. }))
                 {
-                    if completed > 0 {
-                        retire_window_pixels(window.0, window.1);
-                        final_state = None;
+                    super::skydive::notify_live_step_start(
+                        cursor,
+                        &req.steps[cursor],
+                        resolved_window,
+                    );
+                    let batch_started = Instant::now();
+                    match super::native_ax::perform_plan(window, &req.steps[cursor..]).await {
+                        super::native_ax::NativePlanOutcome::UnsupportedTree => {
+                            mark_window_native_ax_unsupported(session, window.0, window.1);
+                            super::metrics()
+                                .ax_unsupported_skips
+                                .fetch_add(1, Ordering::Relaxed);
+                        }
+                        super::native_ax::NativePlanOutcome::Miss => {}
+                        super::native_ax::NativePlanOutcome::Executed {
+                            completed,
+                            changed_mask,
+                            error,
+                        } => {
+                            if changed_mask != 0 {
+                                retire_window_pixels(window.0, window.1);
+                                final_state = None;
+                            }
+                            if completed > 0 {
+                                super::metrics()
+                                    .ax_plan_hits
+                                    .fetch_add(1, Ordering::Relaxed);
+                                super::metrics()
+                                    .ax_plan_steps
+                                    .fetch_add(completed as u64, Ordering::Relaxed);
+                            }
+                            let elapsed = batch_started.elapsed().as_millis() as u64;
+                            let consumed = completed + usize::from(error.is_some());
+                            for offset in 0..consumed {
+                                let idx = cursor + offset;
+                                let step = &req.steps[idx];
+                                let ok = offset < completed;
+                                let changed = if ok {
+                                    Some((changed_mask & (1u64 << offset)) != 0)
+                                } else {
+                                    None
+                                };
+                                outcomes.push(BatchStepOutcome {
+                                    index: idx,
+                                    action: step_action_label(step).to_string(),
+                                    ok,
+                                    duration_ms: if offset == 0 { elapsed } else { 0 },
+                                    route_tier: "R3-AX".into(),
+                                    state_changed: changed,
+                                    retried_with_visual: false,
+                                    auto_healed: false,
+                                    detail: if ok { None } else { error.clone() },
+                                });
+                            }
+                            cursor += completed;
+                            if let Some(reason) = error {
+                                last_error = Some(reason);
+                                break;
+                            }
+                            continue;
+                        }
                     }
-                    let elapsed = batch_started.elapsed().as_millis() as u64;
-                    let consumed = completed + usize::from(error.is_some());
-                    for offset in 0..consumed {
-                        let idx = cursor + offset;
-                        let step = &req.steps[idx];
-                        let ok = offset < completed;
-                        outcomes.push(BatchStepOutcome {
-                            index: idx,
-                            action: step_action_label(step).to_string(),
-                            ok,
-                            duration_ms: if offset == 0 { elapsed } else { 0 },
-                            route_tier: "R3-AX".into(),
-                            state_changed: None,
-                            retried_with_visual: false,
-                            auto_healed: false,
-                            detail: if ok { None } else { error.clone() },
-                        });
-                    }
-                    cursor += completed;
-                    if let Some(reason) = error {
-                        last_error = Some(reason);
-                        break;
-                    }
-                    continue;
                 }
             }
         }
@@ -5371,7 +5597,9 @@ pub async fn execute_act_batch(
                 // fall through to the original driver with the same step.
                 #[cfg(target_os = "macos")]
                 if allow_native
-                    && pending_heal_mark.is_none() && !expect_change
+                    && pending_heal_mark.is_none()
+                    && !expect_change
+                    && resolved_window.is_some_and(|(p, w)| !window_skips_native_ax(session, p, w))
                 {
                     if let (Some(window), Some((index, step))) = (resolved_window, seg_queue.first()) {
                         let is_check = matches!(step, BatchStep::WaitFor { .. } | BatchStep::AssertState { .. });
@@ -5641,29 +5869,32 @@ pub async fn execute_act_batch(
                                     }
                                 }
                                 seg_queue = next_queue;
-                                if healed_via_ocr {
-                                    used_visual = true;
-                                    pending_heal_mark = Some((
-                                        fail_idx,
-                                        "auto-healed via Apple Vision OCR".to_string(),
-                                        true,
-                                    ));
-                                    warnings.push(format!(
-                                        "第 {} 步 AX 未命中，已改用视觉定位重试。",
-                                        fail_idx + 1
-                                    ));
-                                } else {
-                                    pending_heal_mark = Some((
-                                        fail_idx,
-                                        format!("auto-healed via {h:?}"),
-                                        false,
-                                    ));
-                                    warnings.push(format!(
-                                        "第 {} 步正在按驱动提示重试（{h:?}）。",
-                                        fail_idx + 1
-                                    ));
-                                }
-                                continue;
+                                    if healed_via_ocr {
+                                        used_visual = true;
+                                        pending_heal_mark = Some((
+                                            fail_idx,
+                                            "auto-healed via Apple Vision OCR".to_string(),
+                                            true,
+                                        ));
+                                        warnings.push(format!(
+                                            "第 {} 步 AX 未命中，已改用视觉定位重试。",
+                                            fail_idx + 1
+                                        ));
+                                    } else {
+                                        pending_heal_mark = Some((
+                                            fail_idx,
+                                            format!("auto-healed via {h:?}"),
+                                            false,
+                                        ));
+                                        warnings.push(format!(
+                                            "第 {} 步正在按驱动提示重试（{h:?}）。",
+                                            fail_idx + 1
+                                        ));
+                                    }
+                                    super::metrics()
+                                        .auto_heals_succeeded
+                                        .fetch_add(1, Ordering::Relaxed);
+                                    continue;
                             }
                         }
                     }
@@ -5790,6 +6021,57 @@ pub async fn execute_act_batch(
                     };
                     match target_res {
                         Ok((pid, wid)) => {
+                            #[cfg(target_os = "macos")]
+                            if allow_native {
+                                if let Some(native_res) =
+                                    super::native_ax::invoke_menu(pid, path).await
+                                {
+                                    match native_res {
+                                        Ok(()) => {
+                                            retire_window_pixels(pid, wid);
+                                            final_state = None;
+                                            super::metrics()
+                                                .ax_menu_hits
+                                                .fetch_add(1, Ordering::Relaxed);
+                                            outcomes.push(BatchStepOutcome {
+                                                index: cursor,
+                                                action: "invoke_menu".to_string(),
+                                                ok: true,
+                                                duration_ms: step_started.elapsed().as_millis()
+                                                    as u64,
+                                                route_tier: "R3-AX-menu".to_string(),
+                                                state_changed: Some(true),
+                                                retried_with_visual: false,
+                                                auto_healed: false,
+                                                detail: Some(path.join(" > ")),
+                                            });
+                                            flush_live_outcomes(
+                                                &mut emitted_outcome_count,
+                                                &outcomes,
+                                                resolved_window,
+                                            );
+                                            cursor += 1;
+                                            continue;
+                                        }
+                                        Err(err) => {
+                                            outcomes.push(BatchStepOutcome {
+                                                index: cursor,
+                                                action: "invoke_menu".to_string(),
+                                                ok: false,
+                                                duration_ms: step_started.elapsed().as_millis()
+                                                    as u64,
+                                                route_tier: "R3-AX-menu".to_string(),
+                                                state_changed: None,
+                                                retried_with_visual: false,
+                                                auto_healed: false,
+                                                detail: Some(err.clone()),
+                                            });
+                                            last_error = Some(err);
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
                             match call_cua_tool_with_session(
                                 "invoke_menu",
                                 &json!({ "pid": pid, "window_id": wid, "path": path }),
@@ -6342,10 +6624,14 @@ pub async fn execute_act_batch(
 
     let (stuck_detected, unchanged_streak) = match (resolved_window, final_state.as_ref()) {
         (Some((pid, wid)), Some(fs)) => {
-            let has_verified = outcomes.iter().any(|o| {
-                o.ok && (matches!(o.action.as_str(), "assert_state" | "invoke_menu" | "set_checked" | "scroll_to")
-                    || o.state_changed == Some(true))
-            });
+            let visual_changed = take_window_visual_changed(session, pid, wid);
+            let has_verified = visual_changed
+                || outcomes.iter().any(|o| {
+                    o.ok && (matches!(
+                        o.action.as_str(),
+                        "assert_state" | "invoke_menu" | "set_checked" | "scroll_to"
+                    ) || o.state_changed == Some(true))
+                });
             update_stuck_guard(&effective_session(session), pid, wid, fs, has_verified)
         }
         _ => (false, 0),
@@ -7556,5 +7842,85 @@ mod tests {
         assert_eq!(projected_tok.screen_pt, Some((310.0, 200.0)));
         assert_eq!(projected_tok.resolved_label.as_deref(), Some("点击「导出报告」"));
         invalidate_window_cache_for_session(sess);
+    }
+
+    #[test]
+    fn capability_cache_tracks_unsupported_ax_empty_ax_and_visual_delta() {
+        let sess = Some("cap-test-session");
+        let (pid, wid) = (5511, 6622);
+        assert!(!window_skips_native_ax(sess, pid, wid));
+        assert!(!window_known_empty_ax(sess, pid, wid));
+
+        mark_window_native_ax_unsupported(sess, pid, wid);
+        assert!(window_skips_native_ax(sess, pid, wid));
+
+        mark_window_empty_ax(sess, pid, wid, true);
+        assert!(window_known_empty_ax(sess, pid, wid));
+        mark_window_empty_ax(sess, pid, wid, false);
+        assert!(!window_known_empty_ax(sess, pid, wid));
+
+        assert_eq!(update_window_visual_dhash(sess, pid, wid, 0), None);
+        assert_eq!(update_window_visual_dhash(sess, pid, wid, 0b11), Some(2));
+        assert!(!take_window_visual_changed(sess, pid, wid));
+        assert_eq!(update_window_visual_dhash(sess, pid, wid, 0b111111), Some(4));
+        assert!(take_window_visual_changed(sess, pid, wid));
+        assert!(!take_window_visual_changed(sess, pid, wid));
+
+        invalidate_window_cache_for_session(sess);
+        assert!(!window_skips_native_ax(sess, pid, wid));
+    }
+
+    #[test]
+    fn healing_supports_set_value_paste_fallback_and_type_visual_ocr() {
+        let raw = json!({ "error": "attribute_not_settable: AXValue" });
+        assert_eq!(
+            detect_healing_hint(Some(&raw), None, false),
+            Some(HealingHint::EscalatePaste)
+        );
+        let sv: BatchStep = serde_json::from_value(json!({
+            "action": "set_value",
+            "role": "textfield",
+            "name": "Email",
+            "value": "hi@wise.dev"
+        }))
+        .unwrap();
+        let healed =
+            build_healed_step_with_anchor(&sv, &HealingHint::EscalatePaste, None).unwrap();
+        assert!(matches!(healed, BatchStep::Type { text, .. } if text == "hi@wise.dev"));
+
+        // Non-ASCII values must not silently degrade to ASCII typing.
+        let cjk_sv: BatchStep = serde_json::from_value(json!({
+            "action": "set_value",
+            "role": "textfield",
+            "name": "备注",
+            "value": "中文内容"
+        }))
+        .unwrap();
+        assert!(build_healed_step_with_anchor(&cjk_sv, &HealingHint::EscalatePaste, None).is_none());
+
+        let ty: BatchStep = serde_json::from_value(json!({
+            "action": "type",
+            "role": "textfield",
+            "name": "Search",
+            "text": "wise"
+        }))
+        .unwrap();
+        assert_eq!(
+            extract_visual_fallback_target_with_anchor(&ty, None),
+            Some(("Search".to_string(), None))
+        );
+        let vis_ty = build_visual_healed_step(&ty, 120, 80, Some("cap1".into())).unwrap();
+        assert!(matches!(
+            vis_ty,
+            BatchStep::Type {
+                x: Some(120),
+                y: Some(80),
+                capture_id: Some(ref c),
+                element_token: None,
+                role: None,
+                name: None,
+                ..
+            } if c == "cap1"
+        ));
     }
 }

@@ -879,6 +879,7 @@ pub fn run() {
             crate::session_title_ai::generate_session_title,
             git_commands::git_status,
             git_commands::git_status_summary,
+            git_commands::git_workspaces_dirty_status,
             git_commands::git_commit_message_context,
             git_commands::git_stage,
             git_commands::git_stage_paths,

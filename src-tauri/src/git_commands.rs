@@ -54,6 +54,16 @@ pub(crate) struct GitStatusSummaryResponse {
     upstream: Option<String>,
 }
 
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct GitWorkspaceDirtyStatus {
+    path: String,
+    is_git_repo: bool,
+    changed_count: usize,
+    staged_count: usize,
+    unstaged_count: usize,
+}
+
 #[derive(Serialize, Clone)]
 pub(crate) struct GitLogEntry {
     sha: String,
@@ -798,6 +808,104 @@ pub(crate) async fn git_status_summary(path: String) -> Result<GitStatusSummaryR
             unstaged_count,
             upstream,
         })
+    })
+    .await
+}
+
+fn compute_workspace_dirty_status(path: &str) -> GitWorkspaceDirtyStatus {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return GitWorkspaceDirtyStatus {
+            path: String::new(),
+            is_git_repo: false,
+            changed_count: 0,
+            staged_count: 0,
+            unstaged_count: 0,
+        };
+    }
+
+    let Ok(repo) = open_repo(trimmed) else {
+        return GitWorkspaceDirtyStatus {
+            path: trimmed.to_string(),
+            is_git_repo: false,
+            changed_count: 0,
+            staged_count: 0,
+            unstaged_count: 0,
+        };
+    };
+
+    let mut opts = StatusOptions::new();
+    opts.include_untracked(true);
+    opts.include_ignored(false);
+    opts.recurse_untracked_dirs(true);
+
+    let Ok(statuses) = repo.statuses(Some(&mut opts)) else {
+        return GitWorkspaceDirtyStatus {
+            path: trimmed.to_string(),
+            is_git_repo: false,
+            changed_count: 0,
+            staged_count: 0,
+            unstaged_count: 0,
+        };
+    };
+
+    let mut changed_count = 0usize;
+    let mut staged_count = 0usize;
+    let mut unstaged_count = 0usize;
+
+    for entry in statuses.iter() {
+        let status = entry.status();
+        let file_path = entry.path().unwrap_or("");
+        if file_path.is_empty() {
+            continue;
+        }
+        let is_index = status.is_index_new()
+            || status.is_index_modified()
+            || status.is_index_deleted()
+            || status.is_index_renamed()
+            || status.is_index_typechange();
+        let is_wt = status.is_wt_new()
+            || status.is_wt_modified()
+            || status.is_wt_deleted()
+            || status.is_wt_renamed()
+            || status.is_wt_typechange()
+            || status.is_conflicted();
+
+        if is_index {
+            staged_count += 1;
+        }
+        if is_wt {
+            unstaged_count += 1;
+        }
+        if is_index || is_wt {
+            changed_count += 1;
+        }
+    }
+
+    GitWorkspaceDirtyStatus {
+        path: trimmed.to_string(),
+        is_git_repo: true,
+        changed_count,
+        staged_count,
+        unstaged_count,
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn git_workspaces_dirty_status(
+    paths: Vec<String>,
+) -> Result<Vec<GitWorkspaceDirtyStatus>, String> {
+    run_git_blocking("git_workspaces_dirty_status", move || {
+        let mut seen = HashSet::new();
+        let unique_paths: Vec<String> = paths
+            .into_iter()
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty() && seen.insert(p.clone()))
+            .collect();
+        Ok(unique_paths
+            .par_iter()
+            .map(|path| compute_workspace_dirty_status(path))
+            .collect())
     })
     .await
 }
@@ -3695,6 +3803,92 @@ mod git_status_line_totals_tests {
             .find(|f| f.path == "new.txt")
             .expect("untracked file in unstaged list");
         assert_eq!(untracked.additions, 3, "new.txt line count");
+    }
+
+    #[tokio::test]
+    async fn git_workspaces_dirty_status_reports_clean_dirty_mixed_and_non_git_repos() {
+        let clean_dir = tempdir().expect("clean tempdir");
+        let clean_path = clean_dir.path().to_string_lossy().to_string();
+        let clean_repo = Repository::init(clean_dir.path()).expect("init clean repo");
+        write_and_commit(&clean_repo, "README.md", "clean\n");
+        drop(clean_repo);
+
+        let dirty_dir = tempdir().expect("dirty tempdir");
+        let dirty_path = dirty_dir.path().to_string_lossy().to_string();
+        let dirty_repo = Repository::init(dirty_dir.path()).expect("init dirty repo");
+        write_and_commit(&dirty_repo, "tracked.txt", "line1\n");
+        drop(dirty_repo);
+
+        // MM: staged modification + further working-tree modification (counts once in changed, once in staged, once in unstaged)
+        let tracked = dirty_dir.path().join("tracked.txt");
+        fs::write(&tracked, "line1\nline2\n").expect("write staged change");
+        Command::new("git")
+            .args(["add", "tracked.txt"])
+            .current_dir(dirty_dir.path())
+            .output()
+            .expect("git add tracked");
+        fs::write(&tracked, "line1\nline2\nline3\n").expect("write wt change");
+
+        // Pure staged new file
+        let staged_new = dirty_dir.path().join("staged_new.txt");
+        fs::write(&staged_new, "new\n").expect("write staged_new");
+        Command::new("git")
+            .args(["add", "staged_new.txt"])
+            .current_dir(dirty_dir.path())
+            .output()
+            .expect("git add staged_new");
+
+        // Untracked file
+        fs::write(dirty_dir.path().join("untracked.txt"), "u\n").expect("write untracked");
+
+        let plain_dir = tempdir().expect("plain tempdir");
+        let plain_path = plain_dir.path().to_string_lossy().to_string();
+
+        let missing_path = plain_dir
+            .path()
+            .join("does-not-exist")
+            .to_string_lossy()
+            .to_string();
+
+        let results = git_workspaces_dirty_status(vec![
+            clean_path.clone(),
+            dirty_path.clone(),
+            dirty_path.clone(), // duplicate should be deduplicated
+            plain_path.clone(),
+            missing_path.clone(),
+            "   ".to_string(),
+        ])
+        .await
+        .expect("git_workspaces_dirty_status");
+
+        assert_eq!(results.len(), 4);
+
+        let clean = results.iter().find(|r| r.path == clean_path).expect("clean");
+        assert!(clean.is_git_repo);
+        assert_eq!(clean.changed_count, 0);
+        assert_eq!(clean.staged_count, 0);
+        assert_eq!(clean.unstaged_count, 0);
+
+        let dirty = results.iter().find(|r| r.path == dirty_path).expect("dirty");
+        assert!(dirty.is_git_repo);
+        assert_eq!(dirty.changed_count, 3);
+        assert_eq!(dirty.staged_count, 2);
+        assert_eq!(dirty.unstaged_count, 2);
+
+        let plain = results.iter().find(|r| r.path == plain_path).expect("plain");
+        assert!(!plain.is_git_repo);
+        assert_eq!(plain.changed_count, 0);
+        assert_eq!(plain.staged_count, 0);
+        assert_eq!(plain.unstaged_count, 0);
+
+        let missing = results
+            .iter()
+            .find(|r| r.path == missing_path)
+            .expect("missing");
+        assert!(!missing.is_git_repo);
+        assert_eq!(missing.changed_count, 0);
+        assert_eq!(missing.staged_count, 0);
+        assert_eq!(missing.unstaged_count, 0);
     }
 
     /// 当前目录不是仓库根（仓库内子目录）时，应沿父目录向上找到仓库并返回其 git 信息。

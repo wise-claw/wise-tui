@@ -1,5 +1,6 @@
 import type { GitStatusResponse } from "../types";
 import { gitStatus } from "./git";
+import { applyWorkspaceGitDirtyFromGitStatus } from "../stores/workspaceGitDirtyStore";
 
 const TTL_MS = 45_000;
 const MAX_WARM_ENTRIES = 24;
@@ -122,6 +123,7 @@ export function createGitStatusWarmCache(
       const entry: WarmEntry = { at, promise: Promise.resolve(value), value };
       entries.set(path, entry);
       trimToLimit();
+      applyWorkspaceGitDirtyFromGitStatus(path, value);
     },
     invalidate(repositoryPath) {
       const path = normalizePath(repositoryPath);

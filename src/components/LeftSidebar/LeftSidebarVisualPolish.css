@@ -1255,3 +1255,38 @@
   color: var(--ant-color-primary) !important;
   background: color-mix(in srgb, var(--ant-color-primary) 12%, transparent) !important;
 }
+
+/* ── 仓库行未提交 Git 变更提示（轻量琥珀色圆点，悬停查看明细） ── */
+.app-left-sidebar .app-repository-git-dirty-badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  margin-left: 4px;
+  margin-right: 2px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  user-select: none;
+  cursor: inherit;
+}
+
+.app-left-sidebar .app-repository-git-dirty-badge--multi {
+  margin-left: 2px;
+}
+
+.app-left-sidebar .app-repository-git-dirty-badge__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--ant-color-warning, #d97706) 80%, var(--ant-color-text-tertiary));
+  opacity: 0.85;
+}
+
+:root[data-wise-theme="dark"] .app-left-sidebar .app-repository-git-dirty-badge__dot {
+  background: color-mix(in srgb, var(--ant-color-warning, #f59e0b) 85%, #ffffff);
+  opacity: 0.88;
+}

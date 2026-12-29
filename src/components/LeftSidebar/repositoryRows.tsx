@@ -78,6 +78,7 @@ import {
   type RepositoryRunCommandRowPinnedMap,
 } from "../../services/repositoryRunCommandRowActionPreference";
 import { RunningMainSessionDot } from "./RunningMainSessionDot";
+import { RepositoryGitDirtyIndicator } from "./RepositoryGitDirtyIndicator";
 import { openCollabAgentScope, openCollabProjectSharing } from "../../stores/collabUiStore";
 import {
   openHarnessEvolutionDrawer,
@@ -788,6 +789,7 @@ function RepositoryRowInner({
             />
           ) : null}
         </span>
+        <RepositoryGitDirtyIndicator repositoryPath={repository.path} />
         <div
           className="app-repository-row-actions"
           onClick={(e) => e.stopPropagation()}
@@ -1238,6 +1240,7 @@ function FloatingRepositoryRowInner({
             />
           ) : null}
         </span>
+        <RepositoryGitDirtyIndicator repositoryPath={repository.path} />
         <div
           className="app-repository-row-actions"
           onClick={(e) => e.stopPropagation()}

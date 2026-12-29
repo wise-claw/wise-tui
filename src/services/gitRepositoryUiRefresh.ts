@@ -4,6 +4,7 @@ import {
 } from "../constants/gitUiEvents";
 import { invalidateGitStatus } from "./gitStatusWarmCache";
 import { refreshGitRepositoryExplorerStatus } from "../stores/gitRepositoryExplorerStatusStore";
+import { refreshWorkspaceGitDirtyPath } from "../stores/workspaceGitDirtyStore";
 
 /** 通知已挂载的 Git 面板刷新变更列表（不发起 IPC，由面板自行 loadStatus）。 */
 export function requestGitRepositoryPanelStatusRefresh(repositoryPath: string): void {
@@ -22,5 +23,6 @@ export function refreshGitRepositoryUi(repositoryPath: string): void {
   if (!path) return;
   invalidateGitStatus(path);
   refreshGitRepositoryExplorerStatus(path);
+  refreshWorkspaceGitDirtyPath(path);
   requestGitRepositoryPanelStatusRefresh(path);
 }

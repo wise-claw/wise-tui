@@ -310,7 +310,12 @@ pub fn spawn_auto_start(app: AppHandle) {
 async fn handle_health() -> impl IntoResponse {
     (
         StatusCode::OK,
-        Json(json!({ "ok": true, "service": "wise-computer-use", "version": "2.2.0" })),
+        Json(json!({
+            "ok": true,
+            "service": "wise-computer-use",
+            "version": "2.2.0",
+            "metrics": crate::computer_use::metrics().snapshot()
+        })),
     )
 }
 

@@ -11,8 +11,15 @@ mock.module("@tauri-apps/api/core", () => ({
   },
 }));
 
+const eventHandlers = new Map<string, (event: { payload: unknown }) => void>();
+
 mock.module("@tauri-apps/api/event", () => ({
-  listen: async () => () => {},
+  listen: async (eventName: string, handler: (event: { payload: unknown }) => void) => {
+    eventHandlers.set(eventName, handler);
+    return () => {
+      eventHandlers.delete(eventName);
+    };
+  },
 }));
 
 mock.module("../stores/appThemeStore", () => ({
@@ -21,6 +28,7 @@ mock.module("../stores/appThemeStore", () => ({
 
 mock.module("./mainWindow", () => ({
   getCurrentMainWorkspaceWindowLabel: () => "main",
+  isPrimaryMainWorkspaceWindowLabel: (label?: string | null) => !label || label === "main",
 }));
 
 const {
@@ -28,6 +36,7 @@ const {
   ensureWebPreview,
   navigateWebPreview,
   reloadWebPreview,
+  subscribeWebPreview,
 } = await import("./webPreviewRuntime");
 
 describe("webPreviewRuntime missing-webview recovery", () => {
@@ -164,5 +173,47 @@ describe("webPreviewRuntime missing-webview recovery", () => {
     const createCall = invokeCalls.find((c) => c.cmd === "web_preview_create");
     expect(createCall).toBeDefined();
     expect(createCall?.args?.url).toBe("https://example.com/origin");
+  });
+
+  test("转发 load-error 与 process-terminated 事件给订阅者", async () => {
+    const received: Array<Record<string, unknown>> = [];
+    const unsubscribe = subscribeWebPreview("tab-ensure", (ev) => {
+      received.push(ev as unknown as Record<string, unknown>);
+    });
+    await ensureWebPreview("tab-ensure", "https://example.com", bounds);
+    eventHandlers.get("web-preview://load-error")?.({
+      payload: {
+        label: "web-preview-tab-ensure",
+        url: "https://bad.example",
+        domain: "NSURLErrorDomain",
+        code: -1003,
+        message: "无法找到主机",
+      },
+    });
+    eventHandlers.get("web-preview://process-terminated")?.({
+      payload: {
+        label: "web-preview-tab-ensure",
+        url: "https://example.com",
+        recovered: true,
+        crashCount: 1,
+        error: null,
+      },
+    });
+    unsubscribe();
+    expect(received).toHaveLength(2);
+    expect(received[0]).toEqual({
+      type: "load-error",
+      url: "https://bad.example",
+      domain: "NSURLErrorDomain",
+      code: -1003,
+      message: "无法找到主机",
+    });
+    expect(received[1]).toEqual({
+      type: "process-terminated",
+      url: "https://example.com",
+      recovered: true,
+      crashCount: 1,
+      error: null,
+    });
   });
 });

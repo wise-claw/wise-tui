@@ -643,8 +643,22 @@ impl<'a> Proposals<'a> {
         }
     }
 
-    /// Refine only read-only proposals. A fresh click must still go through
-    /// the independent exact-text or accessibility checks.
+    /// Refine only read-only proposals using a pre-decoded shared `FrameBuffer`.
+    /// A fresh click must still go through the independent exact-text or accessibility checks.
+    pub(super) async fn locate_frame(
+        &self,
+        frame: std::sync::Arc<super::vision_ocr::FrameBuffer>,
+        targets: &[&str],
+    ) -> Vec<Option<(i64, i64, String, &'a Value)>> {
+        let mut points: Vec<_> = targets.iter().map(|q| self.find(q)).collect();
+        #[cfg(target_os = "macos")]
+        fields::refine_frame(self, frame, targets, &mut points).await;
+        #[cfg(not(target_os = "macos"))]
+        let _ = (frame, &mut points);
+        points
+    }
+
+    #[allow(dead_code)]
     pub(super) async fn locate(
         &self,
         pixels: &str,
@@ -652,12 +666,10 @@ impl<'a> Proposals<'a> {
         height: u32,
         targets: &[&str],
     ) -> Vec<Option<(i64, i64, String, &'a Value)>> {
-        let mut points: Vec<_> = targets.iter().map(|q| self.find(q)).collect();
-        #[cfg(target_os = "macos")]
-        fields::refine(self, pixels, width, height, targets, &mut points).await;
-        #[cfg(not(target_os = "macos"))]
-        let _ = (pixels, width, height, &mut points);
-        points
+        match super::vision_ocr::FrameBuffer::from_base64(pixels, width, height) {
+            Ok(frame) => self.locate_frame(frame, targets).await,
+            Err(_) => targets.iter().map(|q| self.find(q)).collect(),
+        }
     }
 
     pub(super) fn find(&self, target: &str) -> Option<(i64, i64, String, &'a Value)> {

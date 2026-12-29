@@ -63,8 +63,8 @@ import { recordBrowserVisit, updateBrowserVisitTitle } from "../services/browser
 
 /** 活跃 tab 的状态轮询间隔：兜底 SPA 标题 / 历史可用性（事件已实时推送，低频兜底避免抢占子 WebView JS 线程）。 */
 const WEB_PREVIEW_STATE_POLL_MS = 4000;
-/** 宿主几何位置漂移检查节流间隔（ResizeObserver 已实时响应尺寸变化，这里低频兜底仅位置变化）。 */
-const WEB_PREVIEW_BOUNDS_DRIFT_MS = 120;
+/** 宿主几何位置漂移检查节流间隔（ResizeObserver + transitionend 已实时响应布局变化，低频兜底降低空闲 CPU）。 */
+const WEB_PREVIEW_BOUNDS_DRIFT_MS = 500;
 const MAX_AUTOMATION_TRAIL = 12;
 /** 桌面端布局最小目标 CSS 视口宽度：仅在容器窄于 920px 时温和缩放，避免常规分屏被压到 75% 显得过窄。 */
 const WEB_PREVIEW_DESKTOP_MIN_VIEWPORT_PX = 920;
@@ -256,6 +256,23 @@ export function WebPageTabSurface({
         case "close-tab":
           onCloseTabRef.current?.(relativePathRef.current);
           break;
+        case "load-error":
+          patchRef.current({
+            loading: false,
+            error: event.message || "页面加载失败",
+          });
+          break;
+        case "process-terminated":
+          if (event.recovered) {
+            patchRef.current({ loading: true, error: null });
+            message.warning("网页渲染进程异常退出，已自动重新加载");
+          } else {
+            patchRef.current({
+              loading: false,
+              error: event.error || "网页渲染进程多次异常退出，请点击重试",
+            });
+          }
+          break;
         case "automation":
           if (automationFadeTimerRef.current !== null) {
             window.clearTimeout(automationFadeTimerRef.current);
@@ -390,6 +407,9 @@ export function WebPageTabSurface({
     void init();
     const observer = new ResizeObserver(syncBounds);
     observer.observe(host);
+    if (host.parentElement) {
+      observer.observe(host.parentElement);
+    }
     return () => {
       cancelled = true;
       if (syncBoundsRef.current === syncBounds) {
@@ -427,9 +447,11 @@ export function WebPageTabSurface({
     };
     startLoop();
     window.addEventListener("resize", tick);
+    window.addEventListener("transitionend", tick);
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       window.removeEventListener("resize", tick);
+      window.removeEventListener("transitionend", tick);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       stopLoop();
     };

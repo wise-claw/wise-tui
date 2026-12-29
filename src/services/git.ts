@@ -17,6 +17,7 @@ import {
 import type {
   GitStatusResponse,
   GitStatusSummaryResponse,
+  GitWorkspaceDirtyStatus,
   GitLogResponse,
   GitGraphResponse,
   GitCommitDetailResponse,
@@ -52,6 +53,15 @@ const summaryCoordinator = createGitStatusCoordinator((path: string) =>
 
 export async function gitStatusSummary(path: string): Promise<GitStatusSummaryResponse> {
   return summaryCoordinator.read(path);
+}
+
+/** 批量检测多个工作区路径是否存在未提交 Git 变更（仅基于 libgit2 statuses，无子进程开销）。 */
+export async function gitWorkspacesDirtyStatus(
+  paths: readonly string[],
+): Promise<GitWorkspaceDirtyStatus[]> {
+  const normalized = [...new Set(paths.map((p) => p.trim()).filter(Boolean))];
+  if (normalized.length === 0) return [];
+  return invoke<GitWorkspaceDirtyStatus[]>("git_workspaces_dirty_status", { paths: normalized });
 }
 
 /** 供 AI 提交信息生成使用的 staged / unstaged 实际 diff（后端限制最大长度）。 */

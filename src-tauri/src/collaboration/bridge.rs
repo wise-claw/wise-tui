@@ -1448,6 +1448,12 @@ pub async fn ensure_started(app: AppHandle) -> Result<u16, String> {
     }
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(|e| format!("协作桥监听失败：{e}"))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let listener = {
+        use axum::serve::ListenerExt;
+        listener.tap_io(|stream| {
+            let _ = stream.set_nodelay(true);
+        })
+    };
     let dir = collab_dir().ok_or("无法定位协作目录")?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     restrict(&dir,0o700);

@@ -25,6 +25,9 @@ const DEFAULT_OPEN_WAIT_TIMEOUT_MS: u64 = 12_000;
 const DEFAULT_AUTO_WAIT_MS: u64 = 800;
 const DEFAULT_BATCH_AUTO_WAIT_MS: u64 = 1_500;
 const WAIT_POLL_INTERVAL_MS: u64 = 40;
+#[cfg(target_os = "macos")]
+const SIGNAL_WAIT_SLICE_MS: u64 = 300;
+#[cfg(not(target_os = "macos"))]
 const RUNTIME_VERSION: u32 = 61;
 const DEFAULT_SCREENSHOT_MAX_PX: f64 = 1280.0;
 
@@ -39,7 +42,7 @@ pub const EARLY_DIAGNOSTICS_INIT_JS: &str = r##"
   } catch (_) {
     return;
   }
-  if (window.__wiseProbe && window.__wiseProbe.v === 14) return;
+  if (window.__wiseProbe && window.__wiseProbe.v === 15) return;
   const windowScrollTo = window.scrollTo, elementScrollTo = Element.prototype.scrollTo;
   const MAX_LOGS = 200;
   const MAX_NET = 200;
@@ -77,12 +80,25 @@ pub const EARLY_DIAGNOSTICS_INIT_JS: &str = r##"
   });
   // readyState becomes interactive BEFORE deferred scripts run. Record the
   // real document events, including on WebKit without Navigation Timing 2.
+  const spaWaiters = new Set();
+  function notifySpaWaiters() {
+    if (!spaWaiters.size) return;
+    for (const cb of Array.from(spaWaiters)) {
+      try { cb(); } catch (_) {}
+    }
+  }
   let domReady = false, loadReady = false;
   document.addEventListener('DOMContentLoaded', event => {
-    if (event.isTrusted && event.target === document) domReady = true;
+    if (event.isTrusted && event.target === document) {
+      domReady = true;
+      notifySpaWaiters();
+    }
   }, true);
   window.addEventListener('load', event => {
-    if (event.isTrusted && event.target === document) loadReady = true;
+    if (event.isTrusted && event.target === document) {
+      loadReady = true;
+      notifySpaWaiters();
+    }
   });
   // WebKit may publish a provisional URL while JS still runs in the old
   // document. Same-URL reloads do not even change the URL. Observe the
@@ -99,8 +115,81 @@ pub const EARLY_DIAGNOSTICS_INIT_JS: &str = r##"
   }
   const documentKey = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
   const probe = {
-    v: 14,
+    v: 15,
     documentKey,
+    waitSpaSettled(maxMs = 1200) {
+      const start = performance.now();
+      const budget = Math.max(1, Number(maxMs) || 1200);
+      return new Promise(resolve => {
+        let timer;
+        let done = false;
+        const finish = (ok) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          spaWaiters.delete(check);
+          resolve(ok);
+        };
+        const check = () => {
+          if (done) return;
+          const elapsed = performance.now() - start;
+          const body = document.body;
+          const inflight = activeInflightCount(Date.now());
+          const busy = !!body?.querySelector('[aria-busy="true"],[role="progressbar"]:not([aria-valuenow])');
+          const rendered = !!body?.childElementCount && (probe.lastRenderAt >= (probe.lastNavAt || 0) || !probe.lastNavAt);
+          const quiet = Date.now() - Math.max(probe.lastRenderAt || 0, probe.lastNavAt || 0);
+          const complete = document.readyState === 'complete';
+          if ((inflight === 0 && !busy && quiet >= 32 && (rendered || (complete && elapsed >= 120)))
+              || (complete && elapsed >= 700)) {
+            finish(true);
+            return;
+          }
+          const remaining = budget - elapsed;
+          if (remaining <= 0) { finish(false); return; }
+          clearTimeout(timer);
+          let nextDelay = remaining;
+          if (inflight === 0 && !busy && quiet < 32) nextDelay = Math.min(nextDelay, 32 - quiet + 2);
+          else if (inflight === 0 && !busy && !rendered && complete && elapsed < 120) nextDelay = Math.min(nextDelay, 120 - elapsed + 2);
+          else if (complete && elapsed < 700) nextDelay = Math.min(nextDelay, 700 - elapsed + 2);
+          timer = setTimeout(check, Math.max(4, Math.min(remaining, nextDelay)));
+        };
+        spaWaiters.add(check);
+        check();
+      });
+    },
+    waitOpenMilestone(milestone = 'auto', maxMs = 400) {
+      const start = performance.now();
+      const budget = Math.max(1, Number(maxMs) || 400);
+      return new Promise(resolve => {
+        let timer;
+        let done = false;
+        const finish = (ok) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          spaWaiters.delete(check);
+          resolve(ok);
+        };
+        const check = () => {
+          if (done) return;
+          const elapsed = performance.now() - start;
+          const st = probe.openState();
+          const complete = document.readyState === 'complete';
+          const hit = !st.pending && (
+            milestone === 'load' ? (complete && st.loadReady)
+            : milestone === 'domcontentloaded' ? (st.domReady || complete)
+            : (complete || st.staticReady || (document.readyState === 'interactive' && st.domReady && Boolean(document.body?.childElementCount)))
+          );
+          if (hit) { finish(true); return; }
+          const remaining = budget - elapsed;
+          if (remaining <= 0) { finish(false); return; }
+          clearTimeout(timer);
+          timer = setTimeout(check, Math.min(remaining, 80));
+        };
+        spaWaiters.add(check);
+        check();
+      });
+    },
     openState() {
       let staticReady = false;
       const complete = loadReady && document.readyState === 'complete';
@@ -454,6 +543,7 @@ pub const EARLY_DIAGNOSTICS_INIT_JS: &str = r##"
             routeWatch?.notify();
             probe.inflight = activeReqs.size;
             probe.lastActivityAt = Date.now();
+            notifySpaWaiters();
           }
           pushRing(probe.network, {
             type: 'fetch',
@@ -472,6 +562,7 @@ pub const EARLY_DIAGNOSTICS_INIT_JS: &str = r##"
             routeWatch?.notify();
             probe.inflight = activeReqs.size;
             probe.lastActivityAt = Date.now();
+            notifySpaWaiters();
           }
           pushRing(probe.network, {
             type: 'fetch',
@@ -514,6 +605,7 @@ pub const EARLY_DIAGNOSTICS_INIT_JS: &str = r##"
           routeWatch?.notify();
           probe.inflight = activeReqs.size;
           probe.lastActivityAt = Date.now();
+          notifySpaWaiters();
         }
         const st = Number(this.status || 0);
         pushRing(probe.network, {
@@ -582,6 +674,7 @@ pub const EARLY_DIAGNOSTICS_INIT_JS: &str = r##"
           }
           if (hasElChange) {
             probe.lastMutationAt = Date.now();
+            notifySpaWaiters();
             break;
           }
         }
@@ -712,9 +805,19 @@ pub(crate) fn cleanup_label_state(label: &str) {
     if let Ok(mut m) = runtime_injected_epochs().lock() {
         m.remove(label);
     }
+    if let Ok(mut m) = runtime_userscript_installed().lock() {
+        m.remove(label);
+    }
     if let Ok(mut m) = tab_execution_locks().lock() {
         m.remove(label);
     }
+}
+
+pub(crate) fn on_webview_process_terminated(label: &str) {
+    if let Ok(mut m) = runtime_injected_epochs().lock() {
+        m.remove(label);
+    }
+    bump_cancel_generation(label);
 }
 
 /// 注入到子 webview 内的轻量级零依赖自动化运行时（幂等安装，Shadow DOM 隔离 FX 浮层）。
@@ -862,17 +965,25 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
     return false;
   }
 
-  function isInteractive(el, cachedStyle, cachedRect, emittedSet) {
+  function isInteractive(el, cachedStyle, cachedRect, emittedSet, styleCache) {
     if (!el || el.nodeType !== 1) return false;
     if (isNativeInteractive(el)) return true;
     const win = ownerWin(el);
-    const style = cachedStyle || win.getComputedStyle(el);
+    let style = cachedStyle || styleCache?.get(el);
+    if (!style) {
+      style = win.getComputedStyle(el);
+      styleCache?.set(el, style);
+    }
     if (style && style.cursor === 'pointer') {
       // 跳过从父元素继承 cursor:pointer 的内部包裹节点（电商商品卡片常见 5-10 层嵌套 div/span）
       if (hasInteractiveAncestor(el, emittedSet)) return false;
       const parent = el.parentElement;
       if (parent && parent !== document.body && parent !== document.documentElement) {
-        const ps = win.getComputedStyle(parent);
+        let ps = styleCache?.get(parent);
+        if (!ps) {
+          ps = ownerWin(parent).getComputedStyle(parent);
+          styleCache?.set(parent, ps);
+        }
         if (ps && ps.cursor === 'pointer') return false;
       }
       const txt = cleanText(el.textContent, 80);
@@ -1114,13 +1225,21 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
 
   // A rectangle on screen may be clipped by a scrollport, frame or
   // shadow ancestor. Share each ancestor measurement for one synchronous read.
-  function viewportReader() {
+  function viewportReader(styleCache) {
     const cache = new WeakMap();
     const width = innerWidth, height = innerHeight;
+    function getStyle(node) {
+      let s = styleCache?.get(node);
+      if (!s) {
+        s = ownerWin(node).getComputedStyle(node);
+        styleCache?.set(node, s);
+      }
+      return s;
+    }
     function bounds(node) {
       let clip = cache.get(node);
       if (clip) return clip;
-      const style = ownerWin(node).getComputedStyle(node);
+      const style = getStyle(node);
       const frame = node.tagName === 'IFRAME';
       const x = frame || style.overflowX !== 'visible';
       const y = frame || style.overflowY !== 'visible';
@@ -2338,7 +2457,8 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
     const scanLimit = viewportOnly || filter ? Infinity : 5000;
     const all = readElements(root, scanLimit + 1);
     const scanTruncated = all.length > scanLimit;
-    const visiblePart = viewportOnly ? viewportReader() : null;
+    const styleCache = new WeakMap();
+    const visiblePart = viewportOnly ? viewportReader(styleCache) : null;
 
     state.refs.clear();
     state.refMeta.clear();
@@ -2370,12 +2490,16 @@ const WEB_AUTOMATION_RUNTIME_JS: &str = r##"
         continue;
       }
 
-      const style = ownerWin(el).getComputedStyle(el);
+      let style = styleCache.get(el);
+      if (!style) {
+        style = ownerWin(el).getComputedStyle(el);
+        styleCache.set(el, style);
+      }
       if (!style || style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
         continue;
       }
 
-      const interactive = isInteractive(el, style, rawRect, emittedInteractive);
+      const interactive = isInteractive(el, style, rawRect, emittedInteractive, styleCache);
       if (interactiveOnly && !interactive) continue;
 
       const rect = inMainWin ? rawRect : getViewportRect(el, rawRect);
@@ -7155,6 +7279,225 @@ fn unwrap_eval_json(raw: &str) -> Result<Value, String> {
     }
 }
 
+fn runtime_userscript_installed() -> &'static Mutex<HashSet<String>> {
+    static SET: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    SET.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn is_runtime_userscript_installed(label: &str) -> bool {
+    runtime_userscript_installed()
+        .lock()
+        .ok()
+        .map(|s| s.contains(label))
+        .unwrap_or(false)
+}
+
+/// 保守的行级 JS 压缩器：仅在模板字符串外部移除空行、整行 `//` 注释与前导缩进，
+/// 保留所有换行符与模板字面量原始内容（不破坏 ASI、正则表达式、URL 或多行字符串）。
+fn compact_js_source(src: &str) -> String {
+    let mut out = String::with_capacity(src.len() * 3 / 4);
+    let mut in_template = false;
+    for line in src.split('\n') {
+        if !in_template {
+            let trimmed = line.trim_start_matches([' ', '\t']);
+            if trimmed.is_empty() || trimmed.starts_with("//") {
+                continue;
+            }
+            out.push_str(trimmed);
+            out.push('\n');
+            update_template_state(trimmed, &mut in_template);
+        } else {
+            out.push_str(line);
+            out.push('\n');
+            update_template_state(line, &mut in_template);
+        }
+    }
+    out
+}
+
+fn update_template_state(line: &str, in_template: &mut bool) {
+    let bytes = line.as_bytes();
+    let mut i = 0usize;
+    let mut quote: u8 = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if *in_template {
+            if b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == b'`' {
+                *in_template = false;
+            }
+            i += 1;
+            continue;
+        }
+        if quote != 0 {
+            if b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == quote {
+                quote = 0;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            // 仅在非字符串/非正则上下文结束行扫描（避免把 URL 当注释）
+            break;
+        }
+        if b == b'\'' || b == b'"' {
+            quote = b;
+            i += 1;
+            continue;
+        }
+        if b == b'`' {
+            *in_template = true;
+            i += 1;
+            continue;
+        }
+        i += 1;
+    }
+}
+
+pub(crate) fn compacted_early_diagnostics_js() -> &'static str {
+    static JS: OnceLock<String> = OnceLock::new();
+    JS.get_or_init(|| compact_js_source(EARLY_DIAGNOSTICS_INIT_JS))
+        .as_str()
+}
+
+fn compacted_runtime_js() -> &'static str {
+    static JS: OnceLock<String> = OnceLock::new();
+    JS.get_or_init(|| compact_js_source(WEB_AUTOMATION_RUNTIME_JS))
+        .as_str()
+}
+
+#[cfg(target_os = "macos")]
+unsafe fn format_wk_eval_error(label: &str, error: *mut objc2::runtime::AnyObject) -> String {
+    use objc2::runtime::AnyObject;
+    use std::ffi::{c_char, CStr};
+
+    if error.is_null() {
+        return "页面脚本执行失败".to_string();
+    }
+    let domain_obj: *mut AnyObject = objc2::msg_send![error, domain];
+    let domain = if !domain_obj.is_null() {
+        let utf8: *const c_char = objc2::msg_send![domain_obj, UTF8String];
+        if !utf8.is_null() {
+            CStr::from_ptr(utf8).to_string_lossy().into_owned()
+        } else {
+            String::new()
+        }
+    } else {
+        String::new()
+    };
+    let code: isize = objc2::msg_send![error, code];
+    if domain == "WKErrorDomain" && code == 2 {
+        on_webview_process_terminated(label);
+        return "网页渲染进程已异常终止，正在恢复，请重新读取页面".to_string();
+    }
+    if domain == "WKErrorDomain" && code == 3 {
+        return "内置浏览器标签页已关闭或失效".to_string();
+    }
+    let desc_obj: *mut AnyObject = objc2::msg_send![error, localizedDescription];
+    if !desc_obj.is_null() {
+        let utf8: *const c_char = objc2::msg_send![desc_obj, UTF8String];
+        if !utf8.is_null() {
+            let msg = CStr::from_ptr(utf8).to_string_lossy().into_owned();
+            if !msg.is_empty() {
+                return format!("页面脚本执行失败：{msg}");
+            }
+        }
+    }
+    format!("页面脚本执行失败（{domain}:{code}）")
+}
+
+#[cfg(target_os = "macos")]
+unsafe fn extract_wk_eval_string(value: *mut objc2::runtime::AnyObject) -> Result<String, String> {
+    use objc2_foundation::{NSNumber, NSString};
+
+    if value.is_null() {
+        return Ok("null".to_string());
+    }
+    let obj = &*value;
+    if let Some(s) = obj.downcast_ref::<NSString>() {
+        return Ok(s.to_string());
+    }
+    if let Some(n) = obj.downcast_ref::<NSNumber>() {
+        return Ok(n.as_f64().to_string());
+    }
+    let desc: *mut objc2::runtime::AnyObject = objc2::msg_send![obj, description];
+    if !desc.is_null() {
+        if let Some(s) = (&*desc).downcast_ref::<NSString>() {
+            return Ok(s.to_string());
+        }
+    }
+    Err("页面脚本未返回有效结果".to_string())
+}
+
+#[cfg(target_os = "macos")]
+async fn eval_webview_json(
+    webview: &tauri::Webview,
+    script: &str,
+    timeout_ms: u64,
+) -> Result<Value, String> {
+    use block2::RcBlock;
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::NSString;
+
+    let label = webview.label().to_owned();
+    let script_owned = script.to_owned();
+    let (tx, rx) = tokio::sync::oneshot::channel::<Result<String, String>>();
+    webview
+        .with_webview(move |platform_webview| {
+            if tx.is_closed() {
+                return;
+            }
+            unsafe {
+                let wk = platform_webview.inner() as *mut AnyObject;
+                if wk.is_null() {
+                    let _ = tx.send(Err("WKWebView 实例为空".to_string()));
+                    return;
+                }
+                let world: *mut AnyObject =
+                    objc2::msg_send![objc2::class!(WKContentWorld), pageWorld];
+                let source = NSString::from_str(&script_owned);
+                let sender = Mutex::new(Some(tx));
+                let err_label = label.clone();
+                let block = RcBlock::new(move |value: *mut AnyObject, error: *mut AnyObject| {
+                    if let Ok(mut guard) = sender.lock() {
+                        if let Some(tx) = guard.take() {
+                            if tx.is_closed() {
+                                return;
+                            }
+                            let res = if !error.is_null() {
+                                Err(format_wk_eval_error(&err_label, error))
+                            } else {
+                                extract_wk_eval_string(value)
+                            };
+                            let _ = tx.send(res);
+                        }
+                    }
+                });
+                let _: () = objc2::msg_send![
+                    wk,
+                    evaluateJavaScript: &*source,
+                    inFrame: std::ptr::null::<AnyObject>(),
+                    inContentWorld: world,
+                    completionHandler: &*block
+                ];
+            }
+        })
+        .map_err(|e| format!("页面脚本执行失败：{e}"))?;
+    let raw = tokio::time::timeout(Duration::from_millis(timeout_ms), rx)
+        .await
+        .map_err(|_| format!("页面脚本执行超时（>{timeout_ms}ms）"))?
+        .map_err(|_| "页面脚本回调通道异常关闭".to_string())??;
+    serde_json::from_str(&raw).or_else(|_| unwrap_eval_json(&raw))
+}
+
+#[cfg(not(target_os = "macos"))]
 async fn eval_webview_json(
     webview: &tauri::Webview,
     script: &str,
@@ -7176,6 +7519,131 @@ async fn eval_webview_json(
         .map_err(|_| format!("页面脚本执行超时（>{timeout_ms}ms）"))?
         .map_err(|_| "页面脚本回调通道异常关闭".to_string())?;
     unwrap_eval_json(&raw)
+}
+
+#[cfg(target_os = "macos")]
+async fn call_runtime_fast_macos(
+    webview: &tauri::Webview,
+    method: &str,
+    args_json: &str,
+    timeout_ms: u64,
+) -> Result<Value, String> {
+    use block2::RcBlock;
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::NSString;
+
+    const FAST_BODY: &str = "var a=window.__wiseAuto;if(!a||a.version!==61)return '{\"__wiseNeedInit\":true}';try{return JSON.stringify(a[m](JSON.parse(aJson)));}catch(e){return JSON.stringify({ok:false,error:String(e&&e.message||e)});}";
+
+    let label = webview.label().to_owned();
+    let method_owned = method.to_owned();
+    let args_owned = args_json.to_owned();
+    let (tx, rx) = tokio::sync::oneshot::channel::<Result<String, String>>();
+    webview
+        .with_webview(move |platform_webview| {
+            if tx.is_closed() {
+                return;
+            }
+            unsafe {
+                let wk = platform_webview.inner() as *mut AnyObject;
+                if wk.is_null() {
+                    let _ = tx.send(Err("WKWebView 实例为空".to_string()));
+                    return;
+                }
+                let world: *mut AnyObject =
+                    objc2::msg_send![objc2::class!(WKContentWorld), pageWorld];
+                let source = NSString::from_str(FAST_BODY);
+                let dict: *mut AnyObject =
+                    objc2::msg_send![objc2::class!(NSMutableDictionary), dictionaryWithCapacity: 2usize];
+                if !dict.is_null() {
+                    let k_m = NSString::from_str("m");
+                    let v_m = NSString::from_str(&method_owned);
+                    let k_a = NSString::from_str("aJson");
+                    let v_a = NSString::from_str(&args_owned);
+                    let _: () = objc2::msg_send![dict, setObject: &*v_m, forKey: &*k_m];
+                    let _: () = objc2::msg_send![dict, setObject: &*v_a, forKey: &*k_a];
+                }
+                let sender = Mutex::new(Some(tx));
+                let err_label = label.clone();
+                let block = RcBlock::new(move |value: *mut AnyObject, error: *mut AnyObject| {
+                    if let Ok(mut guard) = sender.lock() {
+                        if let Some(tx) = guard.take() {
+                            if tx.is_closed() {
+                                return;
+                            }
+                            let res = if !error.is_null() {
+                                Err(format_wk_eval_error(&err_label, error))
+                            } else {
+                                extract_wk_eval_string(value)
+                            };
+                            let _ = tx.send(res);
+                        }
+                    }
+                });
+                let _: () = objc2::msg_send![
+                    wk,
+                    callAsyncJavaScript: &*source,
+                    arguments: dict,
+                    inFrame: std::ptr::null::<AnyObject>(),
+                    inContentWorld: world,
+                    completionHandler: &*block
+                ];
+            }
+        })
+        .map_err(|e| format!("调度页面运行时失败：{e}"))?;
+    let raw = tokio::time::timeout(Duration::from_millis(timeout_ms), rx)
+        .await
+        .map_err(|_| format!("页面脚本执行超时（>{timeout_ms}ms）"))?
+        .map_err(|_| "页面脚本回调通道异常关闭".to_string())??;
+    serde_json::from_str(&raw).map_err(|e| format!("解析页面返回值失败：{e}"))
+}
+
+#[cfg(target_os = "macos")]
+fn ensure_runtime_userscript_installed(webview: &tauri::Webview, label: &str) {
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::NSString;
+
+    let should_install = runtime_userscript_installed()
+        .lock()
+        .ok()
+        .map(|mut set| set.insert(label.to_string()))
+        .unwrap_or(false);
+    if !should_install {
+        return;
+    }
+    let src = format!(
+        "(function(){{try{{if(window!==window.top)return;const wiseDocumentScope='9'+String((crypto.getRandomValues(new Uint32Array(1))[0]%899999)+100000);{rt}}}catch(_){{}}}})();",
+        rt = compacted_runtime_js()
+    );
+    let _ = webview.with_webview(move |platform_webview| unsafe {
+        let wk = platform_webview.inner() as *mut AnyObject;
+        if wk.is_null() {
+            return;
+        }
+        let cfg: *mut AnyObject = objc2::msg_send![wk, configuration];
+        if cfg.is_null() {
+            return;
+        }
+        let ucc: *mut AnyObject = objc2::msg_send![cfg, userContentController];
+        if ucc.is_null() {
+            return;
+        }
+        let Some(cls) = objc2::runtime::AnyClass::get(c"WKUserScript") else {
+            return;
+        };
+        let alloc: *mut AnyObject = objc2::msg_send![cls, alloc];
+        let ns_src = NSString::from_str(&src);
+        // WKUserScriptInjectionTimeAtDocumentEnd = 1, forMainFrameOnly = true
+        let script: *mut AnyObject = objc2::msg_send![
+            alloc,
+            initWithSource: &*ns_src,
+            injectionTime: 1isize,
+            forMainFrameOnly: true
+        ];
+        if !script.is_null() {
+            let _: () = objc2::msg_send![ucc, addUserScript: script];
+            let _: () = objc2::msg_send![script, release];
+        }
+    });
 }
 
 /// 记录每个子 webview 已注入 `__wiseAuto` 的页面加载代数，避免每次调用重传/重解析 65KB 运行时。
@@ -7233,26 +7701,34 @@ async fn call_runtime(
     let method_json = serde_json::to_string(method).unwrap_or_else(|_| "\"\"".to_string());
     let args_json = serde_json::to_string(args).map_err(|e| e.to_string())?;
 
-    // 快路径：运行时已驻留页面内存时仅发送 ~190 字节脚本（免除 65KB JS 重复解析与 IPC 开销）
-    if is_runtime_cached_for(label, epoch) {
-        let fast_script = format!(
-            "(function(){{try{{var a=window.__wiseAuto;if(!a||a.version!=={ver})return '{{\"__wiseNeedInit\":true}}';return JSON.stringify(a[{method_json}]({args_json}));}}catch(e){{return JSON.stringify({{ok:false,error:String(e&&e.message||e)}});}}}})()",
-            ver = RUNTIME_VERSION,
-        );
-        let fast_res = eval_webview_json(webview, &fast_script, timeout_ms).await?;
+    // 快路径：运行时已驻留页面内存（或已注册按需 WKUserScript）时直接走结构化参数调用
+    if is_runtime_cached_for(label, epoch) || is_runtime_userscript_installed(label) {
+        #[cfg(target_os = "macos")]
+        let fast_res = call_runtime_fast_macos(webview, method, &args_json, timeout_ms).await?;
+        #[cfg(not(target_os = "macos"))]
+        let fast_res = {
+            let fast_script = format!(
+                "(function(){{try{{var a=window.__wiseAuto;if(!a||a.version!=={ver})return '{{\"__wiseNeedInit\":true}}';return JSON.stringify(a[{method_json}]({args_json}));}}catch(e){{return JSON.stringify({{ok:false,error:String(e&&e.message||e)}});}}}})()",
+                ver = RUNTIME_VERSION,
+            );
+            eval_webview_json(webview, &fast_script, timeout_ms).await?
+        };
         if fast_res.get("__wiseNeedInit").and_then(Value::as_bool) != Some(true) {
+            mark_runtime_cached(label, web_preview::page_load_seq(label).max(epoch));
             return Ok(stamp(fast_res));
         }
     }
 
-    // 首次注入或页面重载后自动回退为单次注入+调用，并缓存当前加载代数
+    // 首次注入或页面重载后自动回退为单次紧凑注入+调用，并缓存当前加载代数与按需 WKUserScript
     let full_script = format!(
         "(function(){{ try {{ const wiseDocumentScope = '{scope}'; {runtime}; const res = window.__wiseAuto[{method_json}]({args_json}); return JSON.stringify(res); }} catch (e) {{ return JSON.stringify({{ ok: false, error: String(e && e.message || e) }}); }} }})()",
-        runtime = WEB_AUTOMATION_RUNTIME_JS,
+        runtime = compacted_runtime_js(),
         scope = runtime_ref_scope(NEXT_RUNTIME_SCOPE.fetch_add(1, Ordering::Relaxed)),
     );
     let res = eval_webview_json(webview, &full_script, timeout_ms).await?;
     mark_runtime_cached(label, web_preview::page_load_seq(label).max(epoch));
+    #[cfg(target_os = "macos")]
+    ensure_runtime_userscript_installed(webview, label);
     Ok(stamp(res))
 }
 
@@ -7283,19 +7759,44 @@ fn resolve_screenshot_path(out: Option<&str>, is_jpeg: bool) -> Result<PathBuf, 
 }
 
 #[cfg(target_os = "macos")]
-fn encode_tiff_bytes_blocking(
-    tiff_bytes: Vec<u8>,
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGImageRetain(image: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+    fn CGImageRelease(image: *mut std::ffi::c_void);
+}
+
+#[cfg(target_os = "macos")]
+struct OwnedCgImage(*mut std::ffi::c_void);
+
+#[cfg(target_os = "macos")]
+unsafe impl Send for OwnedCgImage {}
+
+#[cfg(target_os = "macos")]
+impl Drop for OwnedCgImage {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { CGImageRelease(self.0) };
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+enum SnapshotImage {
+    CgImage(OwnedCgImage),
+    Tiff(Vec<u8>),
+}
+
+#[cfg(target_os = "macos")]
+fn encode_bitmap_rep_blocking(
+    rep: &objc2_app_kit::NSBitmapImageRep,
     is_jpeg: bool,
     quality: f64,
 ) -> Result<(Vec<u8>, u32, u32), String> {
     use objc2::runtime::AnyObject;
-    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep};
+    use objc2_app_kit::NSBitmapImageFileType;
     use objc2_foundation::{NSData, NSDictionary, NSNumber, NSString};
 
     unsafe {
-        let tiff = NSData::with_bytes(&tiff_bytes);
-        let rep = NSBitmapImageRep::imageRepWithData(&tiff)
-            .ok_or_else(|| "无法创建位图表示".to_string())?;
         let width = rep.pixelsWide().max(0) as u32;
         let height = rep.pixelsHigh().max(0) as u32;
         let data = if is_jpeg {
@@ -7307,7 +7808,7 @@ fn encode_tiff_bytes_blocking(
                 forKey: &*key
             ];
             let encoded: Option<objc2::rc::Retained<NSData>> = objc2::msg_send![
-                &*rep,
+                rep,
                 representationUsingType: NSBitmapImageFileType::JPEG,
                 properties: &*props
             ];
@@ -7316,7 +7817,7 @@ fn encode_tiff_bytes_blocking(
             let props: objc2::rc::Retained<NSDictionary<NSString, AnyObject>> =
                 objc2::msg_send![objc2::class!(NSDictionary), dictionary];
             let encoded: Option<objc2::rc::Retained<NSData>> = objc2::msg_send![
-                &*rep,
+                rep,
                 representationUsingType: NSBitmapImageFileType::PNG,
                 properties: &*props
             ];
@@ -7324,6 +7825,37 @@ fn encode_tiff_bytes_blocking(
         };
         let data = data.ok_or_else(|| "图像编码失败".to_string())?;
         Ok((data.to_vec(), width, height))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn encode_snapshot_image_blocking(
+    image: SnapshotImage,
+    is_jpeg: bool,
+    quality: f64,
+) -> Result<(Vec<u8>, u32, u32), String> {
+    use objc2_app_kit::NSBitmapImageRep;
+    use objc2_foundation::NSData;
+
+    match image {
+        SnapshotImage::CgImage(owned) => unsafe {
+            let alloc: *mut objc2::runtime::AnyObject =
+                objc2::msg_send![objc2::class!(NSBitmapImageRep), alloc];
+            let rep_ptr: *mut objc2::runtime::AnyObject =
+                objc2::msg_send![alloc, initWithCGImage: owned.0];
+            if rep_ptr.is_null() {
+                return Err("无法从 CGImage 创建位图表示".to_string());
+            }
+            let rep = objc2::rc::Retained::from_raw(rep_ptr as *mut NSBitmapImageRep)
+                .ok_or_else(|| "无法从 CGImage 创建位图表示".to_string())?;
+            encode_bitmap_rep_blocking(&rep, is_jpeg, quality)
+        },
+        SnapshotImage::Tiff(tiff_bytes) => {
+            let tiff = NSData::with_bytes(&tiff_bytes);
+            let rep = NSBitmapImageRep::imageRepWithData(&tiff)
+                .ok_or_else(|| "无法创建位图表示".to_string())?;
+            encode_bitmap_rep_blocking(&rep, is_jpeg, quality)
+        }
     }
 }
 
@@ -7339,7 +7871,7 @@ async fn capture_native_screenshot(
     use objc2::runtime::AnyObject;
     use objc2_foundation::{NSData, NSNumber, NSPoint, NSRect, NSSize};
 
-    let (tx, rx) = tokio::sync::oneshot::channel::<Result<Vec<u8>, String>>();
+    let (tx, rx) = tokio::sync::oneshot::channel::<Result<SnapshotImage, String>>();
     let tx_cell = std::sync::Arc::new(Mutex::new(Some(tx)));
     let tx_for_block = tx_cell.clone();
 
@@ -7357,8 +7889,8 @@ async fn capture_native_screenshot(
                 }
                 let tx_cb = tx_for_block.clone();
                 let block = RcBlock::new(move |image: *mut AnyObject, error: *mut AnyObject| {
-                    // 主线程仅提取原始 TIFF 缓冲，JPEG/PNG 编码移至后台线程，避免阻塞 UI 渲染
-                    let result = (|| -> Result<Vec<u8>, String> {
+                    // 主线程零拷贝 retain CGImage（O(1)），避免同步 TIFF 序列化阻塞 UI；JPEG/PNG 编码全部移至后台线程
+                    let result = (|| -> Result<SnapshotImage, String> {
                         if !error.is_null() {
                             let desc: *mut AnyObject = objc2::msg_send![error, localizedDescription];
                             let msg = if !desc.is_null() {
@@ -7377,10 +7909,20 @@ async fn capture_native_screenshot(
                         if image.is_null() {
                             return Err("WKWebView 返回空图像".to_string());
                         }
+                        let cg: *mut std::ffi::c_void = objc2::msg_send![
+                            image,
+                            CGImageForProposedRect: std::ptr::null_mut::<NSRect>(),
+                            context: std::ptr::null_mut::<AnyObject>(),
+                            hints: std::ptr::null_mut::<AnyObject>()
+                        ];
+                        if !cg.is_null() {
+                            let retained = CGImageRetain(cg);
+                            return Ok(SnapshotImage::CgImage(OwnedCgImage(retained)));
+                        }
                         let tiff: Option<objc2::rc::Retained<NSData>> =
                             objc2::msg_send![image, TIFFRepresentation];
                         let tiff = tiff.ok_or_else(|| "无法获取图像 TIFF 数据".to_string())?;
-                        Ok(tiff.to_vec())
+                        Ok(SnapshotImage::Tiff(tiff.to_vec()))
                     })();
                     if let Ok(mut g) = tx_cb.lock() {
                         if let Some(s) = g.take() {
@@ -7437,12 +7979,12 @@ async fn capture_native_screenshot(
         })
         .map_err(|e| format!("调度原生截图失败：{e}"))?;
 
-    let tiff_bytes = tokio::time::timeout(Duration::from_millis(8000), rx)
+    let snapshot_img = tokio::time::timeout(Duration::from_millis(8000), rx)
         .await
         .map_err(|_| "原生截图超时".to_string())?
         .map_err(|_| "原生截图回调异常关闭".to_string())??;
 
-    tokio::task::spawn_blocking(move || encode_tiff_bytes_blocking(tiff_bytes, is_jpeg, quality))
+    tokio::task::spawn_blocking(move || encode_snapshot_image_blocking(snapshot_img, is_jpeg, quality))
         .await
         .map_err(|e| format!("后台图像编码任务异常：{e}"))?
 }
@@ -8278,6 +8820,82 @@ fn open_timeout(timeout_ms: u64) -> CollabError {
         .with_details(json!({"stopBatch":true}))
 }
 
+fn load_error_collab_error(err: &web_preview::PreviewLoadError) -> CollabError {
+    CollabError::new(codes::INVALID_STATE, format!("页面加载失败：{}", err.message)).with_details(
+        json!({
+            "stopBatch": true,
+            "loadError": {
+                "domain": err.domain,
+                "code": err.code,
+                "url": err.url,
+            }
+        }),
+    )
+}
+
+#[cfg(target_os = "macos")]
+async fn wait_open_milestone_or_event(
+    wv: &tauri::Webview,
+    label: &str,
+    milestone: OpenMilestone,
+    prev_seq: u64,
+    start_gen: u64,
+    remaining: Duration,
+) {
+    let milestone_str = match milestone {
+        OpenMilestone::Auto => "auto",
+        OpenMilestone::DomContentLoaded => "domcontentloaded",
+        OpenMilestone::Load => "load",
+    };
+    let budget = remaining.min(Duration::from_millis(SIGNAL_WAIT_SLICE_MS));
+    let script = format!(
+        "return await (window.__wiseProbe?.waitOpenMilestone?.('{milestone_str}', {}) ?? Promise.resolve(false));",
+        budget.as_millis()
+    );
+    let Ok(mut rx) = schedule_webkit_script(wv, script, false) else {
+        web_preview::wait_state_change_or_timeout(remaining.min(Duration::from_millis(WAIT_POLL_INTERVAL_MS))).await;
+        return;
+    };
+    let deadline = tokio::time::Instant::now() + budget;
+    loop {
+        if current_cancel_generation(label) != start_gen
+            || web_preview::last_load_error_since(label, prev_seq).is_some()
+        {
+            return;
+        }
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            return;
+        }
+        let tick = (deadline - now).min(Duration::from_millis(25));
+        tokio::select! {
+            _ = &mut rx => return,
+            _ = web_preview::wait_state_change_or_timeout(tick) => {
+                if web_preview::page_load_seq(label) != prev_seq
+                    || web_preview::last_load_error_since(label, prev_seq).is_some()
+                {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn wait_open_milestone_or_event(
+    _wv: &tauri::Webview,
+    _label: &str,
+    _milestone: OpenMilestone,
+    _prev_seq: u64,
+    _start_gen: u64,
+    remaining: Duration,
+) {
+    web_preview::wait_state_change_or_timeout(
+        remaining.min(Duration::from_millis(WAIT_POLL_INTERVAL_MS)),
+    )
+    .await;
+}
+
 async fn handle_open(app: &AppHandle, body: &Value) -> CResult<Value> {
     let started = Instant::now();
     let start_global_gen = current_global_cancel_generation();
@@ -8352,9 +8970,18 @@ async fn handle_open(app: &AppHandle, body: &Value) -> CResult<Value> {
                 if elapsed >= timeout_ms {
                     return Err(open_timeout(timeout_ms));
                 }
-                web_preview::wait_state_change_or_timeout(Duration::from_millis(
-                    WAIT_POLL_INTERVAL_MS.min(timeout_ms - elapsed),
-                )).await;
+                if let Some(err) = web_preview::last_load_error_since(&label, prev_seq) {
+                    return Err(load_error_collab_error(&err));
+                }
+                let remaining = Duration::from_millis(timeout_ms - elapsed);
+                if web_preview::page_load_seq(&label) != prev_seq {
+                    wait_open_milestone_or_event(&wv, &label, milestone, prev_seq, start_gen, remaining).await;
+                } else {
+                    web_preview::wait_state_change_or_timeout(
+                        remaining.min(Duration::from_millis(WAIT_POLL_INTERVAL_MS)),
+                    )
+                    .await;
+                }
             }
         } else {
             let (url, title, ready, _) = read_basic_state(&wv).await;
@@ -8598,10 +9225,14 @@ async fn wait_for_action_document(
     start_gen: u64,
     mut doc: OpenDocument,
 ) -> CResult<OpenDocument> {
+    let prev_seq = web_preview::page_load_seq(label);
     let started = Instant::now();
     loop {
         if current_cancel_generation(label) != start_gen {
             return Err(cancelled_error());
+        }
+        if let Some(err) = web_preview::last_load_error_since(label, prev_seq) {
+            return Err(load_error_collab_error(&err));
         }
         let elapsed = started.elapsed().as_millis() as u64;
         let finished = web_preview::last_page_load_finished_ms(label) > prev_finished;
@@ -8616,9 +9247,15 @@ async fn wait_for_action_document(
         if elapsed >= timeout_ms {
             return Err(navigation_timeout(timeout_ms));
         }
-        web_preview::wait_state_change_or_timeout(Duration::from_millis(
-            WAIT_POLL_INTERVAL_MS.min(timeout_ms - elapsed),
-        )).await;
+        let remaining = Duration::from_millis(timeout_ms - elapsed);
+        if replaced {
+            wait_open_milestone_or_event(wv, label, OpenMilestone::Auto, prev_seq, start_gen, remaining).await;
+        } else {
+            web_preview::wait_state_change_or_timeout(
+                remaining.min(Duration::from_millis(WAIT_POLL_INTERVAL_MS)),
+            )
+            .await;
+        }
         doc = read_open_document(wv).await;
     }
 }
@@ -8769,6 +9406,70 @@ fn schedule_webkit_script(
         }
     }).map_err(|e| format!("调度页面脚本失败：{e}"))?;
     Ok(rx)
+}
+
+#[cfg(target_os = "macos")]
+async fn wait_for_dom_signal_cancellable(
+    wv: &tauri::Webview,
+    label: &str,
+    start_gen: u64,
+    delay: Duration,
+    mut options: Value,
+) -> bool {
+    let deadline = tokio::time::Instant::now() + delay;
+    let prev_seq = web_preview::page_load_seq(label);
+    options["ms"] = json!(delay.as_millis());
+    let script = format!("return await window.__wiseAuto.waitForSignal({options});");
+    let Ok(mut rx) = schedule_webkit_script(wv, script, false) else {
+        while tokio::time::Instant::now() < deadline {
+            if current_cancel_generation(label) != start_gen {
+                return true;
+            }
+            let tick = (deadline - tokio::time::Instant::now()).min(Duration::from_millis(25));
+            web_preview::wait_state_change_or_timeout(tick).await;
+        }
+        return current_cancel_generation(label) != start_gen;
+    };
+    loop {
+        if current_cancel_generation(label) != start_gen {
+            return true;
+        }
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        let tick = (deadline - now).min(Duration::from_millis(25));
+        tokio::select! {
+            _ = &mut rx => return current_cancel_generation(label) != start_gen,
+            _ = web_preview::wait_state_change_or_timeout(tick) => {
+                if current_cancel_generation(label) != start_gen {
+                    return true;
+                }
+                if web_preview::page_load_seq(label) != prev_seq {
+                    return false;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn wait_for_dom_signal_cancellable(
+    _: &tauri::Webview,
+    label: &str,
+    start_gen: u64,
+    delay: Duration,
+    _: Value,
+) -> bool {
+    let deadline = tokio::time::Instant::now() + delay;
+    while tokio::time::Instant::now() < deadline {
+        if current_cancel_generation(label) != start_gen {
+            return true;
+        }
+        let tick = (deadline - tokio::time::Instant::now()).min(Duration::from_millis(25));
+        tokio::time::sleep(tick).await;
+    }
+    current_cancel_generation(label) != start_gen
 }
 
 #[cfg(target_os = "macos")]
@@ -9028,7 +9729,12 @@ async fn call_runtime_with_auto_wait(
             // A visible select may still be waiting for the desired option.
             let geometry = result["moving"] == true || result.get("obscuredBy").is_some()
                 || method == "select";
-            wait_for_dom_signal(wv, delay, json!({
+            let signal_budget = if cfg!(target_os = "macos") {
+                remaining.min(Duration::from_millis(240))
+            } else {
+                delay
+            };
+            let _ = wait_for_dom_signal_cancellable(wv, label, start_gen, signal_budget, json!({
                 "target": target, "action": method, "geometry": geometry,
                 "retryScope": retry_scope.as_deref(),
                 "within": args["within"], "also": args["also"], "strict": args["strict"],
@@ -9289,6 +9995,7 @@ async fn maybe_wait_same_tab_nav(
 
 /// SPA 详情页/结果页快速内容就绪等待：避免刚跳完还处在骨架屏/加载态就截图或快照。
 /// 以页面更新、在途请求和加载状态判断就绪，不按正文长度惩罚短页面。
+/// macOS 上优先单次 IPC 事件驱动等待 `window.__wiseProbe.waitSpaSettled`，避免 16-50ms 轮询抖动。
 async fn wait_for_spa_content_settled(
     wv: &tauri::Webview,
     label: &str,
@@ -9297,6 +10004,34 @@ async fn wait_for_spa_content_settled(
 ) -> bool {
     let started = Instant::now();
     let deadline = started + Duration::from_millis(max_ms);
+    #[cfg(target_os = "macos")]
+    {
+        let script = format!(
+            "return await (window.__wiseProbe?.waitSpaSettled?.({max_ms}) ?? Promise.resolve(null));"
+        );
+        if let Ok(mut rx) = schedule_webkit_script(wv, script, false) {
+            let tokio_deadline = tokio::time::Instant::now() + Duration::from_millis(max_ms);
+            loop {
+                if current_cancel_generation(label) != start_gen {
+                    return true;
+                }
+                let now = tokio::time::Instant::now();
+                if now >= tokio_deadline {
+                    return false;
+                }
+                let tick = (tokio_deadline - now).min(Duration::from_millis(25));
+                tokio::select! {
+                    reply = &mut rx => {
+                        if matches!(reply, Ok(Ok(_))) {
+                            return current_cancel_generation(label) != start_gen;
+                        }
+                        break;
+                    }
+                    _ = web_preview::wait_state_change_or_timeout(tick) => {}
+                }
+            }
+        }
+    }
     while Instant::now() < deadline {
         if current_cancel_generation(label) != start_gen {
             return true;
@@ -10144,13 +10879,18 @@ async fn run_single_action(
                     }
                 }
                 let scope = retry_scope.as_deref();
-                let delay = deadline.saturating_duration_since(Instant::now())
-                    .min(Duration::from_millis(interval));
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                let max_slice = if cfg!(target_os = "macos") && !is_idle_wait {
+                    SIGNAL_WAIT_SLICE_MS
+                } else {
+                    interval
+                };
+                let delay = remaining.min(Duration::from_millis(max_slice));
                 if !is_idle_wait && condition_id.is_some() {
-                    wait_for_dom_signal(wv, delay, json!({"conditionId":condition_id,"waitScope":scope})).await;
+                    let _ = wait_for_dom_signal_cancellable(wv, label, start_gen, delay, json!({"conditionId":condition_id,"waitScope":scope})).await;
                 } else if !is_idle_wait && (body.get("target").is_some()
                     || body.get("text").is_some() || body.get("url").is_some() || body["load"] == true) {
-                    wait_for_dom_signal(wv, delay, json!({
+                    let _ = wait_for_dom_signal_cancellable(wv, label, start_gen, delay, json!({
                         "target": body["target"],
                         "text": body["text"],
                         "url": body["url"],
@@ -10163,9 +10903,9 @@ async fn run_single_action(
                         "waitScope": scope,
                     })).await;
                 } else if let Some(scope) = scope {
-                    wait_for_dom_signal(wv, delay, json!({"waitScope":scope,"scopeOnly":true})).await;
+                    let _ = wait_for_dom_signal_cancellable(wv, label, start_gen, delay, json!({"waitScope":scope,"scopeOnly":true})).await;
                 } else {
-                    tokio::time::sleep(delay).await;
+                    tokio::time::sleep(remaining.min(Duration::from_millis(interval))).await;
                 }
             }
             validate_wait_page(wv, label, start_gen, retry_scope.as_deref()).await?;
@@ -13219,5 +13959,49 @@ mod tests {
         assert!(batch_err.contains("#2 [err] click: 未找到目标元素: @e9"));
         assert!(batch_err.contains("--- error-state: 登录页 | https://example.com/login ---"));
         assert!(batch_err.contains("@e1 [button] \"重新登录\""));
+    }
+
+    #[test]
+    fn compact_js_source_shrinks_scripts_and_preserves_templates_and_urls() {
+        let sample = r#"
+  // full line comment
+  const url = "https://example.com//not-a-comment";
+  const tpl = `
+    // keep comment inside template
+      keep leading indent
+  `;
+  const ok = true;
+"#;
+        let compacted = compact_js_source(sample);
+        assert!(!compacted.contains("full line comment"));
+        assert!(compacted.contains("https://example.com//not-a-comment"));
+        assert!(compacted.contains("    // keep comment inside template"));
+        assert!(compacted.contains("      keep leading indent"));
+        assert!(compacted.contains("const ok = true;\n"));
+
+        let early = compacted_early_diagnostics_js();
+        let runtime = compacted_runtime_js();
+        assert!(
+            early.len() * 100 < EARLY_DIAGNOSTICS_INIT_JS.len() * 85,
+            "expected >15% reduction for EARLY_DIAGNOSTICS_INIT_JS ({} -> {})",
+            EARLY_DIAGNOSTICS_INIT_JS.len(),
+            early.len()
+        );
+        assert!(
+            runtime.len() * 100 < WEB_AUTOMATION_RUNTIME_JS.len() * 85,
+            "expected >15% reduction for WEB_AUTOMATION_RUNTIME_JS ({} -> {})",
+            WEB_AUTOMATION_RUNTIME_JS.len(),
+            runtime.len()
+        );
+    }
+
+    #[test]
+    fn userscript_scope_prefix_does_not_overlap_runtime_ref_scopes() {
+        let us_scope = "9123456";
+        for serial in [1u64, 2, 10, 11, 100, 999999, u64::MAX] {
+            let scope = runtime_ref_scope(serial);
+            assert!(!scope.starts_with(us_scope));
+            assert!(!us_scope.starts_with(&scope));
+        }
     }
 }

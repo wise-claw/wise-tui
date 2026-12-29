@@ -156,7 +156,7 @@ async fn native_desktop_roundtrip() {
             .unwrap();
     assert_eq!(
         motion["motion"]["glide_duration_ms"].as_f64(),
-        Some(105.0),
+        Some(45.0),
         "{motion}"
     );
     let mut driver_config = config.clone();

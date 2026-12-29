@@ -380,13 +380,10 @@ pub(super) fn prime(name: &str) {
 /// The same immutable frame serves all requested symbols. Keep CPU and
 /// decoded memory bounded even when several agents submit simultaneous reads.
 #[cfg(target_os = "macos")]
-pub(super) async fn locate(
-    pixels: &str,
-    width: u32,
-    height: u32,
+pub(super) async fn locate_frame(
+    frame: std::sync::Arc<super::vision_ocr::FrameBuffer>,
     queries: &[&str],
 ) -> Vec<Option<Value>> {
-    use base64::Engine;
     use std::ffi::{c_char, CString};
     static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     extern "C" {
@@ -400,6 +397,8 @@ pub(super) async fn locate(
             hits: *mut Hit,
         ) -> bool;
     }
+    let width = frame.width;
+    let height = frame.height;
     let mut result = vec![None; queries.len()];
     if queries.len() > 32
         || width == 0
@@ -407,7 +406,7 @@ pub(super) async fn locate(
         || width > 16384
         || height > 16384
         || width.saturating_mul(height) > 16_000_000
-        || pixels.len() > 32 * 1024 * 1024
+        || frame.bytes.len() > 24 * 1024 * 1024
     {
         return result;
     }
@@ -436,19 +435,16 @@ pub(super) async fn locate(
     let Ok(permit) = SLOTS.acquire().await else {
         return result;
     };
-    let data = pixels
-        .split_once("base64,")
-        .map_or(pixels, |(_, s)| s)
-        .to_owned();
+    let bytes = std::sync::Arc::clone(&frame.bytes);
+    super::metrics()
+        .frame_decodes_saved
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let strings: Vec<_> = names
         .iter()
         .map(|name| CString::new(*name).unwrap())
         .collect();
     let task = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(data.trim())
-            .ok()?;
         let pointers: Vec<_> = strings.iter().map(|s| s.as_ptr()).collect();
         let mut hits = vec![Hit::default(); pointers.len()];
         // SAFETY: arrays have identical lengths, all strings and frame bytes
@@ -492,6 +488,31 @@ pub(super) async fn locate(
         }
     }
     result
+}
+
+#[cfg(target_os = "macos")]
+#[allow(dead_code)]
+pub(super) async fn locate(
+    pixels: &str,
+    width: u32,
+    height: u32,
+    queries: &[&str],
+) -> Vec<Option<Value>> {
+    if pixels.len() > 32 * 1024 * 1024 {
+        return vec![None; queries.len()];
+    }
+    match super::vision_ocr::FrameBuffer::from_base64(pixels, width, height) {
+        Ok(frame) => locate_frame(frame, queries).await,
+        Err(_) => vec![None; queries.len()],
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) async fn locate_frame(
+    _: std::sync::Arc<super::vision_ocr::FrameBuffer>,
+    queries: &[&str],
+) -> Vec<Option<Value>> {
+    vec![None; queries.len()]
 }
 
 #[cfg(not(target_os = "macos"))]

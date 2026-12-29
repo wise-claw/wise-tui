@@ -29,6 +29,11 @@ import { formatWorkspaceSidebarRelativeTime, workspaceSidebarSessionUpdatedAt } 
 import { repositorySidebarDisplayName } from "../../utils/repositoryType";
 import { getSessionPreview } from "../ProgressMonitorPanel/historySessionDrawerChrome";
 import { RunningMainSessionDot } from "./RunningMainSessionDot";
+import {
+  MultiRepoGitDirtyIndicator,
+  MultiRepoMemberGitDirtyDot,
+} from "./RepositoryGitDirtyIndicator";
+import { useSyncWorkspaceGitDirtyPaths } from "../../stores/workspaceGitDirtyStore";
 import { MoreIcon } from "./SidebarIcons";
 import { SidebarMoreMenuDropdown } from "./SidebarMoreMenuDropdown";
 import "./MultiRepoWorkspaceRows.css";
@@ -85,7 +90,26 @@ export function MultiRepoWorkspaceRows({
     });
   }, [normalizedFilter, repositories, sessions, workspaces]);
 
-  if (visibleWorkspaces.length === 0) {
+  const workspaceEntries = useMemo(
+    () =>
+      visibleWorkspaces.map((workspace) => {
+        const members = resolveMultiRepoWorkspaceMembers(workspace, repositories);
+        return {
+          workspace,
+          members,
+          memberPaths: members.map((repo) => repo.path),
+        };
+      }),
+    [repositories, visibleWorkspaces],
+  );
+
+  const allMemberPaths = useMemo(
+    () => workspaceEntries.flatMap((entry) => entry.memberPaths),
+    [workspaceEntries],
+  );
+  useSyncWorkspaceGitDirtyPaths(allMemberPaths);
+
+  if (workspaceEntries.length === 0) {
     return null;
   }
 
@@ -112,8 +136,7 @@ export function MultiRepoWorkspaceRows({
 
   return (
     <div className="multi-repo-ws-group" aria-label="多仓同步工作区">
-      {visibleWorkspaces.map((workspace) => {
-        const members = resolveMultiRepoWorkspaceMembers(workspace, repositories);
+      {workspaceEntries.map(({ workspace, members, memberPaths }) => {
         const wsSessions = listMultiRepoWorkspaceSessions(sessions, workspace.id);
         const isActive = !globalAgentId && activeWorkspaceId === workspace.id;
         const isExpanded =
@@ -189,6 +212,7 @@ export function MultiRepoWorkspaceRows({
               </span>
               <span className="multi-repo-ws-row__name">{workspace.name}</span>
               {hasRunningSession ? <RunningMainSessionDot /> : null}
+              <MultiRepoGitDirtyIndicator repositoryPaths={memberPaths} />
               <span className="multi-repo-ws-row__count">{members.length} 仓</span>
               <div
                 className="multi-repo-ws-row__actions"
@@ -289,6 +313,7 @@ export function MultiRepoWorkspaceRows({
                       <span className="multi-repo-ws-member-chip__name">
                         {repositorySidebarDisplayName(repo)}
                       </span>
+                      <MultiRepoMemberGitDirtyDot repositoryPath={repo.path} />
                       <button
                         type="button"
                         className="multi-repo-ws-member-chip__remove"

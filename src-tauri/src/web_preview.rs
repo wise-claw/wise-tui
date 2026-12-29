@@ -13,12 +13,12 @@
 //!   跨源链接跳转与重定向最终态由它入栈，重复 URL 去重。
 
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 #[cfg(not(target_os = "macos"))]
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::webview::{Color, NewWindowResponse, PageLoadEvent, WebviewBuilder};
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, WebviewUrl};
 
@@ -70,11 +70,28 @@ const PAGE_LOAD_EVENT: &str = "web-preview://page-load";
 const TITLE_EVENT: &str = "web-preview://title";
 const NEW_WINDOW_EVENT: &str = "web-preview://new-window";
 const CLOSE_TAB_EVENT: &str = "web-preview://close-tab";
+const LOAD_ERROR_EVENT: &str = "web-preview://load-error";
+const PROCESS_TERMINATED_EVENT: &str = "web-preview://process-terminated";
 const PREVIEW_ACTION_SCHEME: &str = "wise-preview-action";
 pub const AUTOMATION_EVENT: &str = "web-preview://automation";
 
+/// 渲染进程异常退出的自动恢复熔断窗口：60 秒内最多自动 reload 2 次。
+const CRASH_WINDOW: Duration = Duration::from_secs(60);
+const MAX_AUTO_CRASH_RECOVERIES: usize = 2;
+
 /// 历史栈上限：防止长会话无限增长。
 const HISTORY_MAX_ENTRIES: usize = 256;
+
+#[derive(Clone, Debug)]
+pub(crate) struct PreviewLoadError {
+    pub url: String,
+    pub domain: String,
+    pub code: isize,
+    pub message: String,
+    pub seq: u64,
+    #[allow(dead_code)]
+    pub at_ms: u64,
+}
 
 #[derive(Default)]
 struct PreviewHistory {
@@ -102,6 +119,8 @@ pub(crate) struct PreviewRuntimeMeta {
     pub visible: bool,
     pub last_finished_ms: u64,
     pub page_load_seq: u64,
+    pub last_load_error: Option<PreviewLoadError>,
+    crash_timestamps: VecDeque<Instant>,
     created_seq: u64,
     initial_url: String,
     popup_seq: u64,
@@ -389,6 +408,138 @@ pub(crate) fn page_load_seq(label: &str) -> u64 {
         .unwrap_or(0)
 }
 
+/// 纯函数：判定 WebContent 进程崩溃后是否允许自动重新加载（60s 滑动窗口内最多 2 次）。
+pub(crate) fn should_auto_recover_process_crash(
+    timestamps: &mut VecDeque<Instant>,
+    now: Instant,
+) -> (bool, usize) {
+    while let Some(front) = timestamps.front() {
+        if now.saturating_duration_since(*front) > CRASH_WINDOW {
+            timestamps.pop_front();
+        } else {
+            break;
+        }
+    }
+    timestamps.push_back(now);
+    let count = timestamps.len();
+    (count <= MAX_AUTO_CRASH_RECOVERIES, count)
+}
+
+pub(crate) fn record_load_error(
+    app: &AppHandle,
+    window_label: &str,
+    label: &str,
+    url: String,
+    domain: String,
+    code: isize,
+    message: String,
+) {
+    let at_ms = now_epoch_ms();
+    if let Ok(mut metas) = runtime_metas().lock() {
+        let Some(meta) = metas.get_mut(label) else {
+            return;
+        };
+        meta.loading = false;
+        meta.page_load_seq = meta.page_load_seq.wrapping_add(1);
+        let seq = meta.page_load_seq;
+        meta.last_load_error = Some(PreviewLoadError {
+            url: url.clone(),
+            domain: domain.clone(),
+            code,
+            message: message.clone(),
+            seq,
+            at_ms,
+        });
+    }
+    notify_state_change();
+    let _ = app.emit_to(
+        window_label,
+        LOAD_ERROR_EVENT,
+        LoadErrorPayload {
+            label: label.to_string(),
+            url,
+            domain,
+            code,
+            message,
+        },
+    );
+}
+
+pub(crate) fn last_load_error_since(label: &str, after_seq: u64) -> Option<PreviewLoadError> {
+    runtime_metas()
+        .lock()
+        .ok()
+        .and_then(|m| {
+            m.get(label)
+                .and_then(|meta| meta.last_load_error.as_ref())
+                .filter(|err| err.seq > after_seq)
+                .cloned()
+        })
+}
+
+pub(crate) fn clear_load_error(label: &str) {
+    if let Ok(mut metas) = runtime_metas().lock() {
+        if let Some(meta) = metas.get_mut(label) {
+            meta.last_load_error = None;
+        }
+    }
+}
+
+/// 处理 WebContent 渲染进程崩溃：清理自动化运行时缓存并按熔断策略决定是否自动 reload。
+pub(crate) fn handle_process_terminated(
+    app: &AppHandle,
+    window_label: &str,
+    label: &str,
+) -> bool {
+    crate::web_automation::on_webview_process_terminated(label);
+    let now = Instant::now();
+    let at_ms = now_epoch_ms();
+    let (recovered, crash_count, url) = {
+        let Ok(mut metas) = runtime_metas().lock() else {
+            return false;
+        };
+        let Some(meta) = metas.get_mut(label) else {
+            return false;
+        };
+        let (should_reload, count) = should_auto_recover_process_crash(&mut meta.crash_timestamps, now);
+        meta.page_load_seq = meta.page_load_seq.wrapping_add(1);
+        let seq = meta.page_load_seq;
+        if should_reload {
+            meta.loading = true;
+            meta.last_load_error = None;
+        } else {
+            meta.loading = false;
+            meta.last_load_error = Some(PreviewLoadError {
+                url: meta.url.clone(),
+                domain: "WebKitProcess".to_string(),
+                code: -1,
+                message: "网页渲染进程多次异常退出，请手动重试或重新加载".to_string(),
+                seq,
+                at_ms,
+            });
+        }
+        (should_reload, count, meta.url.clone())
+    };
+    notify_state_change();
+    let error = if recovered {
+        None
+    } else {
+        Some("网页渲染进程多次异常退出，请手动重试或重新加载".to_string())
+    };
+    let _ = app.emit_to(
+        window_label,
+        PROCESS_TERMINATED_EVENT,
+        ProcessTerminatedPayload {
+            label: label.to_string(),
+            url,
+            recovered,
+            crash_count,
+            error,
+        },
+    );
+    recovered
+}
+
 /// 返回后端追踪的标签页 URL（来自创建/导航/页面加载回调）。
 /// 禁止改用 wry 的 `Webview::url()`：macOS 上 WKWebView 在首次导航提交前或关闭过程中
 /// `URL()` 为 nil，wry 0.57 的 `url_from_webview` 直接 `unwrap()` 会使整个应用 panic。
@@ -535,6 +686,26 @@ struct NewWindowPayload {
 #[derive(Clone, Serialize)]
 struct CloseTabPayload {
     label: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LoadErrorPayload {
+    label: String,
+    url: String,
+    domain: String,
+    code: isize,
+    message: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProcessTerminatedPayload {
+    label: String,
+    url: String,
+    recovered: bool,
+    crash_count: usize,
+    error: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -711,7 +882,7 @@ pub fn web_preview_create(
             Color(255, 255, 255, 255)
         })
         .devtools(cfg!(debug_assertions))
-        .initialization_script(crate::web_automation::EARLY_DIAGNOSTICS_INIT_JS)
+        .initialization_script(crate::web_automation::compacted_early_diagnostics_js())
         .initialization_script(&close_tab_init_js)
         .on_navigation(move |url| {
             // 子 WebView 内按 ⌘W / Ctrl+W 通过带随机 nonce 的内部 scheme 通知宿主关当前 tab，
@@ -791,6 +962,7 @@ pub fn web_preview_create(
                 let Some(meta) = metas.get_mut(&load_label) else { return };
                 meta.url = url.clone();
                 meta.loading = event == "started";
+                meta.last_load_error = None;
                 meta.page_load_seq = meta.page_load_seq.wrapping_add(1);
                 if event == "finished" {
                     meta.last_finished_ms = now_epoch_ms();
@@ -858,6 +1030,15 @@ pub fn web_preview_create(
             }
             format!("创建网页预览失败：{e}")
         })?;
+    #[cfg(target_os = "macos")]
+    if let Some(wv) = app.get_webview(&label) {
+        crate::web_preview_macos::install_delegate_proxy(
+            &wv,
+            app.clone(),
+            window_label.clone(),
+            label.clone(),
+        );
+    }
     notify_state_change();
     Ok(())
 }
@@ -871,6 +1052,7 @@ pub fn web_preview_navigate(app: AppHandle, label: String, url: String) -> Resul
         if let Some(meta) = metas.get_mut(&label) {
             meta.url = parsed.as_str().to_string();
             meta.loading = true;
+            meta.last_load_error = None;
             meta.page_load_seq = meta.page_load_seq.wrapping_add(1);
         }
     }
@@ -881,24 +1063,58 @@ pub fn web_preview_navigate(app: AppHandle, label: String, url: String) -> Resul
 #[tauri::command]
 pub fn web_preview_go_back(app: AppHandle, label: String) -> Result<(), String> {
     let webview = preview_webview(&app, &label)?;
+    #[cfg(target_os = "macos")]
+    {
+        return crate::web_preview_macos::native_go_back(&webview);
+    }
+    #[cfg(not(target_os = "macos"))]
     webview.eval("history.back()").map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn web_preview_go_forward(app: AppHandle, label: String) -> Result<(), String> {
     let webview = preview_webview(&app, &label)?;
+    #[cfg(target_os = "macos")]
+    {
+        return crate::web_preview_macos::native_go_forward(&webview);
+    }
+    #[cfg(not(target_os = "macos"))]
     webview.eval("history.forward()").map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn web_preview_reload(app: AppHandle, label: String) -> Result<(), String> {
     let webview = preview_webview(&app, &label)?;
+    clear_load_error(&label);
+    if let Ok(mut metas) = runtime_metas().lock() {
+        if let Some(meta) = metas.get_mut(&label) {
+            meta.loading = true;
+            meta.page_load_seq = meta.page_load_seq.wrapping_add(1);
+        }
+    }
+    notify_state_change();
+    #[cfg(target_os = "macos")]
+    {
+        return crate::web_preview_macos::native_reload(&webview);
+    }
+    #[cfg(not(target_os = "macos"))]
     webview.eval("location.reload()").map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn web_preview_stop(app: AppHandle, label: String) -> Result<(), String> {
     let webview = preview_webview(&app, &label)?;
+    if let Ok(mut metas) = runtime_metas().lock() {
+        if let Some(meta) = metas.get_mut(&label) {
+            meta.loading = false;
+        }
+    }
+    notify_state_change();
+    #[cfg(target_os = "macos")]
+    {
+        return crate::web_preview_macos::native_stop(&webview);
+    }
+    #[cfg(not(target_os = "macos"))]
     webview.eval("window.stop()").map_err(|e| e.to_string())
 }
 
@@ -953,63 +1169,84 @@ pub fn web_preview_focus(app: AppHandle, label: String) -> Result<(), String> {
     webview.set_focus().map_err(|e| e.to_string())
 }
 
-/// 读取页面当前状态：URL / 标题 / readyState 来自页面内 JS（eval_with_callback 跨平台），
-/// 前进/后退可用性来自本模块历史栈。eval 超时（页面崩溃 / 卡死）时回退追踪到的 URL。
+/// 读取页面当前状态：
+/// - macOS 直接读取原生 `WKWebView` 属性（零 JS 执行、零 nil 解包崩溃）；
+/// - 其它平台通过 `eval_with_callback` 读取并超时回退追踪 URL。
 #[tauri::command]
 pub async fn web_preview_read_state(app: AppHandle, label: String) -> Result<WebPreviewState, String> {
     let webview = preview_webview(&app, &label)?;
-    let (tx, rx) = tokio::sync::oneshot::channel::<String>();
-    // eval_with_callback 要求 Fn（可能多次调用），oneshot Sender 只能消费一次，用 Mutex<Option> 取走。
-    let tx = Mutex::new(Some(tx));
-    webview
-        .eval_with_callback(
-            "JSON.stringify({url:location.href,title:document.title||'',readyState:document.readyState})",
-            move |result| {
-                if let Ok(mut guard) = tx.lock() {
-                    if let Some(sender) = guard.take() {
-                        let _ = sender.send(result);
+    let (hist_back, hist_fwd) = history_flags(&label);
+    #[cfg(target_os = "macos")]
+    {
+        let (mut url, title, is_loading, native_back, native_fwd) =
+            crate::web_preview_macos::native_read_state(&webview)
+                .await
+                .unwrap_or_default();
+        if url.is_empty() {
+            url = tracked_url(&label);
+        }
+        return Ok(WebPreviewState {
+            url,
+            title,
+            ready_state: if is_loading { "loading" } else { "complete" }.to_string(),
+            can_go_back: native_back || hist_back,
+            can_go_forward: native_fwd || hist_fwd,
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let (tx, rx) = tokio::sync::oneshot::channel::<String>();
+        // eval_with_callback 要求 Fn（可能多次调用），oneshot Sender 只能消费一次，用 Mutex<Option> 取走。
+        let tx = Mutex::new(Some(tx));
+        webview
+            .eval_with_callback(
+                "JSON.stringify({url:location.href,title:document.title||'',readyState:document.readyState})",
+                move |result| {
+                    if let Ok(mut guard) = tx.lock() {
+                        if let Some(sender) = guard.take() {
+                            let _ = sender.send(result);
+                        }
                     }
+                },
+            )
+            .map_err(|e| e.to_string())?;
+        let raw = tokio::time::timeout(Duration::from_millis(2000), rx)
+            .await
+            .ok()
+            .and_then(|r| r.ok());
+        let mut url = String::new();
+        let mut title = String::new();
+        let mut ready_state = String::new();
+        if let Some(raw) = raw {
+            // 回调结果是「JSON 序列化后的 JS 返回值」：JS 返回字符串时外层还有一层引号。
+            let parsed: Option<serde_json::Value> = serde_json::from_str(&raw).ok();
+            let inner = match parsed {
+                Some(serde_json::Value::String(s)) => serde_json::from_str(&s).ok(),
+                other => other,
+            };
+            if let Some(serde_json::Value::Object(map)) = inner {
+                if let Some(serde_json::Value::String(v)) = map.get("url") {
+                    url = v.clone();
                 }
-            },
-        )
-        .map_err(|e| e.to_string())?;
-    let raw = tokio::time::timeout(Duration::from_millis(2000), rx)
-        .await
-        .ok()
-        .and_then(|r| r.ok());
-    let mut url = String::new();
-    let mut title = String::new();
-    let mut ready_state = String::new();
-    if let Some(raw) = raw {
-        // 回调结果是「JSON 序列化后的 JS 返回值」：JS 返回字符串时外层还有一层引号。
-        let parsed: Option<serde_json::Value> = serde_json::from_str(&raw).ok();
-        let inner = match parsed {
-            Some(serde_json::Value::String(s)) => serde_json::from_str(&s).ok(),
-            other => other,
-        };
-        if let Some(serde_json::Value::Object(map)) = inner {
-            if let Some(serde_json::Value::String(v)) = map.get("url") {
-                url = v.clone();
-            }
-            if let Some(serde_json::Value::String(v)) = map.get("title") {
-                title = v.clone();
-            }
-            if let Some(serde_json::Value::String(v)) = map.get("readyState") {
-                ready_state = v.clone();
+                if let Some(serde_json::Value::String(v)) = map.get("title") {
+                    title = v.clone();
+                }
+                if let Some(serde_json::Value::String(v)) = map.get("readyState") {
+                    ready_state = v.clone();
+                }
             }
         }
+        if url.is_empty() {
+            url = tracked_url(&label);
+        }
+        Ok(WebPreviewState {
+            url,
+            title,
+            ready_state,
+            can_go_back: hist_back,
+            can_go_forward: hist_fwd,
+        })
     }
-    if url.is_empty() {
-        url = tracked_url(&label);
-    }
-    let (can_go_back, can_go_forward) = history_flags(&label);
-    Ok(WebPreviewState {
-        url,
-        title,
-        ready_state,
-        can_go_back,
-        can_go_forward,
-    })
 }
 
 #[tauri::command]
@@ -1347,5 +1584,25 @@ mod tests {
         assert_eq!(WEB_PREVIEW_DATA_STORE_ID[6] & 0xf0, 0x50);
         assert_eq!(WEB_PREVIEW_DATA_STORE_ID[8] & 0xc0, 0x80);
         assert!(macos_major_version().is_some());
+    }
+
+    #[test]
+    fn crash_recovery_circuit_breaker_limits_per_window() {
+        let mut q = VecDeque::new();
+        let t0 = Instant::now();
+        assert_eq!(should_auto_recover_process_crash(&mut q, t0), (true, 1));
+        assert_eq!(
+            should_auto_recover_process_crash(&mut q, t0 + Duration::from_secs(10)),
+            (true, 2)
+        );
+        assert_eq!(
+            should_auto_recover_process_crash(&mut q, t0 + Duration::from_secs(20)),
+            (false, 3)
+        );
+        // 超过 60s 滑动窗口后恢复自动重启配额
+        assert_eq!(
+            should_auto_recover_process_crash(&mut q, t0 + Duration::from_secs(90)),
+            (true, 1)
+        );
     }
 }
