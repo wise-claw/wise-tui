@@ -649,6 +649,7 @@
 }
 
 .app-topbar-git-popover__body .git-panel-header {
+  position: relative;
   min-height: 34px;
   padding: 4px 10px;
   background: var(--ant-color-bg-container) !important;

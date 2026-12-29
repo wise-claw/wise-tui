@@ -192,7 +192,7 @@ describe("aiCommitPullPushRepository execution engine", () => {
     gitCommitMessageContext.mockImplementation(async () => "@@ -1 +1 @@\n-old\n+new");
   });
 
-  it("tries the default engine first, then the repository engine", async () => {
+  it("uses only the repository engine and forwards the selected model", async () => {
     gitStatus.mockImplementation(async () =>
       makeStatus({
         upstream: "origin/master",
@@ -200,30 +200,25 @@ describe("aiCommitPullPushRepository execution engine", () => {
       }),
     );
     const invokeEngine = mock(async (params: { executionEngine?: string; model?: string }) => {
-      if (params.executionEngine === "claude") {
-        expect(params.model).toBeUndefined();
-        return { success: false, outputLines: [], errorLines: ["default unavailable"] };
-      }
-      expect(params.executionEngine).toBe("codex");
-      expect(params.model).toBeUndefined();
+      expect(params.executionEngine).toBe("codex-rpc");
+      expect(params.model).toBe("gpt-5.4-codex");
       return {
         success: true,
-        outputLines: [JSON.stringify({ type: "result", result: "fix: 回退引擎生成摘要" })],
+        outputLines: [JSON.stringify({ type: "result", result: "fix: 仓库引擎生成摘要" })],
         errorLines: [],
       };
     });
 
     await aiCommitPullPushRepository("/repo", {
-      executionEngine: "codex",
-      getDefaultEngine: () => "claude",
+      executionEngine: "codex-rpc",
+      model: "gpt-5.4-codex",
+      getSessions: () => [],
+      getEngineDefaultModel: () => null,
       invokeEngine: invokeEngine as never,
     });
 
-    expect(invokeEngine.mock.calls.map((call) => call[0]?.executionEngine)).toEqual([
-      "claude",
-      "codex",
-    ]);
-    expect(gitCommit.mock.calls[0]?.[1]).toBe("fix: 回退引擎生成摘要");
+    expect(invokeEngine.mock.calls.map((call) => call[0]?.executionEngine)).toEqual(["codex-rpc"]);
+    expect(gitCommit.mock.calls[0]?.[1]).toBe("fix: 仓库引擎生成摘要");
   });
 
   it("uses AI text when oneshot succeeds", async () => {
@@ -246,7 +241,8 @@ describe("aiCommitPullPushRepository execution engine", () => {
 
     await aiCommitPullPushRepository("/repo", {
       executionEngine: "claude",
-      getDefaultEngine: () => "claude",
+      getSessions: () => [],
+      getEngineDefaultModel: () => null,
       invokeEngine: invokeEngine as never,
     });
 
@@ -272,7 +268,9 @@ describe("aiCommitPullPushRepository execution engine", () => {
     });
 
     await aiCommitPullPushRepository("/repo", {
-      getDefaultEngine: () => "claude",
+      executionEngine: "claude",
+      getSessions: () => [],
+      getEngineDefaultModel: () => null,
       invokeEngine: invokeEngine as never,
     });
 
@@ -295,8 +293,10 @@ describe("aiCommitPullPushRepository execution engine", () => {
     }));
 
     await aiCommitPullPushRepository("/repo", {
+      executionEngine: "claude",
+      getSessions: () => [],
+      getEngineDefaultModel: () => null,
       invokeEngine: invokeEngine as never,
-      getDefaultEngine: () => "claude",
       onAiFallback,
     });
 
@@ -304,7 +304,7 @@ describe("aiCommitPullPushRepository execution engine", () => {
     expect(gitCommit.mock.calls[0]?.[1]).toBe("feat: 更新前端a相关逻辑");
   });
 
-  it("falls back instead of aborting when the execution environment throws", async () => {
+  it("falls back instead of aborting when the repository execution environment throws", async () => {
     gitStatus.mockImplementation(async () =>
       makeStatus({
         upstream: "origin/master",
@@ -318,13 +318,14 @@ describe("aiCommitPullPushRepository execution engine", () => {
 
     const outcome = await aiCommitPullPushRepository("/repo", {
       executionEngine: "cursor",
-      getDefaultEngine: () => "claude",
+      getSessions: () => [],
+      getEngineDefaultModel: () => null,
       invokeEngine: invokeEngine as never,
       onAiFallback,
     });
 
     expect(outcome).toBe("committed_and_pushed");
-    expect(invokeEngine).toHaveBeenCalledTimes(2);
+    expect(invokeEngine).toHaveBeenCalledTimes(1);
     expect(onAiFallback.mock.calls[0]?.[0]).toEqual({
       executionEngine: "cursor",
       reason: "Cursor ACP unavailable",
@@ -352,7 +353,8 @@ describe("aiCommitPullPushRepository execution engine", () => {
 
     await aiCommitPullPushRepository("/repo", {
       executionEngine: "claude",
-      getDefaultEngine: () => "claude",
+      getSessions: () => [],
+      getEngineDefaultModel: () => null,
       invokeEngine: invokeEngine as never,
       onAiFallback,
     });

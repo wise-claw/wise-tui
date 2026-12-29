@@ -171,6 +171,7 @@ export async function startGitPanelPush(options: {
   needsCommitMessage: boolean;
   commitDraft?: GitCommitDraftHandle | null;
   executionEngine?: SessionExecutionEngine | null;
+  model?: string | null;
   status?: GitStatusResponse | null;
   setPreparing?: (preparing: boolean) => void;
   runGitSync: (
@@ -195,6 +196,7 @@ export async function startGitPanelPush(options: {
         repositoryPath: options.repositoryPath,
         status,
         repositoryEngine: options.executionEngine,
+        model: options.model,
       });
     } catch (error) {
       generated = {

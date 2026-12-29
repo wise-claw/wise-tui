@@ -386,13 +386,30 @@
   flex-shrink: 0;
 }
 
+.git-header-sync-actions-host {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
 .git-sync-count-btn-wrap {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 3px;
   flex-shrink: 0;
   line-height: 0;
-  isolation: isolate;
+}
+
+.git-panel-header .git-sync-count-btn-wrap {
+  background: var(--ant-color-bg-container);
+  border-radius: 5px;
+}
+
+.git-sync-count-btn-wrap--busy {
+  background: var(--ant-color-bg-container);
+  transform: translateZ(0);
+  z-index: 1;
 }
 
 .git-sync-count-btn-wrap > .sync-count--ahead {
@@ -1273,6 +1290,7 @@
 }
 
 .git-sync-count-btn--busy {
+  background: var(--ant-color-bg-container) !important;
   color: var(--ant-color-text-tertiary);
   cursor: wait !important;
 }
@@ -1364,9 +1382,9 @@
 
 /* 运行中隐藏角标但保留占位，避免按钮宽度收缩后图标右移与旧角标位置重叠。 */
 .git-sync-count-btn-wrap .sync-count.sync-count--placeholder {
-  visibility: hidden;
-  opacity: 0;
-  color: transparent;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  color: transparent !important;
   pointer-events: none;
 }
 

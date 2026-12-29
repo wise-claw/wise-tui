@@ -1461,6 +1461,7 @@ export default function App() {
       repositoryPath: resolveExecutionRepositoryPathRef.current?.(session) || session.repositoryPath,
       repositoryName: session.repositoryName,
       executionEngine: resolveExecutionEngineRef.current?.(session) ?? session.executionEngine,
+      model: session.model?.trim() || undefined,
     };
     const repository = repositoriesLatestRef.current.find(item => item.id === activeRepositoryIdLatestRef.current);
     return repository ? { repositoryPath: repository.path, repositoryName: repository.name, executionEngine: repository.executionEngine } : null;

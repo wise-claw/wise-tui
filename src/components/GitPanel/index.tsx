@@ -70,6 +70,10 @@ interface Props {
   onOpenFile?: (path: string, options?: GitPanelOpenFileOptions) => void;
   /** 左栏整合头部：Tab 切换等 */
   headerPrefix?: ReactNode;
+  /** 仓库默认执行引擎（外部可显式覆盖）。 */
+  executionEngine?: SessionExecutionEngine;
+  /** 当前仓库活跃会话选中的模型（可选）。 */
+  model?: string;
   /** 多仓 Git 面板是否 lazy 挂载各仓库区块（侧栏需配合 scrollRoot，见 GitMultiRepoPanel）。 */
   lazyMount?: boolean;
 }
@@ -106,6 +110,8 @@ function GitSingleRepoPanel({
   repositoryPath,
   repositoryName,
   repositoryEntries = [],
+  executionEngine: propExecutionEngine,
+  model,
   onOpenFile,
   headerPrefix,
 }: Props) {
@@ -113,9 +119,11 @@ function GitSingleRepoPanel({
   const matchedEntry = pathKey
     ? repositoryEntries.find((entry) => entry.path.trim() === pathKey)
     : undefined;
-  const executionEngine: SessionExecutionEngine | undefined = matchedEntry?.executionEngine
-    ? normalizeSessionExecutionEngine(matchedEntry.executionEngine)
-    : undefined;
+  const executionEngine: SessionExecutionEngine | undefined = propExecutionEngine
+    ? normalizeSessionExecutionEngine(propExecutionEngine)
+    : matchedEntry?.executionEngine
+      ? normalizeSessionExecutionEngine(matchedEntry.executionEngine)
+      : undefined;
   const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false);
   // 切仓时先用该仓上次的 status 同步落首帧，避免「空白 → 加载中 → 列表」两段跳变。
   const [status, setStatus] = useState<GitStatusResponse | null>(() =>
@@ -526,11 +534,12 @@ function GitSingleRepoPanel({
       needsCommitMessage: workingTreeNeedsCommitMessage(status),
       commitDraft: commitDraftHandleRef.current,
       executionEngine,
+      model,
       status,
       setPreparing: setPushPreparing,
       runGitSync,
     });
-  }, [executionEngine, repositoryPath, runGitSync, setPushPreparing, status]);
+  }, [executionEngine, model, repositoryPath, runGitSync, setPushPreparing, status]);
 
   const handlePull = useCallback(() => {
     if (!repositoryPath) return;
@@ -638,6 +647,7 @@ function GitSingleRepoPanel({
             <DiffMode
               repositoryPath={repositoryPath}
               executionEngine={executionEngine}
+              model={model}
               status={status}
               loading={loading}
               errors={errors}

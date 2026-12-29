@@ -224,3 +224,29 @@ test("本地分支尚未关联远端且工作区干净时展示统一的同步�
   });
   expect(historyOpened).toBe(1);
 });
+
+test("头部推送进行中时，待推送卡片的立即推送按钮同步禁用并展示推送中", async () => {
+  await act(async () =>
+    root.render(
+      <DiffMode
+        repositoryPath="/tmp/wise-tui"
+        status={makeStatus({ ahead: 2 })}
+        loading={{ push: true }}
+        errors={{}}
+        onStage={noop}
+        onUnstage={noop}
+        onDiscard={noop}
+        onStageAll={noop}
+        onUnstageAll={noop}
+        onDiscardAll={noop}
+        onCommit={noop}
+        onCommitAndPush={noop}
+      />,
+    ),
+  );
+
+  const pushBtn = container.querySelector<HTMLButtonElement>(".git-diff-mode__clean-push-btn")!;
+  expect(pushBtn).toBeTruthy();
+  expect(pushBtn.disabled).toBe(true);
+  expect(pushBtn.textContent).toContain("推送中...");
+});

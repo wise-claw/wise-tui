@@ -1,5 +1,5 @@
 import { describe, expect, it, mock } from "bun:test";
-import type { GitStatusResponse } from "../types";
+import type { ClaudeSession, GitStatusResponse } from "../types";
 import {
   generateGitCommitMessageByAi,
   resolveGitCommitAiEngineChain,
@@ -19,96 +19,165 @@ function makeStatus(partial: Partial<GitStatusResponse> = {}): GitStatusResponse
   };
 }
 
+function makeSession(partial: Partial<ClaudeSession> = {}): ClaudeSession {
+  return {
+    id: "sess-1",
+    claudeSessionId: null,
+    repositoryPath: "/repo",
+    repositoryName: "repo",
+    model: "",
+    status: "idle",
+    messages: [],
+    createdAt: 1000,
+    pendingPrompt: "",
+    ...partial,
+  };
+}
+
 describe("resolveGitCommitAiEngineChain", () => {
-  it("puts the default engine first and the repository engine second", () => {
+  it("uses only the repository engine without adding a global default", () => {
     expect(
       resolveGitCommitAiEngineChain({
-        defaultEngine: "claude",
         repositoryEngine: "codex-rpc",
       }),
-    ).toEqual(["claude", "codex-rpc"]);
-  });
-
-  it("deduplicates when the repository engine matches the default", () => {
+    ).toEqual(["codex-rpc"]);
     expect(
       resolveGitCommitAiEngineChain({
-        defaultEngine: "cursor",
         repositoryEngine: "cursor",
       }),
     ).toEqual(["cursor"]);
   });
 
-  it("keeps only the default engine when the repository has no override", () => {
-    expect(
-      resolveGitCommitAiEngineChain({
-        defaultEngine: "opencode",
-        repositoryEngine: null,
-      }),
-    ).toEqual(["opencode"]);
+  it("defaults to claude only when the repository engine is omitted or null", () => {
+    expect(resolveGitCommitAiEngineChain({})).toEqual(["claude"]);
+    expect(resolveGitCommitAiEngineChain({ repositoryEngine: null })).toEqual(["claude"]);
   });
 });
 
 describe("generateGitCommitMessageByAi", () => {
-  it("retries the repository engine after the default engine fails", async () => {
-    const invokeEngine = mock(async (params: { executionEngine?: string }) => {
-      if (params.executionEngine === "claude") {
-        return { success: false, outputLines: [], errorLines: ["default unavailable"] };
-      }
-      return {
-        success: true,
-        outputLines: [JSON.stringify({ type: "result", result: "fix: 仓库引擎生成摘要" })],
-        errorLines: [],
-      };
-    });
+  it("uses only the repository engine and does not retry a global default engine on failure", async () => {
+    const invokeEngine = mock(async () => ({
+      success: false,
+      outputLines: [],
+      errorLines: ["codex unavailable"],
+    }));
     const onEngineRetry = mock(() => undefined);
 
     const result = await generateGitCommitMessageByAi({
       repositoryPath: "/repo",
       status: makeStatus(),
       repositoryEngine: "codex-rpc",
-      getDefaultEngine: () => "claude",
+      getSessions: () => [],
+      getEngineDefaultModel: () => null,
       getDiffContext: async () => "@@ -1 +1 @@",
       getClaudeModel: async () => null,
       invokeEngine: invokeEngine as never,
       onEngineRetry,
     });
 
-    expect(result).toEqual({
-      message: "fix: 仓库引擎生成摘要",
-      aiFailed: false,
-      engineUsed: "codex-rpc",
-    });
-    expect(invokeEngine.mock.calls.map((call) => call[0]?.executionEngine)).toEqual([
-      "claude",
-      "codex-rpc",
-    ]);
-    expect(onEngineRetry.mock.calls[0]?.[0]).toEqual({
-      from: "claude",
-      to: "codex-rpc",
-      reason: "default unavailable",
-    });
+    expect(result.aiFailed).toBe(true);
+    expect(result.engineUsed).toBe("codex-rpc");
+    expect(result.failureReason).toBe("codex unavailable");
+    expect(invokeEngine).toHaveBeenCalledTimes(1);
+    expect(invokeEngine.mock.calls[0]?.[0]?.executionEngine).toBe("codex-rpc");
+    expect(onEngineRetry).not.toHaveBeenCalled();
   });
 
-  it("does not call the repository engine when the default engine succeeds", async () => {
+  it("passes the explicit model to the repository engine", async () => {
     const invokeEngine = mock(async () => ({
       success: true,
-      outputLines: [JSON.stringify({ type: "result", result: "feat: 默认引擎生成摘要" })],
+      outputLines: [JSON.stringify({ type: "result", result: "feat: 使用显式模型" })],
       errorLines: [],
     }));
 
     const result = await generateGitCommitMessageByAi({
       repositoryPath: "/repo",
       status: makeStatus(),
+      repositoryEngine: "codex-rpc",
+      model: "gpt-5.4-codex",
+      getSessions: () => [
+        makeSession({ executionEngine: "codex-rpc", model: "older-model" }),
+      ],
+      getEngineDefaultModel: () => "default-model",
+      getDiffContext: async () => "",
+      getClaudeModel: async () => "claude-fallback",
+      invokeEngine: invokeEngine as never,
+    });
+
+    expect(result.aiFailed).toBe(false);
+    expect(result.engineUsed).toBe("codex-rpc");
+    expect(invokeEngine.mock.calls[0]?.[0]?.model).toBe("gpt-5.4-codex");
+  });
+
+  it("uses the matching live session model when explicit model is omitted", async () => {
+    const invokeEngine = mock(async () => ({
+      success: true,
+      outputLines: [JSON.stringify({ type: "result", result: "feat: 使用会话模型" })],
+      errorLines: [],
+    }));
+
+    await generateGitCommitMessageByAi({
+      repositoryPath: "/repo/",
+      status: makeStatus(),
       repositoryEngine: "cursor",
-      getDefaultEngine: () => "claude",
+      getSessions: () => [
+        makeSession({ id: "old", createdAt: 100, executionEngine: "cursor", model: "cursor-old" }),
+        makeSession({ id: "new", createdAt: 500, executionEngine: "cursor", model: "cursor-latest" }),
+      ],
+      getEngineDefaultModel: () => "cursor-default",
       getDiffContext: async () => "",
       getClaudeModel: async () => null,
       invokeEngine: invokeEngine as never,
     });
 
-    expect(result.aiFailed).toBe(false);
-    expect(result.engineUsed).toBe("claude");
-    expect(invokeEngine).toHaveBeenCalledTimes(1);
+    expect(invokeEngine.mock.calls[0]?.[0]?.executionEngine).toBe("cursor");
+    expect(invokeEngine.mock.calls[0]?.[0]?.model).toBe("cursor-latest");
+  });
+
+  it("ignores live session model when session engine differs from repository engine and falls back to engine default", async () => {
+    const invokeEngine = mock(async () => ({
+      success: true,
+      outputLines: [JSON.stringify({ type: "result", result: "feat: 回退引擎默认模型" })],
+      errorLines: [],
+    }));
+
+    await generateGitCommitMessageByAi({
+      repositoryPath: "/repo",
+      status: makeStatus(),
+      repositoryEngine: "codex-rpc",
+      getSessions: () => [
+        makeSession({ executionEngine: "claude", model: "claude-sonnet-4" }),
+      ],
+      getEngineDefaultModel: (engine) => (engine === "codex-rpc" ? "o3-codex" : null),
+      getDiffContext: async () => "",
+      getClaudeModel: async () => "claude-settings-model",
+      invokeEngine: invokeEngine as never,
+    });
+
+    expect(invokeEngine.mock.calls[0]?.[0]?.executionEngine).toBe("codex-rpc");
+    expect(invokeEngine.mock.calls[0]?.[0]?.model).toBe("o3-codex");
+  });
+
+  it("falls back to getClaudeModel for claude when no explicit, session, or engine default model exists", async () => {
+    const invokeEngine = mock(async () => ({
+      success: true,
+      outputLines: [JSON.stringify({ type: "result", result: "feat: 使用 Claude 配置模型" })],
+      errorLines: [],
+    }));
+
+    await generateGitCommitMessageByAi({
+      repositoryPath: "/repo",
+      status: makeStatus(),
+      repositoryEngine: "claude",
+      getSessions: () => [],
+      getEngineDefaultModel: () => null,
+      getDiffContext: async () => "",
+      getClaudeModel: async () => "claude-opus-4-6",
+      invokeEngine: invokeEngine as never,
+    });
+
+    expect(invokeEngine.mock.calls[0]?.[0]?.executionEngine).toBe("claude");
+    expect(invokeEngine.mock.calls[0]?.[0]?.model).toBe("claude-opus-4-6");
   });
 
   it("concatenates streamed assistant tokens instead of keeping a truncated prefix", async () => {
@@ -130,7 +199,9 @@ describe("generateGitCommitMessageByAi", () => {
     const result = await generateGitCommitMessageByAi({
       repositoryPath: "/repo",
       status: makeStatus(),
-      getDefaultEngine: () => "claude",
+      repositoryEngine: "claude",
+      getSessions: () => [],
+      getEngineDefaultModel: () => null,
       getDiffContext: async () => "",
       getClaudeModel: async () => null,
       invokeEngine: invokeEngine as never,
@@ -160,7 +231,9 @@ describe("generateGitCommitMessageByAi", () => {
     const result = await generateGitCommitMessageByAi({
       repositoryPath: "/repo",
       status: makeStatus(),
-      getDefaultEngine: () => "claude",
+      repositoryEngine: "claude",
+      getSessions: () => [],
+      getEngineDefaultModel: () => null,
       getDiffContext: async () => "",
       getClaudeModel: async () => null,
       invokeEngine: invokeEngine as never,
@@ -187,7 +260,9 @@ describe("generateGitCommitMessageByAi", () => {
     const result = await generateGitCommitMessageByAi({
       repositoryPath: "/repo",
       status: makeStatus(),
-      getDefaultEngine: () => "claude",
+      repositoryEngine: "claude",
+      getSessions: () => [],
+      getEngineDefaultModel: () => null,
       getDiffContext: async () => "",
       getClaudeModel: async () => null,
       invokeEngine: invokeEngine as never,
@@ -200,7 +275,7 @@ describe("generateGitCommitMessageByAi", () => {
     });
   });
 
-  it("returns the rule fallback after every engine fails", async () => {
+  it("returns the rule fallback after the repository engine fails", async () => {
     const invokeEngine = mock(async () => {
       throw new Error("Cursor ACP unavailable");
     });
@@ -209,7 +284,8 @@ describe("generateGitCommitMessageByAi", () => {
       repositoryPath: "/repo",
       status: makeStatus(),
       repositoryEngine: "cursor",
-      getDefaultEngine: () => "claude",
+      getSessions: () => [],
+      getEngineDefaultModel: () => null,
       getDiffContext: async () => "",
       getClaudeModel: async () => null,
       invokeEngine: invokeEngine as never,
@@ -219,6 +295,6 @@ describe("generateGitCommitMessageByAi", () => {
     expect(result.engineUsed).toBe("cursor");
     expect(result.failureReason).toBe("Cursor ACP unavailable");
     expect(result.message).toContain("feat:");
-    expect(invokeEngine).toHaveBeenCalledTimes(2);
+    expect(invokeEngine).toHaveBeenCalledTimes(1);
   });
 });

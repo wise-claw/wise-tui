@@ -25,6 +25,7 @@ import {
   resolveGitPanelRepositoryEntries,
   type GitPanelRepositoryEntry,
 } from "../../utils/workspaceRepositoryTreeSelect";
+import type { SessionExecutionEngine } from "../../constants/sessionExecutionEngine";
 import { RepositoryFileEditorOpenFileContext } from "../RepositoryFileEditorOpenFileContext";
 import type { GitPanelOpenFileOptions } from "../GitPanel/types";
 
@@ -133,6 +134,8 @@ interface TopbarGitPopoverContentProps {
   activeProject?: ProjectItem | null;
   activeWorkspaceFocus?: WorkspaceFocus;
   repositories: readonly Repository[];
+  executionEngine?: SessionExecutionEngine;
+  model?: string;
   paneIndex: number;
 }
 
@@ -143,6 +146,8 @@ function TopbarGitPopoverContent({
   activeProject,
   activeWorkspaceFocus = "repository",
   repositories,
+  executionEngine,
+  model,
   paneIndex,
 }: TopbarGitPopoverContentProps) {
   const openRepositoryFile = useContext(RepositoryFileEditorOpenFileContext);
@@ -207,6 +212,8 @@ function TopbarGitPopoverContent({
           forceMultiMode={useMultiRepo}
           multiRepoTitle={useMultiRepo ? activeMultiRepoWorkspace?.name : undefined}
           onManageMultiRepoRepositories={useMultiRepo ? handleManageMultiRepo : undefined}
+          executionEngine={useMultiRepo ? undefined : executionEngine}
+          model={useMultiRepo ? undefined : model}
           onOpenFile={handleOpenFile}
           lazyMount
         />
@@ -223,6 +230,8 @@ export interface TopbarGitStatsTriggerProps {
   activeWorkspaceFocus?: WorkspaceFocus;
   repositories: readonly Repository[];
   gitStats: GitRepositoryStats;
+  executionEngine?: SessionExecutionEngine;
+  model?: string;
   paneIndex: number;
 }
 
@@ -234,6 +243,8 @@ export function TopbarGitStatsTrigger({
   activeWorkspaceFocus = "repository",
   repositories,
   gitStats,
+  executionEngine,
+  model,
   paneIndex,
 }: TopbarGitStatsTriggerProps) {
   const [popoverOpen, setPopoverOpen] = useState(false);
@@ -364,6 +375,8 @@ export function TopbarGitStatsTrigger({
             activeProject={activeProject}
             activeWorkspaceFocus={activeWorkspaceFocus}
             repositories={repositories}
+            executionEngine={executionEngine}
+            model={model}
             paneIndex={paneIndex}
           />
         ) : null

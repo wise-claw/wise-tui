@@ -38,8 +38,13 @@ function harness(statusPatch: Partial<GitStatusResponse> = {}) {
 
 test("面板未挂载时可 AI 生成信息并提交，未暂存时先暂存，不触发推送", async () => {
   const { deps, overrides } = harness();
-  await runGitShortcutAction("commit", target, overrides);
-  expect(deps.generateGitCommitMessageByAi).toHaveBeenCalledWith(expect.objectContaining({ repositoryPath: "/repo", repositoryEngine: "codex-rpc" }));
+  const targetWithModel = { ...target, model: "gpt-5.4-codex" };
+  await runGitShortcutAction("commit", targetWithModel, overrides);
+  expect(deps.generateGitCommitMessageByAi).toHaveBeenCalledWith(expect.objectContaining({
+    repositoryPath: "/repo",
+    repositoryEngine: "codex-rpc",
+    model: "gpt-5.4-codex",
+  }));
   expect(deps.gitStageAll).toHaveBeenCalledWith("/repo");
   expect(deps.gitCommit).toHaveBeenCalledWith("/repo", "feat: 快捷键");
   expect(deps.commitPullPushRepository).not.toHaveBeenCalled();

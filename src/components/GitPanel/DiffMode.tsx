@@ -74,8 +74,10 @@ function collectTreeDirPaths(files: GitFileStatus[]): string[] {
 
 interface DiffModeProps {
   repositoryPath: string;
-  /** 当前仓库选中的执行引擎；AI 生成提交信息时作为默认执行环境失败后的回退。 */
+  /** 当前仓库选中的执行引擎；AI 生成提交信息时仅使用当前仓库执行环境。 */
   executionEngine?: SessionExecutionEngine;
+  /** 当前仓库活跃会话选中的模型（可选）。 */
+  model?: string;
   status: GitStatusResponse;
   loading: Record<string, boolean>;
   errors: Record<string, string>;
@@ -101,6 +103,7 @@ interface DiffModeProps {
 function DiffModeInner({
   repositoryPath,
   executionEngine,
+  model,
   status,
   loading,
   errors,
@@ -261,11 +264,12 @@ function DiffModeInner({
       });
   }, [executionEngine, repositoryPath]);
 
-  const canCommit = commitMsg.trim().length > 0 && hasChanges && !loading.commit && !loading.commitAndPush;
+  const isPushBusy = Boolean(loading.commitAndPush || loading.push);
+  const canCommit = commitMsg.trim().length > 0 && hasChanges && !loading.commit && !isPushBusy;
   const canPush =
     (hasChanges || ahead > 0 || needsPublish) &&
     !loading.commit &&
-    !loading.commitAndPush &&
+    !isPushBusy &&
     !aiSummaryLoading &&
     !pushPreparing;
 
@@ -346,12 +350,13 @@ function DiffModeInner({
       repositoryPath,
       status,
       repositoryEngine: executionEngine,
+      model,
       onInvocationKey: (invocationKey) => {
         aiInvocationKeyRef.current = invocationKey;
       },
       isCancelled: () => aiGenerationCancelledRef.current,
     });
-  }, [executionEngine, repositoryPath, status]);
+  }, [executionEngine, model, repositoryPath, status]);
 
   const handleGenerateCommitByAi = useCallback(async () => {
     if (aiSummaryLoading) return;
@@ -731,7 +736,7 @@ function DiffModeInner({
                     void submitCommitAndPush();
                   }}
                 >
-                  {loading.commitAndPush
+                  {isPushBusy
                     ? "推送中..."
                     : pushPreparing
                       ? "生成中..."
@@ -831,12 +836,12 @@ function DiffModeInner({
                 className="git-diff-mode__clean-push-btn"
                 title={`将本地分支 ${status.branch} 推送并关联到远端（${GIT_PUSH_SHORTCUT_LABEL}）`}
                 disabled={!canPush}
-                loading={loading.commitAndPush || pushPreparing}
+                loading={isPushBusy || pushPreparing}
                 icon={<CloudUploadOutlined />}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => void submitCommitAndPush()}
               >
-                {loading.commitAndPush ? "同步中..." : pushPreparing ? "检查中..." : "同步到远端"}
+                {isPushBusy ? "同步中..." : pushPreparing ? "检查中..." : "同步到远端"}
               </Button>
               {pushPreparing ? (
                 <Button
@@ -883,12 +888,12 @@ function DiffModeInner({
                 className="git-diff-mode__clean-push-btn"
                 title={`将本地 ${ahead} 个待推送提交推送至远端（${GIT_PUSH_SHORTCUT_LABEL}）`}
                 disabled={!canPush}
-                loading={loading.commitAndPush || pushPreparing}
+                loading={isPushBusy || pushPreparing}
                 icon={<CloudUploadOutlined />}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => void submitCommitAndPush()}
               >
-                {loading.commitAndPush ? "推送中..." : pushPreparing ? "检查中..." : `立即推送`}
+                {isPushBusy ? "推送中..." : pushPreparing ? "检查中..." : `立即推送`}
               </Button>
               {pushPreparing ? (
                 <Button

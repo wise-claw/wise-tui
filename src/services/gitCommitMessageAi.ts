@@ -1,8 +1,10 @@
 import type { SessionExecutionEngine } from "../constants/sessionExecutionEngine";
 import { normalizeSessionExecutionEngine } from "../constants/sessionExecutionEngine";
-import type { GitStatusResponse } from "../types";
+import { getClaudeSessionsSnapshot } from "../stores/claudeSessionsLiveStore";
+import type { ClaudeSession, GitStatusResponse } from "../types";
 import { collectClaudeInvocationTextCandidates } from "../utils/claudeInvocationText";
 import { humanizeClaudeError } from "../utils/humanizeClaudeError";
+import { normalizeRepositoryPathKey } from "../utils/repositoryMainSessionBinding";
 import {
   buildConventionalCommitFallback,
   conventionalCommitPromptLines,
@@ -10,9 +12,9 @@ import {
   parseAiConventionalCommitMessage,
 } from "../utils/conventionalCommitMessage";
 import { getClaudeConfigModel } from "./claude";
+import { getCachedExecutionEngineDefaultModel } from "./executionEngineModelDefaults";
 import { gitCommitMessageContext } from "./git";
 import { executeSessionEngineAndWait, supportsSessionEngineOneshotWait } from "./sessionEngineInvocation";
-import { getCachedDefaultExecutionEngine } from "./wiseDefaultConfigStore";
 
 const COMMIT_MESSAGE_AI_TIMEOUT_MS = 45_000;
 const COMMIT_MESSAGE_FILE_PREVIEW_LIMIT = 40;
@@ -23,29 +25,32 @@ export interface GitCommitAiEngineRetryDetail {
   reason: string;
 }
 
-/** 默认执行环境优先，仓库引擎作回退；不支持 oneshot 的引擎会跳过。 */
+/** 仅使用当前仓库执行环境，不再使用或回退到全局默认执行环境。 */
 export function resolveGitCommitAiEngineChain(input: {
-  defaultEngine?: SessionExecutionEngine | null;
   repositoryEngine?: SessionExecutionEngine | null;
 }): SessionExecutionEngine[] {
-  const defaultEngine = normalizeSessionExecutionEngine(
-    input.defaultEngine ?? getCachedDefaultExecutionEngine(),
-  );
-  const repositoryEngine =
-    input.repositoryEngine == null || String(input.repositoryEngine).trim() === ""
-      ? null
-      : normalizeSessionExecutionEngine(input.repositoryEngine);
+  const engine = normalizeSessionExecutionEngine(input.repositoryEngine);
+  return supportsSessionEngineOneshotWait(engine) ? [engine] : [];
+}
 
-  const chain: SessionExecutionEngine[] = [];
-  const add = (engine: SessionExecutionEngine | null) => {
-    if (!engine || !supportsSessionEngineOneshotWait(engine) || chain.includes(engine)) {
-      return;
+function findRepositoryLiveSession(
+  repositoryPath: string,
+  sessions: readonly ClaudeSession[],
+): ClaudeSession | null {
+  const targetKey = normalizeRepositoryPathKey(repositoryPath);
+  if (!targetKey) return null;
+  let best: ClaudeSession | null = null;
+  let bestTime = -1;
+  for (const session of sessions) {
+    if (session.isSide || session.groupExecution) continue;
+    if (normalizeRepositoryPathKey(session.repositoryPath) !== targetKey) continue;
+    const updatedAt = Math.max(session.diskUpdatedAtMs ?? 0, session.createdAt ?? 0);
+    if (!best || updatedAt >= bestTime) {
+      best = session;
+      bestTime = updatedAt;
     }
-    chain.push(engine);
-  };
-  add(defaultEngine);
-  add(repositoryEngine);
-  return chain;
+  }
+  return best;
 }
 
 function parseCommitMessageFromInvocation(outputLines: readonly string[]): string | null {
@@ -101,7 +106,9 @@ export interface GenerateGitCommitMessageByAiInput {
   repositoryPath: string;
   status: GitStatusResponse;
   repositoryEngine?: SessionExecutionEngine | null;
-  getDefaultEngine?: () => SessionExecutionEngine;
+  model?: string | null;
+  getSessions?: () => readonly ClaudeSession[];
+  getEngineDefaultModel?: (engine: SessionExecutionEngine) => string | null;
   invokeEngine?: typeof executeSessionEngineAndWait;
   getDiffContext?: (path: string) => Promise<string>;
   getClaudeModel?: typeof getClaudeConfigModel;
@@ -118,8 +125,8 @@ export interface GenerateGitCommitMessageByAiResult {
 }
 
 /**
- * 生成 Conventional Commit 提交信息：先默认执行环境，失败再试当前仓库引擎。
- * 全部失败时返回规则兜底文案，不抛错。
+ * 生成 Conventional Commit 提交信息：仅使用当前仓库执行环境与模型（不再回退全局默认执行环境）。
+ * 失败时返回规则兜底文案，不抛错。
  */
 export async function generateGitCommitMessageByAi(
   input: GenerateGitCommitMessageByAiInput,
@@ -129,15 +136,23 @@ export async function generateGitCommitMessageByAi(
     return { message: fallback, aiFailed: true };
   }
 
+  const liveSession = findRepositoryLiveSession(
+    input.repositoryPath,
+    (input.getSessions ?? getClaudeSessionsSnapshot)(),
+  );
+  const rawRepoEngine =
+    input.repositoryEngine != null && String(input.repositoryEngine).trim() !== ""
+      ? input.repositoryEngine
+      : liveSession?.executionEngine;
+
   const chain = resolveGitCommitAiEngineChain({
-    defaultEngine: (input.getDefaultEngine ?? getCachedDefaultExecutionEngine)(),
-    repositoryEngine: input.repositoryEngine,
+    repositoryEngine: rawRepoEngine,
   });
   if (chain.length === 0) {
     return {
       message: fallback,
       aiFailed: true,
-      failureReason: "没有可用的 oneshot 执行环境",
+      failureReason: "当前仓库执行环境不支持 oneshot 生成提交信息",
     };
   }
 
@@ -155,6 +170,7 @@ export async function generateGitCommitMessageByAi(
   const prompt = buildCommitMessagePrompt(input.status, diffContext);
   const invokeEngine = input.invokeEngine ?? executeSessionEngineAndWait;
   const readClaudeModel = input.getClaudeModel ?? getClaudeConfigModel;
+  const readEngineDefaultModel = input.getEngineDefaultModel ?? getCachedExecutionEngineDefaultModel;
   let lastReason = "执行环境调用失败";
   let lastEngine = chain[0];
 
@@ -164,10 +180,19 @@ export async function generateGitCommitMessageByAi(
     }
     const engine = chain[index]!;
     lastEngine = engine;
-    let model: string | undefined;
-    if (engine === "claude") {
+    const explicitModel = input.model?.trim() || "";
+    const sessionEngineMatches =
+      !liveSession?.executionEngine?.trim()
+      || normalizeSessionExecutionEngine(liveSession.executionEngine) === engine;
+    const liveSessionModel = sessionEngineMatches ? (liveSession?.model?.trim() || "") : "";
+    let model: string | undefined =
+      explicitModel
+      || liveSessionModel
+      || readEngineDefaultModel(engine)?.trim()
+      || undefined;
+    if (!model && engine === "claude") {
       try {
-        model = (await readClaudeModel(input.repositoryPath)) ?? undefined;
+        model = (await readClaudeModel(input.repositoryPath))?.trim() || undefined;
       } catch {
         // 配置读取失败时仍让 Claude CLI 使用自身默认模型。
       }
@@ -178,7 +203,7 @@ export async function generateGitCommitMessageByAi(
         executionEngine: engine,
         repositoryPath: input.repositoryPath,
         prompt,
-        model,
+        model: model || undefined,
         timeoutMs: COMMIT_MESSAGE_AI_TIMEOUT_MS,
         onInvocationKey: input.onInvocationKey,
       });

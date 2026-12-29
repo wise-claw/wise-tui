@@ -1,6 +1,6 @@
 import type { SessionExecutionEngine } from "../constants/sessionExecutionEngine";
 import { normalizeSessionExecutionEngine } from "../constants/sessionExecutionEngine";
-import type { GitStatusResponse, GitStatusSummaryResponse } from "../types";
+import type { ClaudeSession, GitStatusResponse, GitStatusSummaryResponse } from "../types";
 import {
   gitCommit,
   gitPull,
@@ -235,20 +235,24 @@ export async function commitPullPushRepository(
 export interface AiCommitPullPushHooks {
   onPhase?: (phase: string) => void;
   /**
-   * 当前仓库选中的执行引擎，作为默认执行环境失败后的回退。
-   * 不支持 oneshot 的引擎会跳过，全部失败则改用规则生成（不阻断推送）。
+   * 当前仓库选中的执行引擎（不再使用或回退到全局默认执行环境）。
+   * 不支持 oneshot 或失败时改用规则生成（不阻断推送）。
    */
   executionEngine?: SessionExecutionEngine | null;
-  /** 测试可注入默认执行环境；默认读工作台缓存。 */
-  getDefaultEngine?: () => SessionExecutionEngine;
+  /** 当前仓库活跃会话选中的模型（可选）。 */
+  model?: string | null;
+  /** 测试可注入会话列表；默认读取当前活跃会话快照。 */
+  getSessions?: () => readonly ClaudeSession[];
+  /** 测试可注入按引擎读取默认模型；默认读取 Composer 模型偏好。 */
+  getEngineDefaultModel?: (engine: SessionExecutionEngine) => string | null;
   /** 测试可注入；默认 `executeSessionEngineAndWait`。 */
   invokeEngine?: typeof executeSessionEngineAndWait;
-  /** AI 全部失败、改用规则提交信息时通知调用方。 */
+  /** AI 失败、改用规则提交信息时通知调用方。 */
   onAiFallback?: (detail: { executionEngine: SessionExecutionEngine; reason: string }) => void;
 }
 
 /**
- * 一体化推送：AI 生成提交信息（先默认执行环境，失败再试仓库引擎；再失败回退规则生成）
+ * 一体化推送：AI 生成提交信息（仅使用当前仓库执行环境与模型；失败回退规则生成）
  * → 暂存 → 提交 → 拉取 → 推送。
  *
  * @returns 与 {@link commitPullPushRepository} 相同的结局：committed_and_pushed / pushed_only / noop
@@ -270,7 +274,9 @@ export async function aiCommitPullPushRepository(
       repositoryPath: path,
       status,
       repositoryEngine: hooks?.executionEngine,
-      getDefaultEngine: hooks?.getDefaultEngine,
+      model: hooks?.model,
+      getSessions: hooks?.getSessions,
+      getEngineDefaultModel: hooks?.getEngineDefaultModel,
       invokeEngine: hooks?.invokeEngine,
     });
     commitMessage = generated.message;

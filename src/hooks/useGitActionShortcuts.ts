@@ -10,6 +10,7 @@ export interface GitShortcutTarget {
   repositoryPath: string;
   repositoryName?: string;
   executionEngine?: SessionExecutionEngine;
+  model?: string;
 }
 
 export type GitShortcutActionRunner = (

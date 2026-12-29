@@ -456,6 +456,8 @@ export const Topbar = memo(function Topbar({
         activeWorkspaceFocus={activeWorkspaceFocus}
         repositories={repositories}
         gitStats={gitStats}
+        executionEngine={executionEngine}
+        model={mainSessionForDataLink?.model?.trim() || undefined}
         paneIndex={paneIndex}
       />
     ) : null;

@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useLayoutEffect, useRef } from "react";
 import { HoverHint } from "../shared/HoverHint";
 import type { MouseEvent } from "react";
 import { Button, Space } from "antd";
@@ -60,13 +60,40 @@ export const GitSyncActions = memo(function GitSyncActions({
     : ahead > 0
       ? `推送，领先 ${ahead} 个提交`
       : "推送";
+  const hasPullBadge = !compact && behind > 0;
+  const showPullBadge = hasPullBadge && !loading.pull;
   const hasPushBadge = !compact && (ahead > 0 || needsPublish);
   const showPushBadge = hasPushBadge && !loading.push;
+  const actionsHostRef = useRef<HTMLSpanElement | null>(null);
+  const didMountRef = useRef(false);
+
+  // macOS WKWebView 在 spin 图标切入 GPU 合成层时，父级透明容器偶发保留旧帧 ↑ / 角标残影；
+  // 状态切换后强制触发一次 backing store 重绘。
+  useLayoutEffect(() => {
+    if (!didMountRef.current) {
+      didMountRef.current = true;
+      return;
+    }
+    const el = actionsHostRef.current;
+    if (!el || typeof window === "undefined") return;
+    el.style.transform = "translateZ(0)";
+    void el.offsetHeight;
+    const rafId = window.requestAnimationFrame(() => {
+      el.style.transform = "";
+    });
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      el.style.transform = "";
+    };
+  }, [loading.fetch, loading.pull, loading.push]);
 
   return (
-    <Space size={compact ? 0 : 1} className="git-header-sync-actions">
+    <span ref={actionsHostRef} className="git-header-sync-actions-host">
+      <Space size={compact ? 0 : 1} className="git-header-sync-actions">
       <HoverHint title="获取远程" placement="top">
-        <span className="git-sync-count-btn-wrap">
+        <span
+          className={`git-sync-count-btn-wrap${loading.fetch ? " git-sync-count-btn-wrap--busy" : ""}`}
+        >
           <Button
             key={loading.fetch ? "fetch-busy" : "fetch-idle"}
             type="text"
@@ -89,7 +116,9 @@ export const GitSyncActions = memo(function GitSyncActions({
         }
         placement="top"
       >
-        <span className="git-sync-count-btn-wrap">
+        <span
+          className={`git-sync-count-btn-wrap${loading.pull ? " git-sync-count-btn-wrap--busy" : ""}`}
+        >
           <Button
             key={loading.pull ? "pull-busy" : "pull-idle"}
             type="text"
@@ -114,17 +143,23 @@ export const GitSyncActions = memo(function GitSyncActions({
               invokeSyncAction(event, "pull", loading, onPull);
             }}
           />
-          {!compact && !loading.pull && behind > 0 ? (
+          {hasPullBadge ? (
             <span
-              className="sync-count sync-count--behind"
-              onMouseDown={(event) => {
-                if (needsPublish) {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  return;
-                }
-                invokeSyncAction(event, "pull", loading, onPull);
-              }}
+              key={showPullBadge ? "pull-badge-show" : "pull-badge-hide"}
+              className={`sync-count sync-count--behind${showPullBadge ? "" : " sync-count--placeholder"}`}
+              aria-hidden={!showPullBadge || undefined}
+              onMouseDown={
+                showPullBadge
+                  ? (event) => {
+                      if (needsPublish) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        return;
+                      }
+                      invokeSyncAction(event, "pull", loading, onPull);
+                    }
+                  : undefined
+              }
             >
               {behind}
             </span>
@@ -132,7 +167,9 @@ export const GitSyncActions = memo(function GitSyncActions({
         </span>
       </HoverHint>
       <HoverHint title={`${pushTitle}（${GIT_PUSH_SHORTCUT_LABEL}）`} placement="top">
-        <span className="git-sync-count-btn-wrap">
+        <span
+          className={`git-sync-count-btn-wrap${loading.push ? " git-sync-count-btn-wrap--busy" : ""}`}
+        >
           <Button
             key={loading.push ? "push-busy" : "push-idle"}
             type="text"
@@ -178,7 +215,8 @@ export const GitSyncActions = memo(function GitSyncActions({
           </span>
         </HoverHint>
       ) : null}
-    </Space>
+      </Space>
+    </span>
   );
 }, (left, right) =>
   left.hideStagedCount === right.hideStagedCount

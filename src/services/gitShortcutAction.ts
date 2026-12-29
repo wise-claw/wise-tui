@@ -28,7 +28,7 @@ export async function runGitShortcutAction(action: GitShortcutAction, target: Gi
     evaluatePrePushCodeReview, maybeAutoCodeReviewAfterCommit, promptGitCommitMessage,
     reportGitPushOutcome, reportGitPushError, openCodeReviewDrawer,
     refreshGitRepositoryStats, refreshGitRepositoryExplorerStatus, message, confirm } = { ...dependencies, ...overrides };
-  const { repositoryPath, repositoryName, executionEngine } = target;
+  const { repositoryPath, repositoryName, executionEngine, model } = target;
   if (action === "review") {
     const settings = await loadCodeReviewSettings(repositoryPath);
     openCodeReviewDrawer({ repositoryPath, repositoryName, executionEngine, autoStart: false, initialScope: settings.defaultScope });
@@ -54,7 +54,7 @@ export async function runGitShortcutAction(action: GitShortcutAction, target: Gi
     }
     let commitMessage = "";
     if (hasChanges) {
-      const generated = await generateGitCommitMessageByAi({ repositoryPath, status, repositoryEngine: executionEngine });
+      const generated = await generateGitCommitMessageByAi({ repositoryPath, status, repositoryEngine: executionEngine, model });
       commitMessage = generated.message.trim();
       if (generated.aiFailed || !commitMessage) {
         const entered = await promptGitCommitMessage({
