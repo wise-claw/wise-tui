@@ -167,7 +167,7 @@ import {
   isSmallScreenLogicalWidth,
   resolveInitialSmallScreenMode,
 } from "./constants/mainLayoutWidths";
-import { getCurrentMainWorkspaceWindowLabel, isPrimaryMainWorkspaceWindowLabel, PRIMARY_MAIN_WINDOW_LABEL } from "./services/mainWindow";
+import { arrangeSmallScreenWindows, getCurrentMainWorkspaceWindowLabel, isPrimaryMainWorkspaceWindowLabel, PRIMARY_MAIN_WINDOW_LABEL } from "./services/mainWindow";
 import {
   LEGACY_MULTI_PANE_LAYOUT_STATE_STORAGE_KEY,
   resolveCurrentMultiPaneLayoutStorageKey,
@@ -3385,6 +3385,21 @@ export default function App() {
               ? String(activeRepositoryIdLatestRef.current)
               : null,
         });
+        return;
+      }
+      // ⌘⇧8 / Ctrl+Shift+8：平铺排列当前屏幕上的多个小屏窗口（互不遮挡）
+      if (
+        mod &&
+        e.shiftKey &&
+        !e.altKey &&
+        (e.code === "Digit8" || e.key === "8" || e.key === "*")
+      ) {
+        const target = e.target;
+        if (target instanceof Element && target.closest(".screenshot-editor")) return;
+        e.preventDefault();
+        if (!e.repeat) {
+          void arrangeSmallScreenWindows().catch(() => {});
+        }
         return;
       }
       // ⌘⇧9 / Ctrl+Shift+9：切换小屏模式

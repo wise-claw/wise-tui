@@ -177,3 +177,43 @@
   box-shadow: 0 0 0 1.5px var(--wise-surface-rail);
   pointer-events: none;
 }
+
+/* ── Small-screen mode: slimmer rail for wider message canvas ── */
+.app-main-layout--small-screen .app-activity-bar {
+  flex: 0 0 36px;
+  width: 36px;
+  padding-bottom: 8px;
+}
+
+.app-main-layout--small-screen .app-activity-bar__group {
+  gap: 4px;
+}
+
+.app-main-layout--small-screen .app-activity-bar__group--top {
+  padding-top: 4px;
+}
+
+.app-main-layout--small-screen .app-activity-bar__group--bottom {
+  padding-top: 8px;
+}
+
+.app-main-layout--small-screen .app-activity-bar__group--bottom::before {
+  left: 7px;
+  right: 7px;
+}
+
+.app-main-layout--small-screen .app-activity-bar__btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+
+.app-main-layout--small-screen .app-activity-bar__btn--active::before {
+  left: -4px;
+  top: 6px;
+  bottom: 6px;
+}
+
+.app-main-layout--small-screen .app-activity-bar__icon {
+  font-size: 15px;
+}

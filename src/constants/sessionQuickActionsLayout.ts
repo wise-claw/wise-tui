@@ -76,7 +76,12 @@ export const DEFAULT_SESSION_QUICK_ACTIONS_LAYOUT: SessionQuickActionsLayoutV1 =
 
 function isSessionQuickActionId(value: unknown): value is SessionQuickActionId {
   if (typeof value !== "string") return false;
-  return value in SESSION_QUICK_ACTION_META || value.startsWith("custom:") || value.startsWith("ext-");
+  return (
+    value in SESSION_QUICK_ACTION_META ||
+    value.startsWith("builtin:") ||
+    value.startsWith("custom:") ||
+    value.startsWith("ext-")
+  );
 }
 
 function normalizeSessionQuickActionId(value: unknown): SessionQuickActionId | null {

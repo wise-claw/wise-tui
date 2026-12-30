@@ -13290,8 +13290,8 @@ button.app-message-part-header:disabled:hover {
 
 .app-main-layout--small-screen .app-chat-topbar-left--collapsed,
 .app-main-layout--small-screen .app-chat-topbar-leading--collapsed .app-chat-topbar-left {
-  margin-left: 36px;
-  max-width: calc(100% - 36px);
+  margin-left: 44px;
+  max-width: calc(100% - 44px);
 }
 
 .app-main-layout--small-screen .app-chat-topbar-left--collapsed.app-chat-topbar-left--file-tree-rail,
@@ -13333,4 +13333,99 @@ button.app-message-part-header:disabled:hover {
   flex: 1 2.5 auto;
   min-width: 48px;
   max-width: 140px;
+}
+
+/* ── Small-screen mode: higher message density & compact bottom chrome ── */
+.app-main-layout--small-screen .app-claude-messages {
+  --app-chat-font-size: 13px;
+  --app-chat-line-height: 1.54;
+  margin-top: 6px;
+  padding: 0 10px 14px;
+}
+
+.app-main-layout--small-screen .app-claude-messages--empty {
+  margin-top: 0;
+  padding: 12px 10px;
+}
+
+.app-main-layout--small-screen .app-claude-messages-virtual-row--group-start {
+  padding-top: 8px;
+}
+
+.app-main-layout--small-screen .app-claude-messages-virtual-row--user-sticky {
+  padding-bottom: 4px;
+}
+
+.app-main-layout--small-screen .app-claude-messages-virtual-row--group-start.app-claude-messages-virtual-row--user-sticky {
+  padding-top: 0;
+  margin-top: 10px;
+}
+
+.app-main-layout--small-screen .app-claude-messages-virtual-row--user-sticky + .app-claude-messages-virtual-row--group-start {
+  padding-top: 2px;
+}
+
+.app-main-layout--small-screen .app-claude-message--user-sticky {
+  padding: 5px 10px;
+  border-radius: 8px;
+}
+
+.app-main-layout--small-screen .app-message-answer--after-expanded {
+  margin-top: 6px;
+  padding-top: 6px;
+}
+
+.app-main-layout--small-screen .app-message-answer--after-collapsed {
+  margin-top: 6px;
+}
+
+.app-main-layout--small-screen .app-claude-messages .app-claude-message--assistant .app-message-part--final-answer .app-markdown p {
+  margin: 0 0 0.42em;
+}
+
+.app-main-layout--small-screen .app-claude-messages .app-claude-message--assistant .app-message-part--final-answer .app-markdown p:last-child {
+  margin-bottom: 0;
+}
+
+.app-main-layout--small-screen .app-claude-messages .app-claude-message--assistant .app-message-part--final-answer .app-markdown ul,
+.app-main-layout--small-screen .app-claude-messages .app-claude-message--assistant .app-message-part--final-answer .app-markdown ol {
+  margin: 0.2em 0 0.45em;
+  padding-left: 1.25em;
+}
+
+.app-main-layout--small-screen .app-claude-messages .app-claude-message--assistant .app-message-part--final-answer .app-markdown li {
+  margin: 0.14em 0;
+}
+
+.app-main-layout--small-screen .app-claude-chat-bottom {
+  gap: 4px;
+  padding: 4px 10px 6px;
+}
+
+.app-main-layout--small-screen .app-session-quick-actions--composer,
+.app-main-layout--small-screen .app-session-quick-actions--dingtalk {
+  padding: 0;
+}
+
+.app-main-layout--small-screen .app-session-quick-actions__row {
+  gap: 4px;
+}
+
+.app-main-layout--small-screen .app-session-quick-actions__primary {
+  gap: 4px;
+}
+
+.app-main-layout--small-screen .app-session-quick-pill {
+  min-height: 22px;
+  padding: 0 7px;
+  border-radius: 7px;
+  font-size: 11.5px;
+}
+
+.app-main-layout--small-screen .app-engine-status {
+  min-height: 18px;
+  padding: 0 2px;
+  gap: 2px 8px;
+  font-size: 10.5px;
+  line-height: 1.3;
 }

@@ -13,7 +13,11 @@ import {
   scheduleSaveSessionQuickActionsLayout,
   subscribeSessionQuickActionsLayout,
 } from "../services/sessionQuickActionsLayoutStore";
-import { setAssistantsCache, subscribeAssistants } from "../stores/assistantsStore";
+import {
+  getAssistantsSnapshot,
+  setAssistantsCache,
+  subscribeAssistants,
+} from "../stores/assistantsStore";
 import type { AssistantEntry } from "../types/assistant";
 import {
   buildSessionQuickActionCatalog,
@@ -25,7 +29,7 @@ function persistErrorText(error: unknown): string {
 }
 
 export function useSessionQuickActionsLayout() {
-  const [assistants, setAssistants] = useState<AssistantEntry[]>([]);
+  const [assistants, setAssistants] = useState<AssistantEntry[]>(() => getAssistantsSnapshot());
   const [layout, setLayoutState] = useState<SessionQuickActionsLayoutV1>(() =>
     mergeSessionQuickActionsLayout(DEFAULT_SESSION_QUICK_ACTIONS_LAYOUT),
   );
@@ -35,6 +39,7 @@ export function useSessionQuickActionsLayout() {
     [assistants],
   );
   const layoutRef = useRef(layout);
+  const rawLayoutRef = useRef<SessionQuickActionsLayoutV1 | null>(null);
   const catalogRef = useRef(catalog);
   const userEditedRef = useRef(false);
   const mountedRef = useRef(true);
@@ -80,11 +85,16 @@ export function useSessionQuickActionsLayout() {
     let cancelled = false;
     const unsubscribeLayout = subscribeSessionQuickActionsLayout((incoming) => {
       if (cancelled || selfBroadcastingRef.current) return;
+      rawLayoutRef.current = incoming;
       setLayoutState(mergeSessionQuickActionsLayout(incoming, catalogRef.current));
     });
     void loadSessionQuickActionsLayout()
       .then((loaded) => {
         if (cancelled || userEditedRef.current) return;
+        // 保留未按不完整 catalog 裁剪的原始布局：新开窗口中 loadSessionQuickActionsLayout()
+        // 常先于 listAssistants() 完成，若直接裁剪并丢弃原始布局，后续助手目录到达时已钉选的
+        // 自定义/脚本快捷操作会退回默认 overflow。
+        rawLayoutRef.current = loaded;
         setLayoutState(mergeSessionQuickActionsLayout(loaded, catalogRef.current));
         setHydrated(true);
       })
@@ -102,7 +112,9 @@ export function useSessionQuickActionsLayout() {
 
   useEffect(() => {
     if (!hydrated) return;
-    setLayoutState((prev) => mergeSessionQuickActionsLayout(prev, catalog));
+    setLayoutState((prev) =>
+      mergeSessionQuickActionsLayout(rawLayoutRef.current ?? prev, catalog),
+    );
   }, [catalog, hydrated]);
 
   const flushPersist = useCallback(
@@ -127,6 +139,7 @@ export function useSessionQuickActionsLayout() {
       userEditedRef.current = true;
       invalidateSessionQuickActionsLayoutLoad();
       const normalized = mergeLayout(next);
+      rawLayoutRef.current = normalized;
       setLayoutState(normalized);
       selfBroadcastingRef.current = true;
       try {
@@ -141,7 +154,7 @@ export function useSessionQuickActionsLayout() {
   const persistLayout = useCallback(async (): Promise<boolean> => {
     userEditedRef.current = true;
     invalidateSessionQuickActionsLayoutLoad();
-    return flushPersist(layoutRef.current);
+    return flushPersist(rawLayoutRef.current ?? layoutRef.current);
   }, [flushPersist]);
 
   const resetLayout = useCallback(() => {

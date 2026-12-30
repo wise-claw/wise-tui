@@ -33,6 +33,8 @@ const MENU_ID_OPEN_WEBVIEW_DEVTOOLS: &str = "wise/open-webview-devtools";
 const MENU_ID_CLOSE_WEBVIEW_DEVTOOLS: &str = "wise/close-webview-devtools";
 #[cfg(desktop)]
 const MENU_ID_NEW_MAIN_WINDOW: &str = "wise/new-main-window";
+#[cfg(desktop)]
+const MENU_ID_ARRANGE_SMALL_WINDOWS: &str = "wise/arrange-small-windows";
 
 /// ⌥K 回调里检测 Shift：按住 Shift 时不切换多屏，留给应用内 ⌥⇧K 关闭。
 #[cfg(target_os = "macos")]
@@ -433,6 +435,13 @@ pub fn run() {
                     true,
                     Some("Shift+CmdOrCtrl+N"),
                 )?;
+                let arrange_small_windows = MenuItem::with_id(
+                    app,
+                    MENU_ID_ARRANGE_SMALL_WINDOWS,
+                    "平铺排列小屏窗口",
+                    true,
+                    Some("Shift+CmdOrCtrl+8"),
+                )?;
                 // 关窗不绑定 ⌘W（留给应用内标签关闭）；菜单点选仍可用。
                 let close_window = MenuItem::with_id(
                     app,
@@ -445,7 +454,7 @@ pub fn run() {
                     app,
                     "窗口",
                     true,
-                    &[&new_window, &close_window],
+                    &[&new_window, &arrange_small_windows, &close_window],
                 )?;
                 let utilities = Submenu::with_items(
                     app,
@@ -460,6 +469,8 @@ pub fn run() {
             .on_menu_event(|app, event| {
                 if event.id() == MENU_ID_NEW_MAIN_WINDOW {
                     let _ = main_window::open_main_workspace_window(app, None);
+                } else if event.id() == MENU_ID_ARRANGE_SMALL_WINDOWS {
+                    let _ = main_window::arrange_small_screen_windows(app);
                 } else if event.id() == MENU_ID_CLOSE_MAIN_WINDOW {
                     let _ = main_window::close_focused_main_workspace_window(app);
                 } else if event.id() == MENU_ID_OPEN_WEBVIEW_DEVTOOLS {
@@ -1253,6 +1264,7 @@ pub fn run() {
             wise_mascot::wise_main_window_focus,
             main_window::wise_open_main_window,
             main_window::wise_close_main_workspace_window,
+            main_window::wise_arrange_small_screen_windows,
             main_window::wise_toggle_window_fullscreen,
             main_window::wise_fs_debug_log,
             main_window::start_overlay_window_drag,

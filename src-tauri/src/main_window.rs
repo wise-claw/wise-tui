@@ -56,6 +56,10 @@ static OVERLAY_DRAG_CURSOR_MODE: std::sync::atomic::AtomicU8 =
     std::sync::atomic::AtomicU8::new(0);
 
 #[cfg(target_os = "macos")]
+static OVERLAY_CURSOR_OVER_TRAFFIC_LIGHTS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_os = "macos")]
 thread_local! {
     static LAST_LEFT_MOUSE_DOWN: std::cell::RefCell<
         Option<objc2::rc::Retained<objc2_app_kit::NSEvent>>,
@@ -405,6 +409,7 @@ pub fn disable_native_overlay_titlebar_drag(win: &tauri::Window) {
     let _ = win.clone().run_on_main_thread(move || {
         use objc2_app_kit::NSEvent;
         ensure_overlay_drag_event_monitor_macos();
+        ensure_overlay_drag_cursor_monitor_macos();
         // 左键按下拖动中不要重新锁死 movable，避免点击未聚焦窗口顶栏时 Focused 竞态打断拖动。
         if NSEvent::pressedMouseButtons() & 1 != 0 {
             return;
@@ -555,50 +560,157 @@ fn start_overlay_window_drag_macos(win: &tauri::Window) {
     perform_overlay_chrome_drag(win, ns_window, current.as_deref(), cached.as_deref());
 }
 
-#[cfg(target_os = "macos")]
-fn set_overlay_drag_cursor_macos(kind: &str) {
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    static MONITOR_INSTALLED: AtomicBool = AtomicBool::new(false);
-
-    fn apply(mode: u8) {
-        use objc2::runtime::AnyObject;
-        unsafe {
-            let class = objc2::class!(NSCursor);
-            let cursor: *const AnyObject = match mode {
-                2 => objc2::msg_send![class, closedHandCursor],
-                0 => objc2::msg_send![class, arrowCursor],
-                _ => objc2::msg_send![class, openHandCursor],
-            };
-            if !cursor.is_null() {
-                let _: () = objc2::msg_send![cursor, set];
-            }
+#[cfg(any(target_os = "macos", test))]
+fn is_point_in_union_rects(x: f64, y: f64, rects: &[(f64, f64, f64, f64)]) -> bool {
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    let mut any = false;
+    for &(ox, oy, w, h) in rects {
+        if w <= 0.0 || h <= 0.0 {
+            continue;
+        }
+        any = true;
+        if ox < min_x {
+            min_x = ox;
+        }
+        if oy < min_y {
+            min_y = oy;
+        }
+        if ox + w > max_x {
+            max_x = ox + w;
+        }
+        if oy + h > max_y {
+            max_y = oy + h;
         }
     }
+    any && x >= min_x && x <= max_x && y >= min_y && y <= max_y
+}
 
-    let mode: u8 = match kind {
-        "grabbing" => 2,
-        "reset" => 0,
-        _ => 1,
+#[cfg(target_os = "macos")]
+fn apply_overlay_cursor_macos(mode: u8) {
+    use objc2::runtime::AnyObject;
+    unsafe {
+        let class = objc2::class!(NSCursor);
+        let cursor: *const AnyObject = match mode {
+            3 => objc2::msg_send![class, pointingHandCursor],
+            2 => objc2::msg_send![class, closedHandCursor],
+            0 => objc2::msg_send![class, arrowCursor],
+            _ => objc2::msg_send![class, openHandCursor],
+        };
+        if !cursor.is_null() {
+            let _: () = objc2::msg_send![cursor, set];
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+unsafe fn is_point_over_standard_window_buttons_macos(
+    ns_window: *const objc2::runtime::AnyObject,
+    loc_in_window: objc2_foundation::NSPoint,
+) -> bool {
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::NSRect;
+
+    if ns_window.is_null() {
+        return false;
+    }
+    let mut rects = [(0.0f64, 0.0f64, 0.0f64, 0.0f64); 3];
+    let mut count = 0usize;
+    // 0 = NSWindowCloseButton, 1 = NSWindowMiniaturizeButton, 2 = NSWindowZoomButton
+    for button_kind in 0usize..=2usize {
+        let btn: *const AnyObject = objc2::msg_send![ns_window, standardWindowButton: button_kind];
+        if btn.is_null() {
+            continue;
+        }
+        let hidden: bool = objc2::msg_send![btn, isHidden];
+        if hidden {
+            continue;
+        }
+        let bounds: NSRect = objc2::msg_send![btn, bounds];
+        let rect_in_window: NSRect = objc2::msg_send![
+            btn,
+            convertRect: bounds,
+            toView: std::ptr::null::<AnyObject>()
+        ];
+        rects[count] = (
+            rect_in_window.origin.x,
+            rect_in_window.origin.y,
+            rect_in_window.size.width,
+            rect_in_window.size.height,
+        );
+        count += 1;
+    }
+    is_point_in_union_rects(loc_in_window.x, loc_in_window.y, &rects[..count])
+}
+
+#[cfg(target_os = "macos")]
+fn is_cursor_over_standard_window_buttons_macos(win: &tauri::Window) -> bool {
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::NSEvent;
+    use objc2_foundation::NSPoint;
+
+    let Ok(ptr) = win.ns_window() else {
+        return false;
     };
-    OVERLAY_DRAG_CURSOR_MODE.store(mode, Ordering::Relaxed);
-    apply(mode);
+    if ptr.is_null() {
+        return false;
+    }
+    unsafe {
+        let ns_window = ptr as *const AnyObject;
+        let screen_pt = NSEvent::mouseLocation();
+        let loc_in_window: NSPoint = objc2::msg_send![ns_window, convertPointFromScreen: screen_pt];
+        is_point_over_standard_window_buttons_macos(ns_window, loc_in_window)
+    }
+}
 
+#[cfg(target_os = "macos")]
+fn ensure_overlay_drag_cursor_monitor_macos() {
+    use std::ptr::NonNull;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use block2::RcBlock;
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventType};
+
+    static MONITOR_INSTALLED: AtomicBool = AtomicBool::new(false);
     if MONITOR_INSTALLED.swap(true, Ordering::Relaxed) {
         return;
     }
-    use std::ptr::NonNull;
-    use block2::RcBlock;
-    use objc2_app_kit::{NSEvent, NSEventMask, NSEventType};
 
     let block = RcBlock::new(|event: NonNull<NSEvent>| -> *mut NSEvent {
         let ev = unsafe { event.as_ref() };
-        if ev.r#type() == NSEventType::LeftMouseDragged && is_native_overlay_drag_active_macos() {
+        if ev.r#type() == NSEventType::LeftMouseDragged {
+            if is_native_overlay_drag_active_macos() {
+                return event.as_ptr();
+            }
+            let current = OVERLAY_DRAG_CURSOR_MODE.load(Ordering::Relaxed);
+            if current != 0 {
+                apply_overlay_cursor_macos(current);
+            }
             return event.as_ptr();
         }
+
+        // MouseMoved：悬停在系统红绿灯按钮区域（关闭 / 最小化 / 全屏）时切为点击手型，
+        // 避免底层顶栏拖区的 openHandCursor 覆盖系统按钮光标。
+        let ev_obj = event.as_ptr() as *const AnyObject;
+        let ns_window: *const AnyObject = unsafe { objc2::msg_send![ev_obj, window] };
+        let over_traffic_lights = if !ns_window.is_null() {
+            unsafe { is_point_over_standard_window_buttons_macos(ns_window, ev.locationInWindow()) }
+        } else {
+            false
+        };
         let current = OVERLAY_DRAG_CURSOR_MODE.load(Ordering::Relaxed);
+        if over_traffic_lights && current != 2 {
+            OVERLAY_CURSOR_OVER_TRAFFIC_LIGHTS.store(true, Ordering::Relaxed);
+            apply_overlay_cursor_macos(3);
+            return event.as_ptr();
+        }
+        let was_over = OVERLAY_CURSOR_OVER_TRAFFIC_LIGHTS.swap(false, Ordering::Relaxed);
         if current != 0 {
-            apply(current);
+            apply_overlay_cursor_macos(current);
+        } else if was_over {
+            apply_overlay_cursor_macos(0);
         }
         event.as_ptr()
     });
@@ -609,6 +721,27 @@ fn set_overlay_drag_cursor_macos(kind: &str) {
         );
     }
     std::mem::forget(block);
+}
+
+#[cfg(target_os = "macos")]
+fn set_overlay_drag_cursor_macos(win: &tauri::Window, kind: &str) {
+    use std::sync::atomic::Ordering;
+
+    let mode: u8 = match kind {
+        "grabbing" => 2,
+        "reset" => 0,
+        _ => 1,
+    };
+    OVERLAY_DRAG_CURSOR_MODE.store(mode, Ordering::Relaxed);
+    ensure_overlay_drag_cursor_monitor_macos();
+
+    if mode != 2 && is_cursor_over_standard_window_buttons_macos(win) {
+        OVERLAY_CURSOR_OVER_TRAFFIC_LIGHTS.store(true, Ordering::Relaxed);
+        apply_overlay_cursor_macos(3);
+        return;
+    }
+    OVERLAY_CURSOR_OVER_TRAFFIC_LIGHTS.store(false, Ordering::Relaxed);
+    apply_overlay_cursor_macos(mode);
 }
 
 /// Overlay 顶栏在 mousedown 当下调用：用当前光标窗口坐标开始拖，避免单击偏移。
@@ -663,7 +796,7 @@ pub fn set_overlay_drag_cursor(
         window
             .clone()
             .run_on_main_thread(move || {
-                set_overlay_drag_cursor_macos(&kind);
+                set_overlay_drag_cursor_macos(&window, &kind);
             })
             .map_err(|e| e.to_string())
     }
@@ -1080,6 +1213,288 @@ pub fn wise_close_main_workspace_window(app: AppHandle) -> Result<(), String> {
     close_focused_main_workspace_window(&app)
 }
 
+const SMALL_SCREEN_TILE_MAX_LOGICAL_WIDTH: f64 = 880.0;
+const SMALL_SCREEN_SINGLE_TARGET_LOGICAL_WIDTH: f64 = 660.0;
+const SMALL_SCREEN_TILE_MARGIN_LOGICAL: f64 = 6.0;
+const SMALL_SCREEN_TILE_GAP_LOGICAL: f64 = 6.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SmallScreenTileRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+fn choose_small_screen_tile_grid(
+    count: usize,
+    avail_logical_w: f64,
+    avail_logical_h: f64,
+) -> (usize, usize) {
+    match count {
+        0 => (0, 0),
+        1 => (1, 1),
+        2 => (2, 1),
+        3 => {
+            let min_three_col_w =
+                3.0 * NEW_WINDOW_MIN_LOGICAL_WIDTH + 2.0 * SMALL_SCREEN_TILE_GAP_LOGICAL;
+            if avail_logical_w >= min_three_col_w {
+                (3, 1)
+            } else {
+                (2, 2)
+            }
+        }
+        4 => {
+            let min_two_row_h =
+                2.0 * NEW_WINDOW_MIN_LOGICAL_HEIGHT + SMALL_SCREEN_TILE_GAP_LOGICAL;
+            let min_four_col_w =
+                4.0 * NEW_WINDOW_MIN_LOGICAL_WIDTH + 3.0 * SMALL_SCREEN_TILE_GAP_LOGICAL;
+            if avail_logical_h < min_two_row_h && avail_logical_w >= min_four_col_w {
+                (4, 1)
+            } else {
+                (2, 2)
+            }
+        }
+        5 | 6 => (3, 2),
+        7 | 8 => {
+            let min_four_col_w =
+                4.0 * NEW_WINDOW_MIN_LOGICAL_WIDTH + 3.0 * SMALL_SCREEN_TILE_GAP_LOGICAL;
+            if avail_logical_w >= min_four_col_w {
+                (4, 2)
+            } else {
+                (3, 3)
+            }
+        }
+        _ => {
+            let cols = (count as f64).sqrt().ceil().max(1.0) as usize;
+            let rows = count.div_ceil(cols);
+            (cols, rows)
+        }
+    }
+}
+
+/// 计算多个小屏窗口在给定屏幕工作区（物理像素）内的无遮挡平铺布局。
+/// 保证：
+/// 1) 任意两个窗口外框严格不重叠，且保留清晰间距；
+/// 2) 全部窗口落在工作区内（避开菜单栏与 Dock）；
+/// 3) 单窗宽度上限 <= 880pt（小于 900pt 小屏阈值），在宽屏显示器上也维持小屏模式。
+pub fn compute_small_screen_tile_rects(
+    count: usize,
+    work_x: i32,
+    work_y: i32,
+    work_width: u32,
+    work_height: u32,
+    scale: f64,
+) -> Vec<SmallScreenTileRect> {
+    if count == 0 || work_width == 0 || work_height == 0 {
+        return Vec::new();
+    }
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale.max(0.5)
+    } else {
+        1.0
+    };
+    let margin = (SMALL_SCREEN_TILE_MARGIN_LOGICAL * scale).round() as i32;
+    let gap = (SMALL_SCREEN_TILE_GAP_LOGICAL * scale).round() as i32;
+    let avail_w = (work_width as i32 - margin * 2).max(1);
+    let avail_h = (work_height as i32 - margin * 2).max(1);
+
+    if count == 1 {
+        let target_w = ((SMALL_SCREEN_SINGLE_TARGET_LOGICAL_WIDTH * scale).round() as i32)
+            .min(avail_w)
+            .max(1);
+        let x = work_x + work_width as i32 - margin - target_w;
+        let y = work_y + margin;
+        return vec![SmallScreenTileRect {
+            x,
+            y,
+            width: target_w as u32,
+            height: avail_h as u32,
+        }];
+    }
+
+    let avail_logical_w = avail_w as f64 / scale;
+    let avail_logical_h = avail_h as f64 / scale;
+    let (cols, rows) = choose_small_screen_tile_grid(count, avail_logical_w, avail_logical_h);
+    if cols == 0 || rows == 0 {
+        return Vec::new();
+    }
+
+    let total_gap_h = gap * (rows as i32 - 1);
+    let usable_h = (avail_h - total_gap_h).max(rows as i32);
+    let base_h = usable_h / rows as i32;
+    let rem_h = usable_h % rows as i32;
+    let max_tile_w = (SMALL_SCREEN_TILE_MAX_LOGICAL_WIDTH * scale).round() as i32;
+
+    let mut rects = Vec::with_capacity(count);
+    let mut cur_y = work_y + margin;
+    let mut placed = 0usize;
+
+    for r in 0..rows {
+        let remaining = count.saturating_sub(placed);
+        if remaining == 0 {
+            break;
+        }
+        let items_in_row = remaining.min(cols);
+        let row_h = base_h + if (r as i32) < rem_h { 1 } else { 0 };
+
+        let total_gap_w = gap * (items_in_row as i32 - 1);
+        let raw_usable_w = (avail_w - total_gap_w).max(items_in_row as i32);
+        let max_row_content_w = max_tile_w.saturating_mul(items_in_row as i32);
+        let row_content_w = raw_usable_w.min(max_row_content_w).max(items_in_row as i32);
+        let row_total_w = row_content_w + total_gap_w;
+        let mut cur_x = work_x + margin + ((avail_w - row_total_w) / 2).max(0);
+
+        let base_w = row_content_w / items_in_row as i32;
+        let rem_w = row_content_w % items_in_row as i32;
+
+        for c in 0..items_in_row {
+            let col_w = base_w + if (c as i32) < rem_w { 1 } else { 0 };
+            rects.push(SmallScreenTileRect {
+                x: cur_x,
+                y: cur_y,
+                width: col_w.max(1) as u32,
+                height: row_h.max(1) as u32,
+            });
+            cur_x += col_w + gap;
+            placed += 1;
+        }
+
+        cur_y += row_h + gap;
+    }
+
+    rects
+}
+
+fn monitors_match(a: &tauri::Monitor, b: &tauri::Monitor) -> bool {
+    let pa = a.position();
+    let pb = b.position();
+    let sa = a.size();
+    let sb = b.size();
+    pa.x == pb.x && pa.y == pb.y && sa.width == sb.width && sa.height == sb.height
+}
+
+/// 快速平铺排列当前屏幕上的全部可见主工作区窗口（支持 1/2/3/4 及更多小屏），各窗口互不遮挡。
+pub fn arrange_small_screen_windows(app: &AppHandle) -> Result<usize, String> {
+    let anchor = resolve_main_workspace_window_for_focus(app)
+        .ok_or_else(|| "未找到 Wise 主窗口".to_string())?;
+    let target_monitor = anchor
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| anchor.primary_monitor().ok().flatten())
+        .ok_or_else(|| "未获取到当前屏幕信息".to_string())?;
+
+    let scale = target_monitor.scale_factor().max(0.5);
+    let work = target_monitor.work_area();
+
+    let mut focused_label: Option<String> = None;
+    let mut candidates: Vec<(i32, i32, u8, String, tauri::Window)> = Vec::new();
+
+    for (label, win) in app.windows() {
+        if !is_main_workspace_window_label(&label) {
+            continue;
+        }
+        if !win.is_visible().unwrap_or(false) {
+            continue;
+        }
+        if win.is_minimized().unwrap_or(false) || win.is_fullscreen().unwrap_or(false) {
+            continue;
+        }
+        if let Ok(Some(win_monitor)) = win.current_monitor() {
+            if !monitors_match(&win_monitor, &target_monitor) {
+                continue;
+            }
+        }
+        if win.is_focused().unwrap_or(false) {
+            focused_label = Some(label.clone());
+        }
+        let (outer_x, outer_y) = win
+            .outer_position()
+            .map(|p| (p.x, p.y))
+            .unwrap_or((work.position.x, work.position.y));
+        let y_band = (outer_y as f64 / (80.0 * scale)).round() as i32;
+        let primary_rank = if is_primary_main_workspace_window_label(&label) { 0 } else { 1 };
+        candidates.push((y_band, outer_x, primary_rank, label, win));
+    }
+
+    if candidates.is_empty() {
+        return Ok(0);
+    }
+
+    candidates.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2.cmp(&b.2))
+            .then_with(|| a.3.cmp(&b.3))
+    });
+
+    let rects = compute_small_screen_tile_rects(
+        candidates.len(),
+        work.position.x,
+        work.position.y,
+        work.size.width,
+        work.size.height,
+        scale,
+    );
+    let arranged_count = rects.len();
+
+    let mut focus_target: Option<tauri::Window> = None;
+    for ((_, _, _, label, win), rect) in candidates.into_iter().zip(rects.into_iter()) {
+        if win.is_maximized().unwrap_or(false) {
+            let _ = win.unmaximize();
+        }
+        let (frame_w, frame_h) = match (win.outer_size(), win.inner_size()) {
+            (Ok(outer), Ok(inner)) => (
+                outer.width.saturating_sub(inner.width),
+                outer.height.saturating_sub(inner.height),
+            ),
+            _ => (0, 0),
+        };
+        let target_inner_w = rect.width.saturating_sub(frame_w).max(200);
+        let target_inner_h = rect.height.saturating_sub(frame_h).max(200);
+        let target_logical_w = target_inner_w as f64 / scale;
+        let target_logical_h = target_inner_h as f64 / scale;
+
+        if target_logical_w < NEW_WINDOW_MIN_LOGICAL_WIDTH
+            || target_logical_h < NEW_WINDOW_MIN_LOGICAL_HEIGHT
+        {
+            let _ = win.set_min_size(Some(tauri::Size::Logical(tauri::LogicalSize::new(
+                target_logical_w.min(NEW_WINDOW_MIN_LOGICAL_WIDTH).max(200.0),
+                target_logical_h.min(NEW_WINDOW_MIN_LOGICAL_HEIGHT).max(200.0),
+            ))));
+        }
+
+        let _ = win.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(
+            target_inner_w,
+            target_inner_h,
+        )));
+        let _ = win.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
+            rect.x,
+            rect.y,
+        )));
+        let _ = win.show();
+
+        if focused_label.as_deref() == Some(label.as_str()) {
+            focus_target = Some(win);
+        } else if focus_target.is_none() {
+            focus_target = Some(win);
+        }
+    }
+
+    if let Some(win) = focus_target {
+        let _ = win.set_focus();
+        focus_main_workspace_primary_webview(app, &win);
+    }
+
+    Ok(arranged_count)
+}
+
+#[tauri::command]
+pub fn wise_arrange_small_screen_windows(app: AppHandle) -> Result<usize, String> {
+    arrange_small_screen_windows(&app)
+}
+
 /// macOS：全屏过渡（尤其退出）后 WKWebView 会丢失 first responder，窗口虽 key
 /// 但键盘事件不再到达网页，⌘Enter 等快捷键随之失效（点击窗口才恢复）。
 /// 这里在过渡动画期间分几次把 WKWebView 重新设为 first responder；
@@ -1393,5 +1808,116 @@ mod tests {
             build_aux_main_window_route(Some(42), true),
             "index.html?dockRepoId=42&smallScreen=1"
         );
+    }
+
+    fn assert_disjoint_and_within_work_area(
+        rects: &[SmallScreenTileRect],
+        work_x: i32,
+        work_y: i32,
+        work_w: u32,
+        work_h: u32,
+        scale: f64,
+    ) {
+        for r in rects {
+            assert!(r.width > 0 && r.height > 0);
+            assert!(r.x >= work_x, "rect left {} < work_x {}", r.x, work_x);
+            assert!(r.y >= work_y, "rect top {} < work_y {}", r.y, work_y);
+            assert!(
+                r.x + r.width as i32 <= work_x + work_w as i32,
+                "rect right {} > work right {}",
+                r.x + r.width as i32,
+                work_x + work_w as i32
+            );
+            assert!(
+                r.y + r.height as i32 <= work_y + work_h as i32,
+                "rect bottom {} > work bottom {}",
+                r.y + r.height as i32,
+                work_y + work_h as i32
+            );
+            let logical_w = r.width as f64 / scale;
+            assert!(
+                logical_w <= SMALL_SCREEN_WIDTH_THRESHOLD_PX,
+                "tile logical width {} exceeds small-screen threshold {}",
+                logical_w,
+                SMALL_SCREEN_WIDTH_THRESHOLD_PX
+            );
+        }
+        for i in 0..rects.len() {
+            for j in (i + 1)..rects.len() {
+                let a = rects[i];
+                let b = rects[j];
+                let overlap_x = a.x < b.x + b.width as i32 && b.x < a.x + a.width as i32;
+                let overlap_y = a.y < b.y + b.height as i32 && b.y < a.y + a.height as i32;
+                assert!(
+                    !(overlap_x && overlap_y),
+                    "rects[{i}]={a:?} and rects[{j}]={b:?} overlap"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn tiles_two_three_and_four_windows_without_overlap_on_laptop_screen() {
+        // 14" MacBook Pro Retina (1512x900 logical work area @ 2x)
+        let (wx, wy, ww, wh, scale) = (0, 74, 3024, 1800, 2.0);
+        for count in [1usize, 2, 3, 4, 5, 6] {
+            let rects = compute_small_screen_tile_rects(count, wx, wy, ww, wh, scale);
+            assert_eq!(rects.len(), count);
+            assert_disjoint_and_within_work_area(&rects, wx, wy, ww, wh, scale);
+        }
+
+        // 三屏在 1512px 宽屏上应为 1x3 并排三列
+        let three = compute_small_screen_tile_rects(3, wx, wy, ww, wh, scale);
+        assert_eq!(three[0].y, three[1].y);
+        assert_eq!(three[1].y, three[2].y);
+        assert!(three[0].x < three[1].x && three[1].x < three[2].x);
+
+        // 四屏应为 2x2 四宫格
+        let four = compute_small_screen_tile_rects(4, wx, wy, ww, wh, scale);
+        assert_eq!(four[0].y, four[1].y);
+        assert_eq!(four[2].y, four[3].y);
+        assert!(four[0].y < four[2].y);
+        assert_eq!(four[0].x, four[2].x);
+        assert_eq!(four[1].x, four[3].x);
+    }
+
+    #[test]
+    fn tiles_three_windows_into_two_by_two_on_narrow_screen() {
+        // 1200x900 窄屏放不下 3*420，自动退化为 2+1 两行，依旧互不遮挡
+        let (wx, wy, ww, wh, scale) = (0, 0, 1200, 900, 1.0);
+        let three = compute_small_screen_tile_rects(3, wx, wy, ww, wh, scale);
+        assert_eq!(three.len(), 3);
+        assert_disjoint_and_within_work_area(&three, wx, wy, ww, wh, scale);
+        assert_eq!(three[0].y, three[1].y);
+        assert!(three[2].y > three[0].y);
+    }
+
+    #[test]
+    fn caps_tile_width_to_small_screen_on_ultrawide_monitor() {
+        // 2560x1400 宽屏下 2/3/4 屏仍保持小屏宽度 <= 900pt 且互不遮挡
+        let (wx, wy, ww, wh, scale) = (0, 0, 2560, 1400, 1.0);
+        for count in [1usize, 2, 3, 4] {
+            let rects = compute_small_screen_tile_rects(count, wx, wy, ww, wh, scale);
+            assert_eq!(rects.len(), count);
+            assert_disjoint_and_within_work_area(&rects, wx, wy, ww, wh, scale);
+        }
+    }
+
+    #[test]
+    fn detects_point_in_standard_window_button_cluster() {
+        let buttons = [
+            (14.0, 480.0, 12.0, 12.0),
+            (34.0, 480.0, 12.0, 12.0),
+            (54.0, 480.0, 12.0, 12.0),
+        ];
+        // 红/黄/绿按钮本体及三按钮之间的连贯区域均命中
+        assert!(is_point_in_union_rects(20.0, 486.0, &buttons));
+        assert!(is_point_in_union_rects(40.0, 486.0, &buttons));
+        assert!(is_point_in_union_rects(60.0, 486.0, &buttons));
+        assert!(is_point_in_union_rects(30.0, 486.0, &buttons));
+        // 按钮右侧顶栏拖区与按钮下方不命中
+        assert!(!is_point_in_union_rects(80.0, 486.0, &buttons));
+        assert!(!is_point_in_union_rects(20.0, 460.0, &buttons));
+        assert!(!is_point_in_union_rects(20.0, 486.0, &[]));
     }
 }

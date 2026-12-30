@@ -67,3 +67,8 @@ export async function openMainWorkspaceWindow(repositoryId?: number): Promise<st
 export async function closeMainWorkspaceWindow(): Promise<void> {
   await invoke("wise_close_main_workspace_window");
 }
+
+/** ⌘⇧8 / Ctrl+Shift+8：将当前屏幕上的多个小屏主工作区窗口快速平铺排列，互不遮挡。 */
+export async function arrangeSmallScreenWindows(): Promise<number> {
+  return invoke<number>("wise_arrange_small_screen_windows");
+}

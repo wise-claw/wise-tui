@@ -1700,8 +1700,46 @@
   display: inline-flex;
 }
 
+.app-main-layout--small-screen .app-claude-semi-chat-input-wrap {
+  --composer-top: 8px;
+  --composer-side: 11px;
+  --app-semi-ai-chat-editor-line-px: 20px;
+}
+
+.app-main-layout--small-screen .app-claude-semi-chat-input-wrap .semi-aiChatInput {
+  padding: var(--composer-top) var(--composer-side) 6px;
+  border-radius: 12px;
+  min-height: calc(
+    var(--app-semi-ai-chat-editor-min-lines) * var(--app-semi-ai-chat-editor-line-px) + 14px
+  );
+}
+
+.app-main-layout--small-screen .app-claude-semi-chat-input-wrap .semi-aiChatInput-editor-content .tiptap {
+  font-size: 13px;
+}
+
+.app-main-layout--small-screen .app-claude-semi-chat-input-wrap .semi-aiChatInput-editor-content .tiptap .node-inputSlot,
+.app-main-layout--small-screen .app-claude-semi-chat-input-wrap .semi-aiChatInput-editor-content .tiptap .select-slot {
+  font-size: 13px;
+  line-height: 20px;
+}
+
 .app-main-layout--small-screen .app-claude-composer .semi-aiChatInput-footer {
+  margin-top: 4px;
+  min-height: 26px;
   column-gap: 6px;
+}
+
+.app-main-layout--small-screen .app-claude-semi-chat-input-wrap .semi-aiChatInput-footer-action-button {
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  min-height: 26px;
+}
+
+.app-main-layout--small-screen .app-claude-semi-chat-input-wrap .semi-aiChatInput-footer-action-button svg {
+  width: 14px;
+  height: 14px;
 }
 
 .app-main-layout--small-screen .app-claude-composer .app-claude-semi-footer-toolbar-left,
