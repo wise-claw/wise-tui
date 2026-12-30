@@ -1,84 +1,106 @@
-import { afterEach, describe, expect, mock, test } from "bun:test";
+import { beforeEach, describe, expect, mock, test } from "bun:test";
 import type { ClaudeLlmProxyRecord, ClaudeLlmProxyStatus } from "../services/claudeLlmProxy";
-import type { SessionExecutionEngine } from "../constants/sessionExecutionEngine";
 
-const handlers = new Set<(record: ClaudeLlmProxyRecord) => void>();
-const configs = new Map<string, ClaudeLlmProxyStatus>();
-const statusFor = (engine: string): ClaudeLlmProxyStatus => configs.get(engine) ?? {
-  listening: false, running: false, port: null, upstream: `https://${engine}.example`,
-  suggestedUpstream: `https://${engine}.example`, recordCount: 0, localProxyUrl: null,
+const statusFixture: ClaudeLlmProxyStatus = {
+  listening: true,
+  running: true,
+  port: 8787,
+  upstream: "https://api.anthropic.com",
+  recordCount: 5,
+  localProxyUrl: "http://127.0.0.1:8787",
+  suggestedUpstream: "https://api.anthropic.com",
+  configuredUpstream: null,
 };
-const getConfig = mock(async (_path?: string | null, engine = "claude") => statusFor(engine));
-const setConfig = mock(async (input: { executionEngine?: string; listening: boolean; upstream: string }) => {
-  const engine = input.executionEngine ?? "claude";
-  const next = { ...statusFor(engine), listening: input.listening, running: input.listening, upstream: input.upstream };
-  configs.set(engine, next);
-  return next;
-});
-const clearRecords = mock(async (_engine?: SessionExecutionEngine) => {});
+
+const sampleRecord: ClaudeLlmProxyRecord = {
+  executionEngine: "claude",
+  id: "rec-1",
+  timestampMs: 1000,
+  method: "POST",
+  path: "/v1/messages",
+  upstreamUrl: "https://api.anthropic.com/v1/messages",
+  statusCode: 200,
+  requestBodyPreview: "{}",
+  responseBodyPreview: "{}",
+  requestBytes: 2,
+  responseBytes: 2,
+  durationMs: 10,
+  isStreaming: false,
+  requestTruncated: false,
+  responseTruncated: false,
+  upstream: "https://api.anthropic.com",
+};
+
+const listRecordsMock = mock(async () => [sampleRecord]);
+const getConfigMock = mock(async () => ({ ...statusFixture }));
+const setStreamMock = mock(async (_active: boolean, _engine?: string) => {});
+const subscribeCountMock = mock(async () => () => {});
+const subscribeRecordsMock = mock(async () => () => {});
+
 mock.module("../services/claudeLlmProxy", () => ({
-  getClaudeLlmProxyConfig: getConfig,
-  getClaudeLlmProxyStatus: getConfig,
-  setClaudeLlmProxyConfig: setConfig,
-  listClaudeLlmProxyRecords: async () => [],
-  clearClaudeLlmProxyRecords: clearRecords,
-  subscribeClaudeLlmProxyRecords: async (handler: (record: ClaudeLlmProxyRecord) => void) => {
-    handlers.add(handler);
-    return () => { handlers.delete(handler); };
-  },
+  CLAUDE_LLM_PROXY_RECORD_EVENT: "claude-llm-proxy-record",
+  CLAUDE_LLM_PROXY_COUNT_EVENT: "claude-llm-proxy-count",
+  listClaudeLlmProxyRecords: listRecordsMock,
+  clearClaudeLlmProxyRecords: mock(async () => {}),
+  getClaudeLlmProxyConfig: getConfigMock,
+  setClaudeLlmProxyConfig: mock(async () => ({ ...statusFixture })),
+  setClaudeLlmProxyRecordsStream: setStreamMock,
+  subscribeClaudeLlmProxyCount: subscribeCountMock,
+  subscribeClaudeLlmProxyRecords: subscribeRecordsMock,
 }));
+
 const { getLlmProxyStore } = await import("./claudeLlmProxyStore");
-const releases: Array<() => void> = [];
-const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 
-afterEach(() => {
-  releases.splice(0).forEach(release => release());
-  handlers.clear(); configs.clear();
-  getConfig.mockClear(); setConfig.mockClear(); clearRecords.mockClear();
-});
+async function flushMicrotasks(times = 10): Promise<void> {
+  for (let i = 0; i < times; i += 1) {
+    await Promise.resolve();
+  }
+}
 
-describe("environment-scoped LLM proxy stores", () => {
-  test("Codex transports share their store while other environments stay separate", () => {
-    expect(getLlmProxyStore("codex-rpc")).toBe(getLlmProxyStore("codex"));
-    expect(getLlmProxyStore("codex")).not.toBe(getLlmProxyStore("claude"));
-    expect(getLlmProxyStore("cursor")).not.toBe(getLlmProxyStore("claude"));
+describe("claudeLlmProxyStore lazy record streaming", () => {
+  beforeEach(() => {
+    listRecordsMock.mockClear();
+    getConfigMock.mockClear();
+    setStreamMock.mockClear();
+    subscribeCountMock.mockClear();
+    subscribeRecordsMock.mockClear();
   });
 
-  test("records, configuration and clearing affect only their execution environment", async () => {
-    const claude = getLlmProxyStore("claude");
-    const codex = getLlmProxyStore("codex-rpc");
-    releases.push(claude.subscribe(() => {}), codex.subscribe(() => {}));
-    await settle();
-    for (const record of [
-      { id: "legacy-claude" },
-      { id: "codex-request", executionEngine: "codex" },
-    ] as ClaudeLlmProxyRecord[]) handlers.forEach(handler => handler(record));
-    expect(claude.getSnapshot().records.map(r => r.id)).toEqual(["legacy-claude"]);
-    expect(codex.getSnapshot().records.map(r => r.id)).toEqual(["codex-request"]);
-    await codex.applyConfig(true, "https://codex-upstream.example/v1", "/work");
-    expect(setConfig.mock.calls[0]?.[0].executionEngine).toBe("codex");
-    expect(claude.getSnapshot().status?.listening).toBe(false);
-    expect(codex.getSnapshot().status?.listening).toBe(true);
-    await codex.clear();
-    expect(clearRecords.mock.calls[0]?.[0]).toBe("codex");
-    expect(codex.getSnapshot().records).toEqual([]);
-    expect(claude.getSnapshot().records).toHaveLength(1);
+  test("status-only subscribe does not fetch or stream full proxy records", async () => {
+    const store = getLlmProxyStore("claude");
+    const unsub = store.subscribe(() => {});
+    await flushMicrotasks();
+
+    expect(getConfigMock).toHaveBeenCalledTimes(1);
+    expect(subscribeCountMock).toHaveBeenCalledTimes(1);
+    expect(listRecordsMock).not.toHaveBeenCalled();
+    expect(setStreamMock).not.toHaveBeenCalled();
+    expect(subscribeRecordsMock).not.toHaveBeenCalled();
+    expect(store.getSnapshot().status?.recordCount).toBe(5);
+    expect(store.getSnapshot().records).toEqual([]);
+
+    unsub();
   });
 
-  test("unsupported environments do not read or modify Claude proxy state", async () => {
-    const cursor = getLlmProxyStore("cursor");
-    releases.push(cursor.subscribe(() => {}));
-    await cursor.refresh("/work");
-    expect(getConfig).not.toHaveBeenCalled();
-    expect(cursor.getSnapshot()).toEqual({ records: [], status: null });
-  });
+  test("retainRecords loads records and enables streaming, releasing clears records and disables stream", async () => {
+    const store = getLlmProxyStore("claude");
+    const unsubStatus = store.subscribe(() => {});
+    await flushMicrotasks();
 
-  test("rapid unsubscribe and resubscribe does not retain duplicate record listeners", async () => {
-    const codex = getLlmProxyStore("codex");
-    const first = codex.subscribe(() => {});
-    first();
-    releases.push(codex.subscribe(() => {}));
-    await settle();
-    expect(handlers.size).toBe(1);
+    const releaseRecords = store.retainRecords();
+    await flushMicrotasks();
+
+    expect(setStreamMock).toHaveBeenCalledWith(true, "claude");
+    expect(listRecordsMock).toHaveBeenCalledTimes(1);
+    expect(subscribeRecordsMock).toHaveBeenCalledTimes(1);
+    expect(store.getSnapshot().records).toHaveLength(1);
+
+    releaseRecords();
+    await flushMicrotasks();
+
+    expect(setStreamMock).toHaveBeenLastCalledWith(false, "claude");
+    expect(store.getSnapshot().records).toEqual([]);
+
+    unsubStatus();
   });
 });

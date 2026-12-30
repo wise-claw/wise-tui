@@ -1,8 +1,9 @@
 import type { RepositoryExplorerEntry } from "../../services/repositoryFiles";
 import { listRepositoryExplorerChildren } from "../../services/repositoryFiles";
 import { normalizeExplorerEntries } from "./repositoryExplorerDirKey";
+import { isCurrentPrimaryMainWorkspaceWindowSync } from "../../services/mainWindow";
 
-const MAX_CACHED_REPOSITORIES = 16;
+const MAX_CACHED_REPOSITORIES = () => (isCurrentPrimaryMainWorkspaceWindowSync() ? 10 : 6);
 
 /** 切仓命中缓存后，延后刷新根目录，避免与 git_status / transcript 抢 IPC。 */
 export const EXPLORER_ROOT_BACKGROUND_REFRESH_MS = 1500;
@@ -30,7 +31,12 @@ export function getCachedRepositoryExplorerRootChildren(
   if (!key) {
     return undefined;
   }
-  return cache.get(key)?.rootChildren;
+  const entry = cache.get(key);
+  if (!entry) return undefined;
+  // Refresh LRU recency on read
+  cache.delete(key);
+  cache.set(key, entry);
+  return entry.rootChildren;
 }
 
 export function setCachedRepositoryExplorerRootChildren(
@@ -41,13 +47,27 @@ export function setCachedRepositoryExplorerRootChildren(
   if (!key) {
     return;
   }
-  if (!cache.has(key) && cache.size >= MAX_CACHED_REPOSITORIES) {
+  const limit = MAX_CACHED_REPOSITORIES();
+  if (!cache.has(key) && cache.size >= limit) {
     const oldest = cache.keys().next().value;
     if (oldest) {
       cache.delete(oldest);
     }
   }
+  cache.delete(key);
   cache.set(key, { rootChildren, fetchedAt: Date.now() });
+}
+
+export function trimRepositoryExplorerCache(maxEntries: number): number {
+  const limit = Math.max(0, Math.floor(maxEntries));
+  let removed = 0;
+  while (cache.size > limit) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+    removed += 1;
+  }
+  return removed;
 }
 
 function listAndCacheRootChildren(key: string): Promise<RepositoryExplorerEntry[]> {

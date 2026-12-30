@@ -110,3 +110,17 @@ export function resolveCompanionMessageListWindow(paneCount: PaneCount): {
 export function resolveCompanionDiskLoadStaggerMs(companionIndex: number): number {
   return 1800 + companionIndex * 900;
 }
+
+/** 按窗口类型控制最近会话热缓存数量：辅助多开窗口更克制，防止多窗叠加内存。 */
+export function resolveWindowRecentSessionKeep(isAuxWindow: boolean): number {
+  return isAuxWindow ? 4 : 10;
+}
+
+/** 按窗口类型控制全局消息预算：辅助多开窗口收紧为约 55%（64–128 条）。 */
+export function resolveWindowGlobalMessagesBudget(
+  companionCount: number,
+  isAuxWindow: boolean,
+): number {
+  const base = resolveGlobalMessagesBudget(companionCount);
+  return isAuxWindow ? Math.min(128, Math.max(64, Math.floor(base * 0.55))) : base;
+}

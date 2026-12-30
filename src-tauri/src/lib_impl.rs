@@ -399,6 +399,7 @@ pub fn run() {
                             &label,
                         );
                         workspace_commands::forget_git_watcher_window(window.app_handle(), &label);
+                        claude_llm_proxy::forget_window_records_stream(&label);
                         claude_commands::terminal::terminate_terminals_for_window(
                             window.app_handle(),
                             &label,
@@ -991,6 +992,7 @@ pub fn run() {
             claude_llm_proxy::get_claude_llm_proxy_status,
             claude_llm_proxy::get_claude_llm_proxy_config,
             claude_llm_proxy::set_claude_llm_proxy_config,
+            claude_llm_proxy::set_claude_llm_proxy_records_stream,
             claude_commands::execute_claude_code,
             codex_commands::execute_codex_code,
             codex_commands::codex_auth_status,

@@ -1,3 +1,5 @@
+import { isCurrentPrimaryMainWorkspaceWindowSync } from "../services/mainWindow";
+
 const EMPTY_STATS = { additions: 0, deletions: 0, ahead: 0, behind: 0 } as const;
 
 export type GitRepositoryStats = {
@@ -25,7 +27,7 @@ type ExplorerBridge = {
 const entriesByPath = new Map<string, PathEntry>();
 const listenersByPath = new Map<string, Set<Listener>>();
 let explorerBridge: ExplorerBridge | null = null;
-const MAX_WARM_PATHS = 32;
+const maxWarmPaths = () => (isCurrentPrimaryMainWorkspaceWindowSync() ? 16 : 8);
 
 function normalizePath(path: string): string {
   return path.trim();
@@ -70,19 +72,28 @@ function releasePath(pathKey: string): void {
   trimWarmPaths();
 }
 
-function trimWarmPaths(): void {
+function trimWarmPaths(limitOverride?: number): number {
+  const limit =
+    limitOverride !== undefined ? Math.max(0, Math.floor(limitOverride)) : maxWarmPaths();
   let warmCount = 0;
   for (const entry of entriesByPath.values()) {
     if (entry.consumers === 0) warmCount += 1;
   }
-  if (warmCount <= MAX_WARM_PATHS) return;
+  if (warmCount <= limit) return 0;
+  let removed = 0;
   for (const [pathKey, entry] of entriesByPath) {
     if (entry.consumers > 0) continue;
     entriesByPath.delete(pathKey);
     listenersByPath.delete(pathKey);
     warmCount -= 1;
-    if (warmCount <= MAX_WARM_PATHS) break;
+    removed += 1;
+    if (warmCount <= limit) break;
   }
+  return removed;
+}
+
+export function trimWarmGitRepositoryStats(maxWarm: number): number {
+  return trimWarmPaths(maxWarm);
 }
 
 /** Wired by gitRepositoryExplorerStatusStore to share one git_status poll. */

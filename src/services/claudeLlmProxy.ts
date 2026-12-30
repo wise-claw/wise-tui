@@ -3,6 +3,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export const CLAUDE_LLM_PROXY_RECORD_EVENT = "claude-llm-proxy-record";
+export const CLAUDE_LLM_PROXY_COUNT_EVENT = "claude-llm-proxy-count";
+
+export interface ClaudeLlmProxyCountEvent {
+  executionEngine: SessionExecutionEngine;
+  recordCount: number;
+}
 
 export interface ClaudeLlmProxyRecord {
   executionEngine?: SessionExecutionEngine;
@@ -89,6 +95,21 @@ export async function setClaudeLlmProxyConfig(
       upstream: input.upstream?.trim() || null,
       projectPath: input.projectPath?.trim() || null,
     },
+  });
+}
+
+export async function setClaudeLlmProxyRecordsStream(
+  active: boolean,
+  executionEngine?: SessionExecutionEngine,
+): Promise<void> {
+  await invoke("set_claude_llm_proxy_records_stream", { active, executionEngine });
+}
+
+export async function subscribeClaudeLlmProxyCount(
+  onCount: (event: ClaudeLlmProxyCountEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<ClaudeLlmProxyCountEvent>(CLAUDE_LLM_PROXY_COUNT_EVENT, (ev) => {
+    if (ev.payload) onCount(ev.payload);
   });
 }
 

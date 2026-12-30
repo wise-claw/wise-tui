@@ -249,7 +249,14 @@ export function LlmProxyTrafficPanel({ repositoryPath, executionEngine = "claude
   >(null);
   const opencodeGoRunning = Boolean(opencodeGo?.enabled && opencodeGo?.running);
 
-  useEffect(() => store.retainStdoutIngest(), [store]);
+  useEffect(() => {
+    const releaseRecords = store.retainRecords();
+    const releaseStdoutIngest = store.retainStdoutIngest();
+    return () => {
+      releaseStdoutIngest();
+      releaseRecords();
+    };
+  }, [store]);
 
   useEffect(() => {
     void store.refresh(repositoryPath);

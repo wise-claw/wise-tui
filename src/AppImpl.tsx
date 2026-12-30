@@ -167,17 +167,14 @@ import {
   isSmallScreenLogicalWidth,
   resolveInitialSmallScreenMode,
 } from "./constants/mainLayoutWidths";
-import {
-  getCurrentMainWorkspaceWindowLabel,
-  isPrimaryMainWorkspaceWindowLabel,
-  PRIMARY_MAIN_WINDOW_LABEL,
-} from "./services/mainWindow";
+import { getCurrentMainWorkspaceWindowLabel, isPrimaryMainWorkspaceWindowLabel, PRIMARY_MAIN_WINDOW_LABEL } from "./services/mainWindow";
 import {
   LEGACY_MULTI_PANE_LAYOUT_STATE_STORAGE_KEY,
   resolveCurrentMultiPaneLayoutStorageKey,
 } from "./utils/multiPaneLayoutStorage";
 import { isWiseAppFocused, isWiseWindowFocusedAsync } from "./utils/isWiseAppFocused";
 import { wiseMascotShow } from "./services/wiseMascot";
+import { startWindowMemoryReclaimer } from "./services/windowMemoryReclaimer";
 import { closeTerminalSession } from "./services/terminal";
 import { initGlobalAtMentionShortcutRouting } from "./services/globalScreenshotHotkey";
 import {
@@ -1466,6 +1463,8 @@ export default function App() {
     const repository = repositoriesLatestRef.current.find(item => item.id === activeRepositoryIdLatestRef.current);
     return repository ? { repositoryPath: repository.path, repositoryName: repository.name, executionEngine: repository.executionEngine } : null;
   });
+
+  useEffect(() => startWindowMemoryReclaimer(), []);
 
   useEffect(() => {
     const buildSessionPaneSpawnContext = (): SessionPaneSpawnContext => {

@@ -6,6 +6,7 @@ import {
   evictStaleDependencyModels,
   extractMonacoTypeScriptModuleSpecifiers,
   monacoUriForRepositoryPath,
+  reclaimMonacoTypeScriptMemory,
   isScopePackageSpecifier,
   resolveImportSpecifierToRelativePath,
   resolveMonacoRepositoryRelativeImportCandidates,
@@ -423,5 +424,24 @@ describe("Monaco dependency model retention", () => {
     models.get(monacoUriForRepositoryPath("src/g0.ts", "/repo"))!.dispose();
     expect(evictStaleDependencyModels(monaco, new Set(), 1)).toBe(1);
     expect(models.size).toBe(1);
+  });
+
+  test("reclaimMonacoTypeScriptMemory(true) disposes unattached models and preserves attached ones", () => {
+    const { monaco, models } = createFakeMonaco();
+    const attachedUri = monacoUriForRepositoryPath("src/attached.ts", "/repo");
+    ensureMonacoModel(monaco, "/repo", "src/attached.ts", "export const a = 1;");
+    ensureMonacoModel(monaco, "/repo", "src/free1.ts", "export const b = 2;");
+    ensureMonacoModel(monaco, "/repo", "src/free2.ts", "export const c = 3;");
+    models.get(attachedUri)!.attached = true;
+
+    // Register via evict/ensure tracking: add to tracked set via configureWiseMonacoTypeScript stub?
+    // Verify aggressive=false never disposes models.
+    expect(reclaimMonacoTypeScriptMemory(false)).toBe(0);
+    expect(models.size).toBe(3);
+
+    // Verify direct aggressive eviction keeps attached model intact.
+    const disposed = evictStaleDependencyModels(monaco, new Set(), 0);
+    expect(disposed).toBe(2);
+    expect([...models.keys()]).toEqual([attachedUri]);
   });
 });

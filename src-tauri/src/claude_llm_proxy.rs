@@ -1,6 +1,6 @@
 //! 执行环境 → LLM API 本地 HTTP 代理：转发上游并捕获请求/响应供前端展示。
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -10,12 +10,13 @@ use futures_util::StreamExt;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, CONTENT_LENGTH, HOST};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
 pub const CLAUDE_LLM_PROXY_RECORD_EVENT: &str = "claude-llm-proxy-record";
+pub const CLAUDE_LLM_PROXY_COUNT_EVENT: &str = "claude-llm-proxy-count";
 
 const DEFAULT_UPSTREAM: &str = "https://api.anthropic.com";
 const CONFIG_SETTINGS_KEY: &str = "claude_llm_proxy_config";
@@ -23,11 +24,21 @@ const MAX_RECORDS: usize = 200;
 const MAX_BODY_CAPTURE: usize = 512 * 1024;
 const READ_BUF: usize = 64 * 1024;
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClaudeLlmProxyCountPayload {
+    pub execution_engine: String,
+    pub record_count: usize,
+}
+
 #[derive(Default)]
 struct EngineProxyState {
     proxy: Mutex<Option<Arc<ProxyInner>>>,
     task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     config: Mutex<ClaudeLlmProxyPersisted>,
+    /// 按窗口 label 记录当前打开了流量记录面板的引用计数。
+    /// 仅向引用计数 > 0 的窗口推送完整抓包 body，其余窗口只收极小的 count 事件。
+    record_stream_windows: Mutex<HashMap<String, usize>>,
 }
 
 static CLAUDE: OnceLock<EngineProxyState> = OnceLock::new();
@@ -61,6 +72,61 @@ fn listener_task_cell(
 
 fn persisted_config_cell(engine: &str) -> &'static Mutex<ClaudeLlmProxyPersisted> {
     &engine_state(engine).config
+}
+
+fn set_window_record_stream_in_map(
+    map: &mut HashMap<String, usize>,
+    window_label: &str,
+    active: bool,
+) {
+    let label = window_label.trim();
+    if label.is_empty() {
+        return;
+    }
+    if active {
+        *map.entry(label.to_string()).or_insert(0) += 1;
+    } else if let Some(count) = map.get_mut(label) {
+        if *count <= 1 {
+            map.remove(label);
+        } else {
+            *count -= 1;
+        }
+    }
+}
+
+fn set_window_record_stream(engine: &str, window_label: &str, active: bool) {
+    let mut map = engine_state(engine)
+        .record_stream_windows
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    set_window_record_stream_in_map(&mut map, window_label, active);
+}
+
+fn active_record_stream_windows(engine: &str) -> Vec<String> {
+    let map = engine_state(engine)
+        .record_stream_windows
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    map.iter()
+        .filter(|(_, count)| **count > 0)
+        .map(|(label, _)| label.clone())
+        .collect()
+}
+
+pub(crate) fn forget_window_records_stream(window_label: &str) {
+    let label = window_label.trim();
+    if label.is_empty() {
+        return;
+    }
+    for cell in [&CLAUDE, &CODEX] {
+        if let Some(state) = cell.get() {
+            state
+                .record_stream_windows
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(label);
+        }
+    }
 }
 
 fn config_settings_key(engine: &str) -> &str {
@@ -565,14 +631,32 @@ fn preview_body(raw: &[u8], truncated: &mut bool) -> String {
 }
 
 fn push_record(inner: &ProxyInner, app: &AppHandle, record: ClaudeLlmProxyRecord) {
-    // 推送到全部主工作区窗口（含多开辅助窗），跳过 mascot / hud / dynamic-island 等次级 WebView。
-    crate::main_window::emit_to_main_workspace_windows(app, CLAUDE_LLM_PROXY_RECORD_EVENT, &record);
-    let stored = StoredProxyRecord::from_record(record);
-    let mut q = inner.records.lock().unwrap_or_else(|e| e.into_inner());
-    q.push_front(stored);
-    while q.len() > MAX_RECORDS {
-        q.pop_back();
+    let stream_targets = active_record_stream_windows(&inner.engine);
+    if !stream_targets.is_empty() {
+        for label in stream_targets {
+            if app.get_window(&label).is_some() {
+                let _ = app.emit_to(&label, CLAUDE_LLM_PROXY_RECORD_EVENT, &record);
+            }
+        }
     }
+    let stored = StoredProxyRecord::from_record(record);
+    let record_count = {
+        let mut q = inner.records.lock().unwrap_or_else(|e| e.into_inner());
+        q.push_front(stored);
+        while q.len() > MAX_RECORDS {
+            q.pop_back();
+        }
+        q.len()
+    };
+    // 仅广播极小的 recordCount 增量给全部主工作区窗口，避免未打开流量面板的窗口持有完整抓包记录。
+    crate::main_window::emit_to_main_workspace_windows(
+        app,
+        CLAUDE_LLM_PROXY_COUNT_EVENT,
+        ClaudeLlmProxyCountPayload {
+            execution_engine: inner.engine.clone(),
+            record_count,
+        },
+    );
 }
 
 fn parse_request_line(first_line: &str) -> Option<(Method, String)> {
@@ -1052,6 +1136,40 @@ mod tests {
     }
 
     #[test]
+    fn record_stream_refcounts_per_window_and_cleans_up() {
+        let mut map = HashMap::new();
+        set_window_record_stream_in_map(&mut map, "main", true);
+        set_window_record_stream_in_map(&mut map, "main", true);
+        set_window_record_stream_in_map(&mut map, "main-dock-1", true);
+        assert_eq!(map.get("main"), Some(&2));
+        assert_eq!(map.get("main-dock-1"), Some(&1));
+
+        set_window_record_stream_in_map(&mut map, "main", false);
+        assert_eq!(map.get("main"), Some(&1));
+        set_window_record_stream_in_map(&mut map, "main", false);
+        assert!(!map.contains_key("main"));
+
+        set_window_record_stream_in_map(&mut map, "main-dock-1", false);
+        assert!(map.is_empty());
+
+        // Safe when decrementing an unknown window
+        set_window_record_stream_in_map(&mut map, "missing", false);
+        assert!(map.is_empty());
+    }
+
+    #[test]
+    fn forget_window_records_stream_removes_window_entry() {
+        set_window_record_stream("claude", "test-forget-win", true);
+        set_window_record_stream("codex", "test-forget-win", true);
+        assert!(active_record_stream_windows("claude").contains(&"test-forget-win".to_string()));
+        assert!(active_record_stream_windows("codex").contains(&"test-forget-win".to_string()));
+
+        forget_window_records_stream("test-forget-win");
+        assert!(!active_record_stream_windows("claude").contains(&"test-forget-win".to_string()));
+        assert!(!active_record_stream_windows("codex").contains(&"test-forget-win".to_string()));
+    }
+
+    #[test]
     fn configurations_are_persisted_independently_without_losing_claude_settings() {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         conn.execute(
@@ -1421,19 +1539,39 @@ pub(crate) fn list_claude_llm_proxy_records(
 }
 
 #[tauri::command]
+pub(crate) fn set_claude_llm_proxy_records_stream(
+    window: tauri::Window,
+    execution_engine: Option<String>,
+    active: bool,
+) -> Result<(), String> {
+    let engine = engine_key(execution_engine.as_deref())?;
+    set_window_record_stream(engine, window.label(), active);
+    Ok(())
+}
+
+#[tauri::command]
 pub(crate) fn clear_claude_llm_proxy_records(
+    app: AppHandle,
     execution_engine: Option<String>,
 ) -> Result<(), String> {
     let engine = engine_key(execution_engine.as_deref())?;
     let cell = proxy_cell(engine).lock().unwrap_or_else(|e| e.into_inner());
-    let Some(inner) = cell.as_ref() else {
-        return Ok(());
-    };
-    inner
-        .records
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clear();
+    if let Some(inner) = cell.as_ref() {
+        inner
+            .records
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+    drop(cell);
+    crate::main_window::emit_to_main_workspace_windows(
+        &app,
+        CLAUDE_LLM_PROXY_COUNT_EVENT,
+        ClaudeLlmProxyCountPayload {
+            execution_engine: engine.to_string(),
+            record_count: 0,
+        },
+    );
     Ok(())
 }
 

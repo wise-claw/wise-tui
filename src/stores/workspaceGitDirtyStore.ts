@@ -495,6 +495,20 @@ export function useMultiRepoGitDirty(paths: readonly string[]): WorkspaceGitDirt
   }, [packed]);
 }
 
+/** 清理不再被追踪且无活跃订阅者的缓存条目，释放后台窗口内存。 */
+export function pruneUntrackedWorkspaceGitDirtyEntries(): number {
+  let removed = 0;
+  for (const key of [...entriesByPath.keys()]) {
+    if (trackedKeyRefCounts.has(key)) continue;
+    const listeners = listenersByPath.get(key);
+    if (listeners && listeners.size > 0) continue;
+    entriesByPath.delete(key);
+    rawPathByKey.delete(key);
+    removed += 1;
+  }
+  return removed;
+}
+
 /** @internal test helper */
 export function setWorkspaceGitDirtyFetcherForTests(fetcher: DirtyStatusFetcher | null): void {
   customFetcherForTests = fetcher;

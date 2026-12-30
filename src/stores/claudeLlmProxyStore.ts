@@ -7,6 +7,8 @@ import {
   getClaudeLlmProxyConfig,
   listClaudeLlmProxyRecords,
   setClaudeLlmProxyConfig,
+  setClaudeLlmProxyRecordsStream,
+  subscribeClaudeLlmProxyCount,
   subscribeClaudeLlmProxyRecords,
   type ClaudeLlmProxyRecord,
   type ClaudeLlmProxyStatus,
@@ -33,15 +35,20 @@ function createLlmProxyStore(engine: SessionExecutionEngine) {
   let snapshot: StoreSnapshot = { records, status };
 
   let generation = 0;
+  let recordsGeneration = 0;
   let statusRevision = 0;
   let configWriteRevision = 0;
   let initialized = false;
   let initPromise: Promise<void> | null = null;
+  let recordsInitPromise: Promise<void> | null = null;
+  let countUnlisten: UnlistenFn | null = null;
   let recordsUnlisten: UnlistenFn | null = null;
+  let recordsStreamActive = false;
   let claudeOutputUnlisten: UnlistenFn | null = null;
   let claudeOutputIngestPromise: Promise<void> | null = null;
   let settingsChangedHandler: ((e: Event) => void) | null = null;
   const listeners = new Set<Listener>();
+  let recordsConsumers = 0;
   let stdoutIngestConsumers = 0;
 
   function statusFieldsEqual(
@@ -77,6 +84,7 @@ function createLlmProxyStore(engine: SessionExecutionEngine) {
     if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
     // HTTP 代理已在监听时由 Rust 侧抓包；stdout 兜底会与 /v1/messages 重复。
     if (status?.listening && status?.running) return;
+    if (recordsConsumers <= 0) return;
     const rec = tryIngestStreamJsonLineForLlmProxy(line);
     if (rec) upsertRecord(rec);
   }
@@ -110,6 +118,13 @@ function createLlmProxyStore(engine: SessionExecutionEngine) {
   }
 
   function upsertRecord(record: ClaudeLlmProxyRecord) {
+    if (recordsConsumers <= 0) {
+      if (status) {
+        status = { ...status, recordCount: Math.min(MAX_RECORDS, status.recordCount + 1) };
+        publish();
+      }
+      return;
+    }
     const idx = records.findIndex((r) => r.id === record.id);
     if (idx >= 0) {
       records = [...records.slice(0, idx), record, ...records.slice(idx + 1)];
@@ -122,6 +137,79 @@ function createLlmProxyStore(engine: SessionExecutionEngine) {
     publish();
   }
 
+  function detachRecordsStream(): void {
+    recordsGeneration += 1;
+    recordsInitPromise = null;
+    safeUnlisten(recordsUnlisten);
+    recordsUnlisten = null;
+    if (recordsStreamActive) {
+      recordsStreamActive = false;
+      void setClaudeLlmProxyRecordsStream(false, engine).catch(() => {});
+    }
+    if (records.length > 0) {
+      records = [];
+      snapshot = { records, status };
+      for (const fn of listeners) {
+        try {
+          fn();
+        } catch {
+          /* ignore subscriber errors */
+        }
+      }
+    }
+  }
+
+  async function ensureRecordsAttached(): Promise<void> {
+    if (!supportsLlmProxy(engine) || recordsConsumers <= 0) return;
+    if (recordsUnlisten && recordsStreamActive) return;
+    if (recordsInitPromise) return recordsInitPromise;
+    const currentRecordsGen = recordsGeneration;
+    recordsInitPromise = (async () => {
+      try {
+        recordsStreamActive = true;
+        await setClaudeLlmProxyRecordsStream(true, engine).catch(() => {
+          /* 非 Tauri 环境 */
+        });
+        if (recordsGeneration !== currentRecordsGen || recordsConsumers <= 0) {
+          if (recordsStreamActive) {
+            recordsStreamActive = false;
+            void setClaudeLlmProxyRecordsStream(false, engine).catch(() => {});
+          }
+          return;
+        }
+        const loaded = await listClaudeLlmProxyRecords(engine);
+        if (recordsGeneration !== currentRecordsGen || recordsConsumers <= 0) {
+          return;
+        }
+        records = loaded.slice(0, MAX_RECORDS);
+        if (status) {
+          status = { ...status, recordCount: records.length };
+        }
+        const nextRecordsUnlisten = await subscribeClaudeLlmProxyRecords((record) => {
+          if (
+            recordsConsumers > 0 &&
+            llmProxyEnvironmentKey(record.executionEngine ?? "claude") === engine
+          ) {
+            upsertRecord(record);
+          }
+        });
+        if (recordsGeneration !== currentRecordsGen || recordsConsumers <= 0) {
+          safeUnlisten(nextRecordsUnlisten);
+          return;
+        }
+        recordsUnlisten = nextRecordsUnlisten;
+        publish();
+      } catch {
+        /* 非 Tauri 环境 */
+      } finally {
+        if (recordsGeneration === currentRecordsGen) {
+          recordsInitPromise = null;
+        }
+      }
+    })();
+    return recordsInitPromise;
+  }
+
   async function ensureInitialized(): Promise<void> {
     if (!supportsLlmProxy(engine) || initialized) return;
     if (initPromise) return initPromise;
@@ -129,31 +217,43 @@ function createLlmProxyStore(engine: SessionExecutionEngine) {
     const currentStatusRevision = statusRevision;
     initPromise = (async () => {
       try {
-        const [loaded, st] = await Promise.all([
-          listClaudeLlmProxyRecords(engine),
-          getClaudeLlmProxyConfig(undefined, engine),
-        ]);
+        const st = await getClaudeLlmProxyConfig(undefined, engine);
         if (generation !== currentGeneration) return;
-        records = loaded.slice(0, MAX_RECORDS);
         if (statusRevision === currentStatusRevision) status = st;
-        const nextRecordsUnlisten = await subscribeClaudeLlmProxyRecords((record) => {
-          if (llmProxyEnvironmentKey(record.executionEngine ?? "claude") === engine) upsertRecord(record);
+        const nextCountUnlisten = await subscribeClaudeLlmProxyCount((ev) => {
+          if (llmProxyEnvironmentKey(ev.executionEngine ?? "claude") !== engine) return;
+          if (!status) return;
+          if (status.recordCount === ev.recordCount) return;
+          status = { ...status, recordCount: ev.recordCount };
+          publish();
         });
-        if (generation !== currentGeneration || (listeners.size === 0 && stdoutIngestConsumers <= 0)) {
-          safeUnlisten(nextRecordsUnlisten);
+        if (
+          generation !== currentGeneration ||
+          (listeners.size === 0 && recordsConsumers <= 0 && stdoutIngestConsumers <= 0)
+        ) {
+          safeUnlisten(nextCountUnlisten);
           return;
         }
-        recordsUnlisten = nextRecordsUnlisten;
+        countUnlisten = nextCountUnlisten;
+        if (recordsConsumers > 0) {
+          void ensureRecordsAttached();
+        }
         if (stdoutIngestConsumers > 0) {
           await ensureClaudeOutputIngestAttached();
         }
-        if (generation !== currentGeneration) { safeUnlisten(nextRecordsUnlisten); return; }
+        if (generation !== currentGeneration) {
+          safeUnlisten(nextCountUnlisten);
+          countUnlisten = null;
+          return;
+        }
         settingsChangedHandler = (e: Event) => {
           const detail = (e as CustomEvent<{ optimistic?: boolean }>).detail;
           if (detail?.optimistic) return;
           void refreshClaudeLlmProxyStatus();
         };
-        if (typeof window !== "undefined") window.addEventListener(WISE_CLAUDE_USER_SETTINGS_CHANGED, settingsChangedHandler);
+        if (typeof window !== "undefined") {
+          window.addEventListener(WISE_CLAUDE_USER_SETTINGS_CHANGED, settingsChangedHandler);
+        }
         initialized = true;
         publish();
       } catch {
@@ -166,14 +266,17 @@ function createLlmProxyStore(engine: SessionExecutionEngine) {
   }
 
   function teardownRuntimeIfIdle(): void {
-    if (listeners.size > 0 || stdoutIngestConsumers > 0) return;
+    if (listeners.size > 0 || recordsConsumers > 0 || stdoutIngestConsumers > 0) return;
     generation += 1;
     statusRevision += 1;
-    safeUnlisten(recordsUnlisten);
+    safeUnlisten(countUnlisten);
+    countUnlisten = null;
+    detachRecordsStream();
     detachClaudeOutputIngest();
-    recordsUnlisten = null;
     if (settingsChangedHandler) {
-      if (typeof window !== "undefined") window.removeEventListener(WISE_CLAUDE_USER_SETTINGS_CHANGED, settingsChangedHandler);
+      if (typeof window !== "undefined") {
+        window.removeEventListener(WISE_CLAUDE_USER_SETTINGS_CHANGED, settingsChangedHandler);
+      }
       settingsChangedHandler = null;
     }
     initialized = false;
@@ -181,6 +284,21 @@ function createLlmProxyStore(engine: SessionExecutionEngine) {
     records = [];
     status = null;
     snapshot = { records, status };
+  }
+
+  /** 仅在打开流量面板 / 链路抽屉时按引用计数拉取与订阅完整抓包记录。 */
+  function retainRecords(): () => void {
+    if (!supportsLlmProxy(engine)) return () => {};
+    recordsConsumers += 1;
+    void ensureInitialized();
+    void ensureRecordsAttached();
+    return () => {
+      recordsConsumers = Math.max(0, recordsConsumers - 1);
+      if (recordsConsumers <= 0) {
+        detachRecordsStream();
+        teardownRuntimeIfIdle();
+      }
+    };
   }
 
   /** 仅在 LLM 代理面板打开时需要 stdout 兜底抓包；避免顶栏徽章订阅拖慢全局 claude-output。 */
@@ -263,6 +381,7 @@ function createLlmProxyStore(engine: SessionExecutionEngine) {
     refresh: refreshClaudeLlmProxyStatus,
     applyConfig: applyClaudeLlmProxyConfig,
     clear: clearClaudeLlmProxyStore,
+    retainRecords,
     retainStdoutIngest: retainClaudeLlmProxyStdoutIngest,
   };
 }
@@ -271,7 +390,10 @@ const stores = new Map<SessionExecutionEngine, ReturnType<typeof createLlmProxyS
 export function getLlmProxyStore(engine: SessionExecutionEngine) {
   const key = llmProxyEnvironmentKey(engine);
   let store = stores.get(key);
-  if (!store) { store = createLlmProxyStore(key); stores.set(key, store); }
+  if (!store) {
+    store = createLlmProxyStore(key);
+    stores.set(key, store);
+  }
   return store;
 }
 
@@ -282,4 +404,5 @@ export const getClaudeLlmProxyStoreSnapshot = claudeStore.getSnapshot;
 export const refreshClaudeLlmProxyStatus = claudeStore.refresh;
 export const applyClaudeLlmProxyConfig = claudeStore.applyConfig;
 export const clearClaudeLlmProxyStore = claudeStore.clear;
+export const retainClaudeLlmProxyRecords = claudeStore.retainRecords;
 export const retainClaudeLlmProxyStdoutIngest = claudeStore.retainStdoutIngest;

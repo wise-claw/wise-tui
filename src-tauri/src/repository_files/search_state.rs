@@ -55,12 +55,15 @@ pub(super) fn cancel(id: &str) {
 }
 
 const TTL: Duration = Duration::from_secs(15);
-const INDEX_BUDGET: usize = 64 * 1024 * 1024;
+const INDEX_BUDGET: usize = 24 * 1024 * 1024;
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static INDEX: Mutex<Option<PathIndex>> = Mutex::new(None);
 
 pub(crate) fn invalidate() {
     GENERATION.fetch_add(1, Ordering::Relaxed);
+    // Drop off-lock so callers never stall on freeing a large path buffer.
+    let old = INDEX.lock().ok().and_then(|mut guard| guard.take());
+    drop(old);
 }
 
 // Keep paths in contiguous blocks so a very large index doesn't require millions
@@ -251,5 +254,16 @@ mod tests {
         index.remember(&"a".repeat(BLOCK_BYTES), "", false);
         assert_eq!(index.paths().count(), 0);
         assert_eq!(index.remaining, 0);
+    }
+
+    #[test]
+    fn invalidate_immediately_drops_cached_index() {
+        let mut index = PathIndex::acquire(Path::new("."), Path::new("."), false);
+        index.remaining = INDEX_BUDGET;
+        index.remember("src/main.rs", "src/main.rs", false);
+        index.save();
+        assert!(INDEX.lock().unwrap().is_some());
+        invalidate();
+        assert!(INDEX.lock().unwrap().is_none());
     }
 }

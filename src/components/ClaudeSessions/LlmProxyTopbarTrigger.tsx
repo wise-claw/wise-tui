@@ -66,7 +66,7 @@ export function LlmProxyTopbarTrigger({
     [controlledOnOpenChange, repositoryPath, store],
   );
 
-  const recordCount = snapshot.records.length;
+  const recordCount = snapshot.status?.recordCount ?? snapshot.records.length;
   const listening = snapshot.status?.listening === true && snapshot.status?.running === true;
   const showBadge = snapshot.status?.listening === true || recordCount > 0;
 
@@ -76,14 +76,17 @@ export function LlmProxyTopbarTrigger({
       placement="bottomRight"
       open={open}
       onOpenChange={handleOpenChange}
+      destroyOnHidden
       overlayClassName="app-llm-proxy-topbar-popover"
       content={
-        <LlmProxyTrafficPanel
-          key={executionEngine}
-          executionEngine={executionEngine}
-          repositoryPath={repositoryPath}
-          variant="popover"
-        />
+        open ? (
+          <LlmProxyTrafficPanel
+            key={executionEngine}
+            executionEngine={executionEngine}
+            repositoryPath={repositoryPath}
+            variant="popover"
+          />
+        ) : null
       }
     >
       {triggerHidden ? (

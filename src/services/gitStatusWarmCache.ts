@@ -1,9 +1,10 @@
 import type { GitStatusResponse } from "../types";
 import { gitStatus } from "./git";
 import { applyWorkspaceGitDirtyFromGitStatus } from "../stores/workspaceGitDirtyStore";
+import { isCurrentPrimaryMainWorkspaceWindowSync } from "./mainWindow";
 
 const TTL_MS = 45_000;
-const MAX_WARM_ENTRIES = 24;
+const getDefaultMaxWarmEntries = () => (isCurrentPrimaryMainWorkspaceWindowSync() ? 12 : 6);
 
 type WarmEntry = {
   at: number;
@@ -25,6 +26,7 @@ export interface GitStatusWarmCache {
   getResolved(repositoryPath: string): GitStatusResponse | null;
   remember(repositoryPath: string, value: GitStatusResponse): void;
   invalidate(repositoryPath: string): void;
+  trim(maxEntries: number): void;
   clear(): void;
   /** @internal 仅用于回归测试与诊断。 */
   size(): number;
@@ -42,7 +44,10 @@ export function createGitStatusWarmCache(
   options: { ttlMs?: number; maxEntries?: number; now?: () => number } = {},
 ): GitStatusWarmCache {
   const ttlMs = Math.max(0, options.ttlMs ?? TTL_MS);
-  const maxEntries = Math.max(1, Math.floor(options.maxEntries ?? MAX_WARM_ENTRIES));
+  const maxEntries =
+    options.maxEntries !== undefined
+      ? Math.max(1, Math.floor(options.maxEntries))
+      : undefined;
   const now = options.now ?? Date.now;
   const entries = new Map<string, WarmEntry>();
 
@@ -52,8 +57,12 @@ export function createGitStatusWarmCache(
     }
   };
 
-  const trimToLimit = () => {
-    while (entries.size > maxEntries) {
+  const trimToLimit = (limitOverride?: number) => {
+    const limit =
+      limitOverride !== undefined
+        ? Math.max(0, Math.floor(limitOverride))
+        : (maxEntries ?? getDefaultMaxWarmEntries());
+    while (entries.size > limit) {
       const oldest = entries.keys().next().value;
       if (oldest === undefined) break;
       entries.delete(oldest);
@@ -130,6 +139,10 @@ export function createGitStatusWarmCache(
       if (!path) return;
       entries.delete(path);
     },
+    trim(limit) {
+      removeExpired(now());
+      trimToLimit(limit);
+    },
     clear() {
       entries.clear();
     },
@@ -173,6 +186,10 @@ export function rememberGitStatus(repositoryPath: string, value: GitStatusRespon
 /** 本地文件变更后丢弃该仓库的旧状态，下一次显式刷新必须重新读取 Git。 */
 export function invalidateGitStatus(repositoryPath: string): void {
   warmCache.invalidate(repositoryPath);
+}
+
+export function trimGitStatusWarmCache(maxEntries: number): void {
+  warmCache.trim(maxEntries);
 }
 
 export function clearGitStatusWarmCache(): void {

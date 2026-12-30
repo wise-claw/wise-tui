@@ -130,7 +130,6 @@ import {
   CLAUDE_DISK_JSONL_TAIL_LINES_LAZY,
   CLAUDE_DISK_JSONL_TAIL_LINES_RELOAD,
   IN_MEMORY_DISPLAYED_SESSION_MESSAGES_MAX,
-  IN_MEMORY_RECENT_SESSION_KEEP,
   IN_MEMORY_RECENT_SESSION_MESSAGES_MAX,
   IN_MEMORY_SESSION_MESSAGES_MAX,
   PERSIST_SESSION_MESSAGES_MAX,
@@ -145,6 +144,7 @@ import {
 import { runAfterWorkspaceSwitch, runWhenIdle } from "../utils/deferIdle";
 import { readVisiblePollIntervalMs, startAdaptiveInterval } from "../utils/adaptivePoll";
 import { isCurrentPrimaryMainWorkspaceWindowSync } from "../services/mainWindow";
+import { subscribeWindowMemoryReclaim, type MemoryReclaimLevel } from "../services/windowMemoryReclaimer";
 import { wiseNotificationIngestWithPet } from "../services/wiseMascot";
 import {
   buildQuestionFallbackUserPrompt,
@@ -191,9 +191,10 @@ import { pruneHarnessEvolutionSchedulerSessions } from "../services/harnessEvolu
 import { prunePendingSelections } from "../services/messageSelectionActions";
 import {
   resolveCompanionSessionMessagesMax,
-  resolveGlobalMessagesBudget,
   resolveCompanionDiskTranscriptTailLines,
   resolveCompanionDiskLoadStaggerMs,
+  resolveWindowGlobalMessagesBudget,
+  resolveWindowRecentSessionKeep,
 } from "../utils/multiPanePerformance";
 import { resolveClaudeCompleteSuccess } from "../utils/resolveClaudeCompleteSuccess";
 import { extractRecentTurnFailureError } from "../utils/claudeSessionTurnFailure";
@@ -386,12 +387,14 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
   const companionSessionIdsRef = useRef<ReadonlySet<string>>(new Set());
   companionSessionIdsRef.current = new Set(companionSessionIds);
 
+  const isAuxWindow = !isCurrentPrimaryMainWorkspaceWindowSync();
+  const windowRecentKeep = resolveWindowRecentSessionKeep(isAuxWindow);
   const companionMemoryLimits = useMemo(
     () => ({
       companionMax: resolveCompanionSessionMessagesMax(companionSessionIds.length),
-      globalBudget: resolveGlobalMessagesBudget(companionSessionIds.length),
+      globalBudget: resolveWindowGlobalMessagesBudget(companionSessionIds.length, isAuxWindow),
     }),
-    [companionSessionIds.length, companionSessionIdsJoinKey],
+    [companionSessionIds.length, companionSessionIdsJoinKey, isAuxWindow],
   );
 
   const subscribeLive = options?.subscribeLive !== false;
@@ -507,9 +510,9 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
     const prev = recentActiveSessionIdsRef.current.filter((id) => id !== activeSessionId);
     recentActiveSessionIdsRef.current = [activeSessionId, ...prev].slice(
       0,
-      IN_MEMORY_RECENT_SESSION_KEEP,
+      windowRecentKeep,
     );
-  }, [activeSessionId]);
+  }, [activeSessionId, windowRecentKeep]);
 
   useEffect(() => {
     const keep = new Set<string>();
@@ -1112,8 +1115,12 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
   }, [clearStreamStallTimer]);
   pruneLiveSessionSidecarsRef.current = pruneLiveSessionSidecars;
 
-  const purgeSessionsMemoryWhenHidden = useCallback(() => {
-    if (typeof document !== "undefined" && document.visibilityState === "visible") return;
+  const purgeSessionsMemoryWhenHidden = useCallback((level: MemoryReclaimLevel = "hidden") => {
+    if (level === "hidden" && typeof document !== "undefined" && document.visibilityState !== "visible") {
+      /* 隐藏态允许深度裁剪 */
+    } else if (level === "hidden") {
+      return;
+    }
     lastStreamLineBySessionRef.current.clear();
     lastStreamTextBySessionRef.current.clear();
     const liveRunningKeys = new Set<string>();
@@ -1131,14 +1138,29 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
     notificationHub.expireStaleRequests(60 * 60 * 1000);
     pruneLiveSessionSidecarsRef.current(sessionsRef.current);
     setSessions((prev) => {
+      const keepSessionIds = new Set<string>();
+      if (activeSessionIdRef.current) keepSessionIds.add(activeSessionIdRef.current);
+      for (const cid of companionSessionIdsRef.current) keepSessionIds.add(cid);
+      for (const key of liveRunningKeys) keepSessionIds.add(key);
+      if (level === "background") {
+        for (const rid of recentActiveSessionIdsRef.current.slice(0, 2)) {
+          keepSessionIds.add(rid);
+        }
+      }
+      const nextBudget =
+        level === "hidden"
+          ? 48
+          : isAuxWindow
+            ? 72
+            : 120;
       const capped = applySessionsMemoryCap(prev, {
-        keepSessionIds: buildMemoryKeepSessionIds(prev),
-        globalMessagesBudget: Math.max(48, Math.floor(companionMemoryLimits.globalBudget * 0.55)),
-        perSessionMax: Math.max(32, Math.floor(IN_MEMORY_SESSION_MESSAGES_MAX * 0.7)),
+        keepSessionIds,
+        globalMessagesBudget: nextBudget,
+        perSessionMax: 32,
       });
       return capped === prev ? prev : capped;
     });
-  }, [buildMemoryKeepSessionIds, companionMemoryLimits.globalBudget, setSessions]);
+  }, [isAuxWindow, setSessions]);
 
   const purgeStreamSidecarsForSession = useCallback((sessionId: string, claudeSessionId?: string | null) => {
     turnCompleteWaiterRef.current.clear(sessionId);
@@ -1263,11 +1285,13 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
     const onVisibility = () => {
       if (typeof document !== "undefined" && document.hidden) {
         flushBlockingDesktopIfHidden();
-        runWhenIdle(() => {
-          purgeSessionsMemoryWhenHidden();
-        }, { timeoutMs: 600 });
       }
     };
+    const unsubscribeReclaim = subscribeWindowMemoryReclaim((level) => {
+      runWhenIdle(() => {
+        purgeSessionsMemoryWhenHidden(level);
+      }, { timeoutMs: level === "hidden" ? 600 : 1200 });
+    });
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", onVisibility);
     }
@@ -1303,6 +1327,7 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
         document.removeEventListener("visibilitychange", onVisibility);
       }
       unlistenHub?.();
+      unsubscribeReclaim();
       safeUnlisten(unlistenFocus);
     };
   }, [flushBlockingDesktopIfHidden, purgeSessionsMemoryWhenHidden]);
@@ -2223,9 +2248,9 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
       target.id,
       ...recentActiveSessionIdsRef.current,
     ].filter((id, index, ids): id is string => Boolean(id) && ids.indexOf(id) === index)
-      .slice(0, IN_MEMORY_RECENT_SESSION_KEEP);
+      .slice(0, windowRecentKeep);
     requestDiskTranscriptHydration(target.id);
-  }), [requestDiskTranscriptHydration]);
+  }), [requestDiskTranscriptHydration, windowRecentKeep]);
 
   const loadMoreTranscriptFromDisk = useCallback(
     async (sessionKey: string) => {
@@ -4367,11 +4392,11 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
     const prevRecent = recentActiveSessionIdsRef.current.filter((id) => id !== sessionId);
     recentActiveSessionIdsRef.current = [sessionId, ...prevRecent].slice(
       0,
-      IN_MEMORY_RECENT_SESSION_KEEP,
+      windowRecentKeep,
     );
     setActiveSessionId(sessionId);
     requestDiskTranscriptHydration(sessionId);
-  }, [requestDiskTranscriptHydration]);
+  }, [requestDiskTranscriptHydration, windowRecentKeep]);
 
   const stopSessionConversationTask = useCallback((item: SessionConversationTaskItem): boolean => {
     if (item.status !== "running" || !item.cancellable) return false;

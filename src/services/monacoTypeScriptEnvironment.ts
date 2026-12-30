@@ -8,6 +8,7 @@ import {
   mapTsconfigCompilerOptionsToMonaco,
   registerRepositoryTypeScriptLibs,
 } from "./monacoRepositoryTypeScriptConfig";
+import { isCurrentPrimaryMainWorkspaceWindowSync } from "./mainWindow";
 import { shouldSkipMonacoTypeScriptModelSync } from "../utils/monacoLargeFile";
 import { applyReactCoreTypeLibs, filterAsyncTypePackages } from "./monacoReactTypeLibs";
 import { createBoundedStringCache } from "../utils/boundedStringCache";
@@ -123,8 +124,8 @@ const MAX_DEPENDENCY_IMPORTS_PER_FILE = 32;
 const DEPENDENCY_RESOLVE_CONCURRENCY = 4;
 const MAX_AMBIENT_MODULE_COUNT = 512;
 const MAX_REPOSITORY_SYNC_SIGNATURES = 32;
-const DEPENDENCY_CACHE_MAX_ENTRIES = 512;
-const DEPENDENCY_CACHE_MAX_CHARS = 16 * 1024 * 1024;
+const DEPENDENCY_CACHE_MAX_ENTRIES = isCurrentPrimaryMainWorkspaceWindowSync() ? 192 : 96;
+const DEPENDENCY_CACHE_MAX_CHARS = (isCurrentPrimaryMainWorkspaceWindowSync() ? 4 : 2) * 1024 * 1024;
 const DEPENDENCY_CACHE_MAX_ENTRY_CHARS = 512 * 1024;
 
 /**
@@ -147,7 +148,17 @@ export const WISE_MONACO_TS_IGNORED_DIAGNOSTIC_CODES = [
   2792, // Cannot find module '{0}'. Did you mean to set 'moduleResolution'?
   7016, // Could not find a declaration file for module '{0}'
 ];
+type WeakRefLike<T extends object> = { deref(): T | undefined };
+type WeakRefCtor = new <T extends object>(value: T) => WeakRefLike<T>;
+
+function getWeakRefCtor(): WeakRefCtor | null {
+  const ctor = (globalThis as { WeakRef?: WeakRefCtor }).WeakRef;
+  return typeof ctor === "function" ? ctor : null;
+}
+
 const CONFIGURED_MONACO_INSTANCES = new WeakSet<MonacoApi>();
+const TRACKED_MONACO_REFS = new Set<WeakRefLike<MonacoApi>>();
+const EMPTY_URI_SET: ReadonlySet<string> = new Set();
 const REGISTERED_AMBIENT_MODULES = new WeakMap<MonacoApi, Set<string>>();
 const REGISTERED_REPOSITORY_EXTRA_LIBS = new WeakMap<
   MonacoApi,
@@ -166,7 +177,7 @@ const LAST_SYNC_SIGNATURE_BY_REPOSITORY = new WeakMap<MonacoApi, Map<string, str
  * 否则 model 与 TS worker 中的镜像文件只增不减。
  */
 const OWNED_DEPENDENCY_MODEL_URIS = new WeakMap<MonacoApi, Map<string, true>>();
-export const MAX_RETAINED_DEPENDENCY_MODELS = MAX_DEPENDENCY_MODEL_COUNT * 3;
+export const MAX_RETAINED_DEPENDENCY_MODELS = MAX_DEPENDENCY_MODEL_COUNT;
 const APPLIED_REPOSITORY_TS_ENVIRONMENT = new WeakMap<MonacoApi, string>();
 const PENDING_REPOSITORY_TS_ENVIRONMENT = new WeakMap<
   MonacoApi,
@@ -212,6 +223,21 @@ export function parseRepositoryRelativePathFromMonacoUri(
 }
 
 export function configureWiseMonacoTypeScript(monaco: MonacoApi): void {
+  const WeakRefImpl = getWeakRefCtor();
+  if (WeakRefImpl) {
+    let tracked = false;
+    for (const ref of TRACKED_MONACO_REFS) {
+      const target = ref.deref();
+      if (!target) {
+        TRACKED_MONACO_REFS.delete(ref);
+      } else if (target === monaco) {
+        tracked = true;
+      }
+    }
+    if (!tracked) {
+      TRACKED_MONACO_REFS.add(new WeakRefImpl(monaco));
+    }
+  }
   if (CONFIGURED_MONACO_INSTANCES.has(monaco)) return;
   CONFIGURED_MONACO_INSTANCES.add(monaco);
 
@@ -550,6 +576,22 @@ export function evictStaleDependencyModels(
   if (disposed > 0) {
     // 已同步签名对应的 model 可能刚被释放，下次打开同一组文件需要重新建立。
     LAST_SYNC_SIGNATURE_BY_REPOSITORY.get(monaco)?.clear();
+  }
+  return disposed;
+}
+
+/** 窗口进入后台/隐藏时释放依赖内容缓存；aggressive=true 时同时淘汰未挂载编辑器的依赖 model。 */
+export function reclaimMonacoTypeScriptMemory(aggressive = false): number {
+  DEPENDENCY_FILE_CONTENT_CACHE.clear();
+  if (!aggressive || !getWeakRefCtor()) return 0;
+  let disposed = 0;
+  for (const ref of [...TRACKED_MONACO_REFS]) {
+    const monaco = ref.deref();
+    if (!monaco) {
+      TRACKED_MONACO_REFS.delete(ref);
+      continue;
+    }
+    disposed += evictStaleDependencyModels(monaco, EMPTY_URI_SET, 0);
   }
   return disposed;
 }

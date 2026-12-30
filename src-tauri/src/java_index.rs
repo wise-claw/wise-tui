@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use walkdir::WalkDir;
 
 const INDEX_TTL: Duration = Duration::from_secs(30);
-const MAX_CACHED_REPOS: usize = 6;
+const MAX_CACHED_REPOS: usize = 3;
 const MAX_SCAN_FILES: usize = 120_000;
 const MAX_SOURCE_FILE_BYTES: u64 = 1024 * 1024;
 const MAX_XML_FILE_BYTES: u64 = 512 * 1024;
@@ -1113,6 +1113,7 @@ fn get_or_build_index(root: &str, force_rebuild: bool) -> Result<Arc<JavaWorkspa
     let root_path = PathBuf::from(root);
     let built = Arc::new(build_workspace_index(&root_path)?);
     let mut guard = index_cache().lock().unwrap_or_else(|e| e.into_inner());
+    guard.retain(|_, idx| idx.built_at.elapsed() < INDEX_TTL);
     if guard.len() >= MAX_CACHED_REPOS && !guard.contains_key(&key) {
         if let Some(oldest_key) = guard
             .iter()

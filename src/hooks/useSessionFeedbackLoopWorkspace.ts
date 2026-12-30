@@ -119,10 +119,12 @@ export function useSessionFeedbackLoopWorkspace(
 
   useEffect(() => {
     if (!linkDataActive) return;
+    const releaseRecords = proxyStore.retainRecords();
     const releaseStdoutIngest = proxyStore.retainStdoutIngest();
     void proxyStore.refresh(repositoryPath || undefined);
     return () => {
       releaseStdoutIngest();
+      releaseRecords();
     };
   }, [linkDataActive, repositoryPath, proxyStore]);
 

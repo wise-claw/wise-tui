@@ -316,10 +316,12 @@ export function SessionDataLinkDrawer({
 
   useEffect(() => {
     if (!open) return;
+    const releaseRecords = proxyStore.retainRecords();
     const releaseStdoutIngest = proxyStore.retainStdoutIngest();
     void proxyStore.refresh(repositoryPath || undefined);
     return () => {
       releaseStdoutIngest();
+      releaseRecords();
     };
   }, [open, repositoryPath, proxyStore]);
 

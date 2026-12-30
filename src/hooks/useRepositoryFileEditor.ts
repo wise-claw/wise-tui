@@ -55,6 +55,8 @@ import {
 } from "../utils/monacoLargeFile";
 import { safeUnlisten } from "../utils/safeTauriUnlisten";
 import { startAdaptiveInterval } from "../utils/adaptivePoll";
+import { isCurrentPrimaryMainWorkspaceWindowSync } from "../services/mainWindow";
+import { subscribeWindowMemoryReclaim } from "../services/windowMemoryReclaimer";
 import { setRepositoryEditorDirtyPaths } from "../stores/repositoryEditorDirtyPathsStore";
 import { requestPaneCenterView } from "../stores/paneCenterViewControlStore";
 import { refreshGitRepositoryUi } from "../services/gitRepositoryUiRefresh";
@@ -289,6 +291,69 @@ export function shouldReleaseInactiveLargeTabContent(args: {
 
 /** @deprecated 使用 shouldReleaseInactiveLargeTabContent */
 export const shouldReleaseInactiveHugeTabContent = shouldReleaseInactiveLargeTabContent;
+
+/**
+ * 收集可释放正文的非活跃、干净纯文本标签页路径：
+ * - 大文件标签（`isMonacoLargeFileContent`）总是立即列入释放；
+ * - 其余干净非活跃纯文本标签仅保留最近 `maxWarmInactive` 个，超出部分释放正文并标记 `contentReleased: true`。
+ */
+export function collectReleasableInactiveTextTabPaths(args: {
+  tabs: readonly FileEditorTab[];
+  activePath: string | null;
+  maxWarmInactive: number;
+  recentOrder?: readonly string[];
+  getPendingContent: (relativePath: string) => string | undefined;
+}): string[] {
+  const { tabs, activePath, maxWarmInactive, recentOrder, getPendingContent } = args;
+  const keepCount = Math.max(0, Math.floor(maxWarmInactive));
+  const releaseSet = new Set<string>();
+  const cleanCandidates: string[] = [];
+
+  for (const tab of tabs) {
+    if (tab.relativePath === activePath) continue;
+    if (tab.contentReleased || tab.loading) continue;
+    if (tab.diffOriginal !== undefined) continue;
+    if (tab.imagePreview || tab.documentPreview || tab.webPreview || tab.branchCompare) {
+      continue;
+    }
+    const pending = getPendingContent(tab.relativePath);
+    if (isFileEditorTabDirty(tab, pending)) continue;
+    if (!tab.content && !tab.originalContent) continue;
+
+    if (isMonacoLargeFileContent(tab.content)) {
+      releaseSet.add(tab.relativePath);
+      continue;
+    }
+    cleanCandidates.push(tab.relativePath);
+  }
+
+  if (cleanCandidates.length > keepCount) {
+    if (recentOrder && recentOrder.length > 0) {
+      const rankByPath = new Map<string, number>();
+      for (let i = 0; i < recentOrder.length; i += 1) {
+        rankByPath.set(recentOrder[i]!, i);
+      }
+      // 索引越小越新；未记录的按数组末尾优先保留的保守策略排在其后。
+      const ordered = [...cleanCandidates].sort((a, b) => {
+        const ra = rankByPath.get(a);
+        const rb = rankByPath.get(b);
+        if (ra !== undefined && rb !== undefined) return ra - rb;
+        if (ra !== undefined) return -1;
+        if (rb !== undefined) return 1;
+        return cleanCandidates.indexOf(b) - cleanCandidates.indexOf(a);
+      });
+      for (const path of ordered.slice(keepCount)) {
+        releaseSet.add(path);
+      }
+    } else {
+      for (const path of cleanCandidates.slice(0, cleanCandidates.length - keepCount)) {
+        releaseSet.add(path);
+      }
+    }
+  }
+
+  return [...releaseSet];
+}
 
 interface UseRepositoryFileEditorOptions {
   repositoryPath: string | null | undefined;
@@ -658,6 +723,7 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
 
   const [dirtyOwner] = useState(() => Symbol("pane editor"));
   const dirtyRootsRef = useRef(new Set<string>());
+  const recentTabPathsRef = useRef<string[]>([]);
   useEffect(() => {
     const groups = new Map<string, Set<string>>();
     for (const tab of fileEditorTabs) {
@@ -2490,46 +2556,44 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
   );
 
   /**
-   * 非活跃、干净的 large+ tab：延迟释放正文，仅保留 diskStat / 元数据。
-   * 再次激活时由 setFileEditorActivePath / loadEditorFile 重读。
+   * 非活跃、干净的文本 tab：大文件总是释放；普通文本仅保留最近少量热标签，
+   * 其余释放正文仅保留元数据。再次激活时由 setFileEditorActivePath / loadEditorFile 重读。
    */
-  useEffect(() => {
-    const activePath = fileEditorActivePath;
-    const timer = window.setTimeout(() => {
+  const releaseInactiveCleanTabs = useCallback(
+    (maxWarmInactive: number) => {
+      const activePath = fileEditorActivePathRef.current.get(paneIndex) ?? null;
       const tabs = fileEditorTabsRef.current.get(paneIndex) ?? [];
-      const toRelease: string[] = [];
-      for (const tab of tabs) {
-        const pending = pendingTabContentRef.current.get(
-          pendingKey(paneIndex, tab.relativePath),
-        );
-        if (
-          shouldReleaseInactiveLargeTabContent({
-            tab,
-            isActive: tab.relativePath === activePath,
-            pending,
-          })
-        ) {
-          toRelease.push(tab.relativePath);
-        }
-      }
+      const toRelease = collectReleasableInactiveTextTabPaths({
+        tabs,
+        activePath,
+        maxWarmInactive,
+        recentOrder: recentTabPathsRef.current,
+        getPendingContent: (relativePath) =>
+          pendingTabContentRef.current.get(pendingKey(paneIndex, relativePath)),
+      });
       if (toRelease.length === 0) return;
+      const releaseSet = new Set(toRelease);
       for (const relativePath of toRelease) {
         discardTabPendingContent(relativePath);
       }
       updatePaneTabs(paneIndex, (prev) => {
         let changed = false;
         const next = prev.map((tab) => {
-          if (!toRelease.includes(tab.relativePath)) return tab;
+          if (!releaseSet.has(tab.relativePath)) return tab;
           // 再次确认仍符合释放条件（延迟窗口内可能又被激活/弄脏）。
           const pending = pendingTabContentRef.current.get(
             pendingKey(paneIndex, tab.relativePath),
           );
           if (
-            !shouldReleaseInactiveLargeTabContent({
-              tab,
-              isActive: tab.relativePath === (fileEditorActivePathRef.current.get(paneIndex) ?? null),
-              pending,
-            })
+            tab.relativePath === (fileEditorActivePathRef.current.get(paneIndex) ?? null)
+            || tab.contentReleased
+            || tab.loading
+            || tab.diffOriginal !== undefined
+            || tab.imagePreview
+            || tab.documentPreview
+            || tab.webPreview
+            || tab.branchCompare
+            || isFileEditorTabDirty(tab, pending)
           ) {
             return tab;
           }
@@ -2543,9 +2607,30 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
         });
         return changed ? next : prev;
       });
+    },
+    [discardTabPendingContent, paneIndex, updatePaneTabs],
+  );
+
+  useEffect(() => {
+    const activePath = fileEditorActivePath;
+    if (activePath) {
+      recentTabPathsRef.current = [
+        activePath,
+        ...recentTabPathsRef.current.filter((p) => p !== activePath),
+      ].slice(0, 12);
+    }
+    const maxWarmInactive = isCurrentPrimaryMainWorkspaceWindowSync() ? 3 : 1;
+    const timer = window.setTimeout(() => {
+      releaseInactiveCleanTabs(maxWarmInactive);
     }, EDITOR_LARGE_CONTENT_RELEASE_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [discardTabPendingContent, fileEditorActivePath, fileEditorTabs, paneIndex, updatePaneTabs]);
+  }, [fileEditorActivePath, fileEditorTabs, releaseInactiveCleanTabs]);
+
+  useEffect(() => {
+    return subscribeWindowMemoryReclaim((level) => {
+      releaseInactiveCleanTabs(level === "hidden" ? 0 : 1);
+    });
+  }, [releaseInactiveCleanTabs]);
 
   /**
    * per-pane 化后：layout 端持有一份"按 paneIndex 取 setter 闭包"的 map

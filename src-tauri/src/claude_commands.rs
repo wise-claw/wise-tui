@@ -1544,6 +1544,7 @@ fn session_channel_sid_valid(sid: &str) -> bool {
 /// 长驻 streaming 后续轮按 `session_id` 订阅；带 invocation 时仍须发 session 通道（仅抑制全局通道）。
 fn emit_claude_stdout_line(
     app: &tauri::AppHandle,
+    owner_window: Option<&str>,
     sid: &str,
     line: &str,
     connection_mode: ClaudeConnectionMode,
@@ -1552,20 +1553,36 @@ fn emit_claude_stdout_line(
 ) {
     let base = CLAUDE_STREAM_EVENT_OUTPUT;
     if connection_mode == ClaudeConnectionMode::Streaming && session_channel_sid_valid(sid) {
-        crate::main_window::emit_to_main_workspace_windows(app, &session_event(base, sid), line);
+        crate::main_window::emit_to_window_or_main_workspaces(
+            app,
+            owner_window,
+            &session_event(base, sid),
+            line,
+        );
     } else if !suppress_shared_stdout && session_channel_sid_valid(sid) {
-        crate::main_window::emit_to_main_workspace_windows(app, &session_event(base, sid), line);
+        crate::main_window::emit_to_window_or_main_workspaces(
+            app,
+            owner_window,
+            &session_event(base, sid),
+            line,
+        );
     }
     if !suppress_shared_stdout {
-        crate::main_window::emit_to_main_workspace_windows(app, base, line);
+        crate::main_window::emit_to_window_or_main_workspaces(app, owner_window, base, line);
     }
     if let Some(inv) = invocation_key {
-        crate::main_window::emit_to_main_workspace_windows(app, &invocation_event(base, inv), line);
+        crate::main_window::emit_to_window_or_main_workspaces(
+            app,
+            owner_window,
+            &invocation_event(base, inv),
+            line,
+        );
     }
 }
 
 fn emit_claude_complete_payload(
     app: &tauri::AppHandle,
+    owner_window: Option<&str>,
     sid: &str,
     payload: &ClaudeCompletePayload,
     connection_mode: ClaudeConnectionMode,
@@ -1574,16 +1591,27 @@ fn emit_claude_complete_payload(
 ) {
     let base = CLAUDE_STREAM_EVENT_COMPLETE;
     if connection_mode == ClaudeConnectionMode::Streaming && session_channel_sid_valid(sid) {
-        crate::main_window::emit_to_main_workspace_windows(app, &session_event(base, sid), payload);
+        crate::main_window::emit_to_window_or_main_workspaces(
+            app,
+            owner_window,
+            &session_event(base, sid),
+            payload,
+        );
     } else if !suppress_shared_stdout && session_channel_sid_valid(sid) {
-        crate::main_window::emit_to_main_workspace_windows(app, &session_event(base, sid), payload);
+        crate::main_window::emit_to_window_or_main_workspaces(
+            app,
+            owner_window,
+            &session_event(base, sid),
+            payload,
+        );
     }
     if !suppress_shared_stdout {
-        crate::main_window::emit_to_main_workspace_windows(app, base, payload);
+        crate::main_window::emit_to_window_or_main_workspaces(app, owner_window, base, payload);
     }
     if let Some(inv) = invocation_key {
-        crate::main_window::emit_to_main_workspace_windows(
+        crate::main_window::emit_to_window_or_main_workspaces(
             app,
+            owner_window,
             &invocation_event(base, inv),
             payload,
         );
@@ -1592,6 +1620,7 @@ fn emit_claude_complete_payload(
 
 fn emit_streaming_turn_complete_events(
     app: &tauri::AppHandle,
+    owner_window: Option<&str>,
     registry: &ClaudeSessionRegistry,
     sid: &str,
     success: bool,
@@ -1611,6 +1640,7 @@ fn emit_streaming_turn_complete_events(
     };
     emit_claude_complete_payload(
         app,
+        owner_window,
         sid,
         &payload,
         ClaudeConnectionMode::Streaming,
@@ -1791,6 +1821,7 @@ async fn kill_active_claude_run_for_session(
 async fn spawn_claude_process(
     cmd: tokio::process::Command,
     app: tauri::AppHandle,
+    owner_window: Option<String>,
     registry: &ClaudeSessionRegistry,
     project_path: String,
     model: String,
@@ -1925,6 +1956,7 @@ async fn spawn_claude_process(
     }
 
     let app_clone = app.clone();
+    let owner_window_stdout = owner_window.clone();
     let registry_clone = registry.clone();
     let wait_child_mutex_clone = wait_child_mutex.clone();
     let stdin_map_mtx_clone = stdin_map_mtx.clone();
@@ -2046,6 +2078,7 @@ async fn spawn_claude_process(
 
             emit_claude_stdout_line(
                 &app_clone,
+                owner_window_stdout.as_deref(),
                 sid,
                 &line,
                 connection_mode_stdout,
@@ -2069,6 +2102,7 @@ async fn spawn_claude_process(
                         let turn_verdict = extract_structured_verdict_candidate(&json);
                         if emit_streaming_turn_complete_events(
                             &app_clone,
+                            owner_window_stdout.as_deref(),
                             &registry_clone,
                             sid_for_turn,
                             turn_ok,
@@ -2134,6 +2168,7 @@ async fn spawn_claude_process(
                         let sid = real_session_id.as_deref().unwrap_or("unknown");
                         emit_claude_stdout_line(
                             &app_clone,
+                            owner_window_stdout.as_deref(),
                             sid,
                             &line,
                             connection_mode_stdout,
@@ -2143,6 +2178,7 @@ async fn spawn_claude_process(
                         if let Some((turn_ok, turn_verdict)) = pending_turn_complete {
                             let _ = emit_streaming_turn_complete_events(
                                 &app_clone,
+                                owner_window_stdout.as_deref(),
                                 &registry_clone,
                                 sid,
                                 turn_ok,
@@ -2271,6 +2307,7 @@ async fn spawn_claude_process(
 
         emit_claude_complete_payload(
             &app_clone,
+            owner_window_stdout.as_deref(),
             sid,
             &complete_payload,
             connection_mode_stdout,
@@ -2361,6 +2398,7 @@ async fn spawn_claude_process(
 #[tauri::command]
 pub(crate) async fn execute_claude_code(
     app: tauri::AppHandle,
+    window: tauri::Window,
     project_path: String,
     prompt: String,
     model: Option<String>,
@@ -2398,9 +2436,11 @@ pub(crate) async fn execute_claude_code(
         .to_string();
 
     let mode = ClaudeConnectionMode::from_option_str(connection_mode.as_deref());
+    let owner_window = Some(window.label().to_string());
     spawn_claude_process(
         cmd,
         app_clone,
+        owner_window,
         &registry,
         project_path,
         model_label,
@@ -2417,6 +2457,7 @@ pub(crate) async fn execute_claude_code(
 #[tauri::command]
 pub(crate) async fn resume_claude_code(
     app: tauri::AppHandle,
+    window: tauri::Window,
     project_path: String,
     session_id: String,
     prompt: String,
@@ -2489,9 +2530,11 @@ pub(crate) async fn resume_claude_code(
         .to_string();
 
     let mode = ClaudeConnectionMode::from_option_str(connection_mode.as_deref());
+    let owner_window = Some(window.label().to_string());
     spawn_claude_process(
         cmd,
         app_clone,
+        owner_window,
         &registry,
         project_path,
         model_label,
@@ -2793,6 +2836,7 @@ async fn write_streaming_input_payload(
 #[tauri::command]
 pub(crate) async fn spawn_streaming_session(
     app: tauri::AppHandle,
+    window: tauri::Window,
     project_path: String,
     initial_prompt: String,
     model: Option<String>,
@@ -2832,9 +2876,11 @@ pub(crate) async fn spawn_streaming_session(
     let registry = app.state::<ClaudeSessionRegistry>();
     let app_clone = app.clone();
 
+    let owner_window = Some(window.label().to_string());
     spawn_claude_process(
         cmd,
         app_clone,
+        owner_window,
         &registry,
         project_path,
         model_label,

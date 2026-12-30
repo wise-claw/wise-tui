@@ -1,6 +1,7 @@
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { ClaudeMessage, ClaudeSession } from "../types";
-import { IN_MEMORY_RECENT_SESSION_KEEP } from "../constants/claudeMessageListWindow";
+import { isCurrentPrimaryMainWorkspaceWindowSync } from "../services/mainWindow";
+import { subscribeWindowMemoryReclaim } from "../services/windowMemoryReclaimer";
 import {
   buildChatMessageListRowsWithFolded,
   shouldShowListEndThinkingHint,
@@ -24,7 +25,21 @@ type RowsCache = {
 /** 构建消息列表行；流式时尽量 patch 尾部，减少主线程与 DOM 重渲染。 */
 export function useChatMessageListRows(session: ClaudeSession): ChatMessageListRow[] {
   const cacheRef = useRef(new Map<string, RowsCache>());
+  const activeSessionIdRef = useRef(session.id);
+  activeSessionIdRef.current = session.id;
   const showThinkingMessages = useShowThinkingMessages();
+  const maxCacheEntries = isCurrentPrimaryMainWorkspaceWindowSync() ? 6 : 3;
+
+  useEffect(() => {
+    return subscribeWindowMemoryReclaim(() => {
+      const keepId = activeSessionIdRef.current;
+      for (const id of [...cacheRef.current.keys()]) {
+        if (id !== keepId) {
+          cacheRef.current.delete(id);
+        }
+      }
+    });
+  }, []);
 
   return useMemo(() => {
     const showListEndThinkingHint = shouldShowListEndThinkingHint(
@@ -42,7 +57,7 @@ export function useChatMessageListRows(session: ClaudeSession): ChatMessageListR
     const remember = (entry: RowsCache) => {
       cacheRef.current.delete(session.id);
       cacheRef.current.set(session.id, entry);
-      while (cacheRef.current.size > IN_MEMORY_RECENT_SESSION_KEEP) {
+      while (cacheRef.current.size > maxCacheEntries) {
         const oldest = cacheRef.current.keys().next().value;
         if (oldest === undefined) break;
         cacheRef.current.delete(oldest);
