@@ -1,4 +1,4 @@
-import { memo, type ReactNode, type RefObject, useCallback } from "react";
+import { memo, type ReactNode, type RefObject, useCallback, useMemo, useRef } from "react";
 import type {
   ClaudeHostProcess,
   ClaudeSession,
@@ -14,6 +14,9 @@ import type { ProjectItem } from "../../types";
 import type { ReconcileProjectMode } from "../../constants/reconcileProjectMode";
 import type { WorkspaceFocus } from "../../utils/workspaceMode";
 import { resolveScheduledTasksRepository } from "../../utils/workspaceSelectionState";
+import { collectFlatWorkspaceRepositories } from "../../utils/repositoryWorkspaceTree";
+import { collectRunningSessionRepositoryIds } from "../../utils/sidebarRunningSessionRepositories";
+import { getClaudeSessionsSnapshot } from "../../stores/claudeSessionsLiveStore";
 import { ProjectRepositoryList } from "./ProjectRepositoryList";
 import { useProjectRepositorySidebarState } from "./useProjectRepositorySidebarState";
 import { useSidebarScheduledTasksMap } from "./useSidebarScheduledTasksMap";
@@ -148,6 +151,69 @@ function LeftSidebarWorkspaceListSlotInner(props: LeftSidebarWorkspaceListSlotPr
     registryRunningClaudeSessionIds: props.registryRunningClaudeSessionIds,
   });
 
+  const flatRepositories = useMemo(
+    () =>
+      collectFlatWorkspaceRepositories(
+        props.repositories,
+        props.floatingRepositories,
+        props.workspaceRepositoryOrder,
+      ),
+    [props.repositories, props.floatingRepositories, props.workspaceRepositoryOrder],
+  );
+  const runningSessionRepositoryIds = useMemo(
+    () =>
+      collectRunningSessionRepositoryIds({
+        repositories: flatRepositories,
+        sessions: props.sessionsRef.current,
+        runningMainSessionByRepositoryId: runningByRepositoryId,
+        claudeProcesses: props.claudeProcesses,
+        registryRunningClaudeSessionIds: props.registryRunningClaudeSessionIds,
+      }),
+    [
+      flatRepositories,
+      props.sessionsRef,
+      props.sessionsStructureKey,
+      runningByRepositoryId,
+      props.claudeProcesses,
+      props.claudeProcessFingerprint,
+      props.registryRunningClaudeSessionIds,
+      props.claudeRegistryRunningFingerprint,
+    ],
+  );
+
+  const flatRepositoriesRef = useRef(flatRepositories);
+  flatRepositoriesRef.current = flatRepositories;
+  const runningByRepositoryIdRef = useRef(runningByRepositoryId);
+  runningByRepositoryIdRef.current = runningByRepositoryId;
+  const claudeProcessesRef = useRef(props.claudeProcesses);
+  claudeProcessesRef.current = props.claudeProcesses;
+  const registryRunningIdsRef = useRef(props.registryRunningClaudeSessionIds);
+  registryRunningIdsRef.current = props.registryRunningClaudeSessionIds;
+  const workspaceSessionsRef = useRef(props.workspaceSessions);
+  workspaceSessionsRef.current = props.workspaceSessions;
+
+  const resolveLiveRunningState = useCallback(() => {
+    const live = getClaudeSessionsSnapshot();
+    const sessions = live.length
+      ? live
+      : props.sessionsRef.current.length
+        ? props.sessionsRef.current
+        : workspaceSessionsRef.current ?? [];
+    const runningRepositoryIds = collectRunningSessionRepositoryIds({
+      repositories: flatRepositoriesRef.current,
+      sessions,
+      runningMainSessionByRepositoryId: runningByRepositoryIdRef.current,
+      claudeProcesses: claudeProcessesRef.current,
+      registryRunningClaudeSessionIds: registryRunningIdsRef.current,
+    });
+    return {
+      sessions,
+      runningRepositoryIds,
+      claudeProcesses: claudeProcessesRef.current,
+      registryRunningClaudeSessionIds: registryRunningIdsRef.current,
+    };
+  }, [props.sessionsRef]);
+
   const openScheduledTasksForProject = useCallback(
     (project: ProjectItem) => {
       if (props.onOpenScheduledTasksForProject) {
@@ -258,6 +324,9 @@ function LeftSidebarWorkspaceListSlotInner(props: LeftSidebarWorkspaceListSlotPr
           onOpenExecutableTasksForRepository={props.onOpenExecutableTasksForRepository}
           runningMainSessionByProjectId={runningByProjectId}
           runningMainSessionByRepositoryId={runningByRepositoryId}
+          runningSessionRepositoryIds={runningSessionRepositoryIds}
+          onExpandOnlyRepositories={projectRepositoryState.expandOnlyRepositories}
+          resolveLiveRunningState={resolveLiveRunningState}
           onStopProjectMainSession={props.onStopProjectMainSession}
           onStopRepositoryMainSession={props.onStopRepositoryMainSession}
           sectionCollapsed={props.sectionCollapsed}

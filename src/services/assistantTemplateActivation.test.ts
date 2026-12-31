@@ -289,10 +289,7 @@ describe("activateAssistantTemplate", () => {
     expect(openBackgroundScriptMock).not.toHaveBeenCalled();
     expect(ensureTerminalOutputAndExitReadyMock).not.toHaveBeenCalled();
     expect(runShellCommandMock).not.toHaveBeenCalled();
-    const success = calls.find((c) => c.type === "success");
-    expect(success?.text).toContain("已在终端中启动");
-    expect(success?.text).toContain("测试");
-    expect(calls.some((c) => c.type === "error" || c.type === "warning")).toBe(false);
+    expect(calls).toEqual([]);
   });
 
   test("multiline inline script is wrapped into a single zsh -c command for terminal injection", async () => {

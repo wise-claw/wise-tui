@@ -12,6 +12,7 @@ import { useRepositoryRunCommandRowPinnedMap } from "../../hooks/useRepositoryRu
 import { setWorkspacePointerActive } from "../../stores/chromePanelHoverStore";
 import type { ReconcileProjectMode } from "../../constants/reconcileProjectMode";
 import type {
+  ClaudeHostProcess,
   ClaudeSession,
   EmployeeMonitorItem,
   Repository,
@@ -31,8 +32,15 @@ import { useSidebarSessionPreferences } from "../../stores/sidebarSessionPrefere
 import { repositoryFolderBasename } from "../../utils/repositoryType";
 import {
   PlusIcon,
+  RunningSessionsFocusIcon,
   VisibilityConfigIcon,
 } from "./SidebarIcons";
+import { WISE_WORKSPACE_EXPAND_RUNNING_REPOSITORIES_REQUESTED } from "../../constants/workspaceSidebarUiEvents";
+import { getClaudeSessionsSnapshot } from "../../stores/claudeSessionsLiveStore";
+import {
+  collectRunningMultiRepoWorkspaceIds,
+  collectRunningSessionRepositoryIds,
+} from "../../utils/sidebarRunningSessionRepositories";
 import {
   FloatingRepositoryRow,
   buildFlatWorkspaceReorderUi,
@@ -137,6 +145,14 @@ export interface ProjectRepositoryListProps {
   onOpenExecutableTasksForRepository?: (repository: Repository) => void;
   runningMainSessionByProjectId?: Record<string, boolean>;
   runningMainSessionByRepositoryId?: Record<number, boolean>;
+  runningSessionRepositoryIds?: ReadonlySet<number>;
+  onExpandOnlyRepositories?: (repositoryIds: Iterable<number>) => void;
+  resolveLiveRunningState?: () => {
+    sessions: readonly ClaudeSession[];
+    runningRepositoryIds: Set<number>;
+    claudeProcesses?: ReadonlyArray<Pick<ClaudeHostProcess, "sessionId" | "pid" | "projectPath">>;
+    registryRunningClaudeSessionIds?: ReadonlySet<string>;
+  };
 
   onStopProjectMainSession?: (projectId: string) => void;
   onStopRepositoryMainSession?: (repository: Repository) => void;
@@ -216,6 +232,9 @@ function ProjectRepositoryListInner({
   onOpenRepositoryRequirements,
   onOpenExecutableTasksForRepository,
   runningMainSessionByRepositoryId = {},
+  runningSessionRepositoryIds,
+  onExpandOnlyRepositories,
+  resolveLiveRunningState,
   onStopRepositoryMainSession,
   sectionCollapsed = false,
   onSectionCollapsedChange,
@@ -288,7 +307,7 @@ function ProjectRepositoryListInner({
   );
 
   const { globalAgentId } = useGroupNavigation();
-  const { activeWorkspaceId: activeMultiRepoWorkspaceId } = useMultiRepoWorkspaceStore();
+  const { workspaces: multiRepoWorkspaces, activeWorkspaceId: activeMultiRepoWorkspaceId } = useMultiRepoWorkspaceStore();
 
   const onWorkspaceListPointerEnter = useCallback(() => {
     setWorkspacePointerActive(true);
@@ -331,7 +350,135 @@ function ProjectRepositoryListInner({
 
   const [filterOpen, setFilterOpen] = useState(false);
   const [filterQuery, setFilterQuery] = useState("");
+  const [multiRepoExpandSyncRequest, setMultiRepoExpandSyncRequest] = useState<{
+    nonce: number;
+    workspaceIds: ReadonlySet<string>;
+  } | null>(null);
   const sessionPreferences = useSidebarSessionPreferences();
+  const visibleRunningRepositoryIds = useMemo(() => {
+    const source =
+      runningSessionRepositoryIds ??
+      collectRunningSessionRepositoryIds({
+        repositories: visibleRepositories,
+        sessions: workspaceSessions,
+        runningMainSessionByRepositoryId,
+      });
+    const out = new Set<number>();
+    for (const repo of visibleRepositories) {
+      if (source.has(repo.id)) out.add(repo.id);
+    }
+    return out;
+  }, [runningSessionRepositoryIds, visibleRepositories, workspaceSessions, runningMainSessionByRepositoryId]);
+  const runningMultiRepoWorkspaceIds = useMemo(
+    () =>
+      collectRunningMultiRepoWorkspaceIds({
+        workspaces: multiRepoWorkspaces,
+        sessions: workspaceSessions,
+      }),
+    [multiRepoWorkspaces, workspaceSessions],
+  );
+  const runningTotalCount = visibleRunningRepositoryIds.size + runningMultiRepoWorkspaceIds.size;
+  const isRunningOnlyExpanded =
+    !sectionCollapsed &&
+    runningTotalCount > 0 &&
+    expandedRepositoryIds != null &&
+    expandedRepositoryIds.size === visibleRunningRepositoryIds.size &&
+    [...visibleRunningRepositoryIds].every((id) => expandedRepositoryIds.has(id));
+  const expandRunningTitle =
+    runningTotalCount > 0
+      ? `展开运行中会话所在仓库并收起其他（${runningTotalCount} 个运行中 · ⌥A / Alt+A）`
+      : "展开运行中会话所在仓库并收起其他（⌥A / Alt+A）";
+
+  const handleExpandRunningRepositories = useCallback(() => {
+    const liveState = resolveLiveRunningState?.();
+    const latestSessions =
+      liveState?.sessions ??
+      (() => {
+        const snapshot = getClaudeSessionsSnapshot();
+        return snapshot.length ? snapshot : workspaceSessions;
+      })();
+    const allRunningRepoIds =
+      liveState?.runningRepositoryIds ??
+      collectRunningSessionRepositoryIds({
+        repositories: flatRepositories,
+        sessions: latestSessions,
+        runningMainSessionByRepositoryId,
+      });
+    const targetRepoIds = visibleRepositories
+      .filter((repo) => allRunningRepoIds.has(repo.id))
+      .map((repo) => repo.id);
+    const targetMultiRepoIds = collectRunningMultiRepoWorkspaceIds({
+      workspaces: multiRepoWorkspaces,
+      sessions: latestSessions,
+      claudeProcesses: liveState?.claudeProcesses,
+      registryRunningClaudeSessionIds: liveState?.registryRunningClaudeSessionIds,
+    });
+    const hadExpanded = (expandedRepositoryIds?.size ?? 0) > 0;
+
+    if (sectionCollapsed) setSectionCollapsed?.(false);
+    if (filterOpen) {
+      setFilterOpen(false);
+      setFilterQuery("");
+    }
+    onExpandOnlyRepositories?.(targetRepoIds);
+    setMultiRepoExpandSyncRequest((prev) => ({
+      nonce: (prev?.nonce ?? 0) + 1,
+      workspaceIds: targetMultiRepoIds,
+    }));
+
+    if (targetMultiRepoIds.size > 0 || targetRepoIds.length > 0) {
+      const firstMultiRepoId = [...targetMultiRepoIds][0];
+      const firstRepoId = targetRepoIds[0];
+      requestAnimationFrame(() => {
+        const container = repositoryListScrollRef.current;
+        if (!container) return;
+        const targetEl = firstMultiRepoId
+          ? container.querySelector<HTMLElement>(
+              `[data-multi-repo-workspace-id="${firstMultiRepoId.replace(/"/g, '\\"')}"]`,
+            )
+          : firstRepoId != null
+            ? container.querySelector<HTMLElement>(
+                `.app-repository-row[data-repository-id="${firstRepoId}"]`,
+              )
+            : null;
+        targetEl?.scrollIntoView({ block: "nearest" });
+      });
+      return;
+    }
+
+    if (allRunningRepoIds.size > 0) {
+      message.info("正在运行的会话所在仓库当前已隐藏");
+    } else if (hadExpanded) {
+      message.info("当前没有正在运行的会话，已收起全部仓库");
+    } else {
+      message.info("当前没有正在运行的会话");
+    }
+  }, [
+    resolveLiveRunningState,
+    workspaceSessions,
+    flatRepositories,
+    runningMainSessionByRepositoryId,
+    visibleRepositories,
+    multiRepoWorkspaces,
+    expandedRepositoryIds,
+    sectionCollapsed,
+    setSectionCollapsed,
+    filterOpen,
+    onExpandOnlyRepositories,
+    message,
+  ]);
+
+  const handleExpandRunningRepositoriesRef = useRef(handleExpandRunningRepositories);
+  handleExpandRunningRepositoriesRef.current = handleExpandRunningRepositories;
+
+  useEffect(() => {
+    const onRequest = () => {
+      handleExpandRunningRepositoriesRef.current();
+    };
+    window.addEventListener(WISE_WORKSPACE_EXPAND_RUNNING_REPOSITORIES_REQUESTED, onRequest);
+    return () =>
+      window.removeEventListener(WISE_WORKSPACE_EXPAND_RUNNING_REPOSITORIES_REQUESTED, onRequest);
+  }, []);
   const sidebarFilter = useMemo(
     () =>
       filterWorkspaceSidebarItems({
@@ -369,6 +516,18 @@ function ProjectRepositoryListInner({
           onClick={(e) => { e.stopPropagation(); }}
         >
           <LeftSidebarTodosButton onlyWhenHasIncomplete />
+          <DeferredHoverTooltip title={expandRunningTitle}>
+            <button
+              type="button"
+              title={expandRunningTitle}
+              className={`app-repository-header-btn${isRunningOnlyExpanded ? " app-repository-header-btn--active" : ""}`}
+              aria-label={expandRunningTitle}
+              aria-pressed={isRunningOnlyExpanded}
+              onClick={handleExpandRunningRepositories}
+            >
+              <RunningSessionsFocusIcon hasRunning={runningTotalCount > 0} />
+            </button>
+          </DeferredHoverTooltip>
           <DeferredHoverTooltip title={filterOpen ? "关闭筛选（Esc）" : "筛选仓库或会话"}>
             <button
               type="button"
@@ -456,6 +615,7 @@ function ProjectRepositoryListInner({
           sessions={workspaceSessions}
           activeSessionId={activeSessionId}
           filterQuery={filterOpen ? filterQuery : ""}
+          expandOnlySyncRequest={multiRepoExpandSyncRequest}
           onSelectMultiRepoWorkspace={onSelectMultiRepoWorkspace}
           onNewSessionForMultiRepoWorkspace={onNewSessionForMultiRepoWorkspace}
           onSelectSession={onSelectSession}

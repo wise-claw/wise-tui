@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { App as AntdApp, Input, Modal, Popconfirm } from "antd";
 import {
   CloseOutlined,
@@ -43,6 +43,7 @@ interface Props {
   sessions: readonly ClaudeSession[];
   activeSessionId?: string | null;
   filterQuery?: string;
+  expandOnlySyncRequest?: { nonce: number; workspaceIds: ReadonlySet<string> } | null;
   onSelectMultiRepoWorkspace?: (workspace: MultiRepoWorkspace) => void;
   onNewSessionForMultiRepoWorkspace?: (workspace: MultiRepoWorkspace) => void;
   onSelectSession?: (sessionId: string) => void;
@@ -54,6 +55,7 @@ export function MultiRepoWorkspaceRows({
   sessions,
   activeSessionId = null,
   filterQuery = "",
+  expandOnlySyncRequest = null,
   onSelectMultiRepoWorkspace,
   onNewSessionForMultiRepoWorkspace,
   onSelectSession,
@@ -66,6 +68,21 @@ export function MultiRepoWorkspaceRows({
   const [renamingWorkspace, setRenamingWorkspace] = useState<MultiRepoWorkspace | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!activeWorkspaceId) return;
+    setExpandedIds((prev) => {
+      if (prev.has(activeWorkspaceId)) return prev;
+      const next = new Set(prev);
+      next.add(activeWorkspaceId);
+      return next;
+    });
+  }, [activeWorkspaceId]);
+
+  useEffect(() => {
+    if (!expandOnlySyncRequest) return;
+    setExpandedIds(new Set(expandOnlySyncRequest.workspaceIds));
+  }, [expandOnlySyncRequest]);
 
   const normalizedFilter = filterQuery.trim().toLowerCase();
 
@@ -139,8 +156,7 @@ export function MultiRepoWorkspaceRows({
       {workspaceEntries.map(({ workspace, members, memberPaths }) => {
         const wsSessions = listMultiRepoWorkspaceSessions(sessions, workspace.id);
         const isActive = !globalAgentId && activeWorkspaceId === workspace.id;
-        const isExpanded =
-          Boolean(normalizedFilter) || expandedIds.has(workspace.id) || isActive;
+        const isExpanded = Boolean(normalizedFilter) || expandedIds.has(workspace.id);
         const hasRunningSession = wsSessions.some(
           (session) => session.status === "running" || session.status === "connecting",
         );
@@ -171,7 +187,11 @@ export function MultiRepoWorkspaceRows({
         ];
 
         return (
-          <div key={workspace.id} className="multi-repo-ws-item">
+          <div
+            key={workspace.id}
+            className="multi-repo-ws-item"
+            data-multi-repo-workspace-id={workspace.id}
+          >
             <div
               role="button"
               tabIndex={0}

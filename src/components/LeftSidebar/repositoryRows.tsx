@@ -1147,6 +1147,7 @@ function FloatingRepositoryRowInner({
   return (
     <div
       className={`app-repository-row${dropRowClass}${rowDragEnabled ? " app-repository-row--draggable" : ""}`}
+      data-repository-id={repository.id}
       onDragOver={rowDragEnabled ? repositoryReorder?.onDragOverRow : undefined}
       onDragLeave={rowDragEnabled ? repositoryReorder?.onDragLeaveRow : undefined}
       onDrop={rowDragEnabled ? repositoryReorder?.onDropRow : undefined}

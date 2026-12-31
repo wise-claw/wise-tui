@@ -25,6 +25,7 @@ export type ProjectRepositoryListEqualProps = Pick<
   | "executableTasksByRepoId"
   | "runningMainSessionByProjectId"
   | "runningMainSessionByRepositoryId"
+  | "runningSessionRepositoryIds"
   | "sectionCollapsed"
   | "workspaceSessions"
   | "activeSessionId"
@@ -41,7 +42,7 @@ function expandedProjectsFingerprint(expandedProjects: Set<string>): string {
   return [...expandedProjects].sort().join("\n");
 }
 
-function expandedRepositoryIdsFingerprint(expanded: Set<number> | undefined): string {
+function expandedRepositoryIdsFingerprint(expanded: ReadonlySet<number> | undefined): string {
   if (!expanded || expanded.size === 0) return "";
   return [...expanded].sort((a, b) => a - b).join("\n");
 }
@@ -146,6 +147,12 @@ export function projectRepositoryListPropsEqual(
   if (
     expandedRepositoryIdsFingerprint(prev.expandedRepositoryIds) !==
     expandedRepositoryIdsFingerprint(next.expandedRepositoryIds)
+  ) {
+    return false;
+  }
+  if (
+    expandedRepositoryIdsFingerprint(prev.runningSessionRepositoryIds) !==
+    expandedRepositoryIdsFingerprint(next.runningSessionRepositoryIds)
   ) {
     return false;
   }

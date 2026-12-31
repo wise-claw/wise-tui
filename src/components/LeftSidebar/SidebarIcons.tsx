@@ -31,6 +31,26 @@ export function ExpandIcon({ expanded }: { expanded: boolean }) {
   );
 }
 
+/** 一键展开包含运行中会话的仓库并收起其他仓库。 */
+export function RunningSessionsFocusIcon({ hasRunning = false }: { hasRunning?: boolean }) {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden>
+      <circle
+        cx="4.5"
+        cy="4.5"
+        r="2"
+        fill={hasRunning ? "var(--ant-color-success, #22c55e)" : "currentColor"}
+      />
+      <path
+        d="M8.5 4.5H13.5M4.5 8.5H13.5M4.5 12H10.5"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
 /** 仓库工作区展开控件：收起=合上文件夹，展开=打开文件夹。 */
 export function FolderExpandIcon({ expanded }: { expanded: boolean }) {
   if (expanded) {

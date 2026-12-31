@@ -160,7 +160,6 @@ export async function activateAssistantTemplate(
           toTerminalInjectableScriptCommand(script),
         );
         if (opened.ok) {
-          input.message.success(`已在终端中启动「${displayName}」`);
           recordRunScriptSpawn(flightKey);
           return;
         }

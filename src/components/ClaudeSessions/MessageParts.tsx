@@ -1968,7 +1968,7 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
   showThinking = true,
   /** 会话:消息 稳定前缀；与 part 索引组合成流式揭示的恢复 key。 */
   streamId,
-  /** 本轮助手消息的墙钟计时；有执行过程栏时放在过程栏内，否则作为轻提示附于末尾。 */
+  /** 本轮助手消息的墙钟计时；有执行过程栏时放在过程栏内，否则作为轻提示置于消息头部。 */
   turnTiming,
 }: {
   parts: MessagePart[];
@@ -2153,6 +2153,13 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
 
   return (
     <div className={`app-message-parts${hasProcess && partition.hasFinalAnswer ? " app-message-parts--structured" : ""}`}>
+      {!canCollapseProcess && turnTiming ? (
+        <TurnDurationBadge
+          timing={turnTiming}
+          variant="inline"
+          showLiveIndicator={!toolGroupPending && !subagentPending}
+        />
+      ) : null}
       {hasProcess ? (
         <div
           className={`app-message-process${
@@ -2296,13 +2303,6 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
             renderGroup(group, trailingStartIdx + idx, "default"),
           )
         )
-      ) : null}
-      {!canCollapseProcess && turnTiming ? (
-        <TurnDurationBadge
-          timing={turnTiming}
-          variant="inline"
-          showLiveIndicator={!toolGroupPending && !subagentPending}
-        />
       ) : null}
     </div>
   );

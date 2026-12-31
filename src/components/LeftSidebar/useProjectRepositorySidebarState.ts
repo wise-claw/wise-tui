@@ -83,6 +83,24 @@ export function useProjectRepositorySidebarState({
     });
   }, []);
 
+  /** 仅展开指定仓库集合，并收起其他全部仓库。 */
+  const expandOnlyRepositories = useCallback((repositoryIds: Iterable<number>) => {
+    const next = new Set<number>(repositoryIds);
+    setExpandedRepositoryIds((prev) => {
+      if (prev.size === next.size) {
+        let same = true;
+        for (const id of prev) {
+          if (!next.has(id)) {
+            same = false;
+            break;
+          }
+        }
+        if (same) return prev;
+      }
+      return next;
+    });
+  }, []);
+
   const projectIdsKey = useMemo(() => projects.map((project) => project.id).join(","), [projects]);
   const repositoryIdsKey = useMemo(
     () => repositories.map((repository) => repository.id).join(","),
@@ -179,5 +197,6 @@ export function useProjectRepositorySidebarState({
     setProjectDropTargetId,
     toggleProjectExpand,
     toggleRepositoryExpand,
+    expandOnlyRepositories,
   };
 }

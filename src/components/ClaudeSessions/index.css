@@ -12998,10 +12998,10 @@ button.app-message-part-header:disabled:hover {
 }
 
 .app-message-turn-duration {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 5px;
-  margin-top: 6px;
+  margin: 0 0 6px;
   font-size: 11px;
   line-height: 1.35;
   color: var(--ant-color-text-tertiary);

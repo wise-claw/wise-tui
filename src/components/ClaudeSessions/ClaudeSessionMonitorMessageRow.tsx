@@ -86,8 +86,8 @@ function ClaudeSessionMonitorMessageRowInner({
     if (msg.role === "assistant" && turnTiming) {
       return (
         <>
-          {body}
           <TurnDurationBadge timing={turnTiming} variant="inline" />
+          {body}
         </>
       );
     }

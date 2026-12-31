@@ -216,6 +216,11 @@ import { normalizeSessionRepositoryPath } from "./utils/sessionHistoryScope";
 import { WISE_WORKSPACE_REPOSITORY_SYNC_REQUESTED } from "./constants/workspaceRepositoryEvents";
 import { requestExplorerCollapseToggle } from "./constants/explorerUiEvents";
 import {
+  matchWorkspaceExpandRunningRepositoriesShortcut,
+  requestWorkspaceExpandRunningRepositories,
+} from "./constants/workspaceSidebarUiEvents";
+import { isKeyShortcutCaptureListening } from "./utils/keyShortcutCaptureLock";
+import {
   matchGitPopoverToggleShortcut,
   requestTopbarGitPopoverToggle,
 } from "./constants/gitUiEvents";
@@ -3261,6 +3266,22 @@ export default function App() {
         e.preventDefault();
         if (!e.repeat) {
           toggleLeftSidebarManually();
+        }
+        return;
+      }
+      // ⌥A / Alt+A：一键展开包含正在运行会话的仓库，并收起其他仓库
+      if (matchWorkspaceExpandRunningRepositoriesShortcut(e)) {
+        if (isKeyShortcutCaptureListening()) return;
+        const target = e.target;
+        if (target instanceof Element && target.closest(".screenshot-editor")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) {
+          if (collapsedRef.current) {
+            autoCollapsedBySmallScreenRef.current = false;
+            setCollapsed(false);
+          }
+          requestWorkspaceExpandRunningRepositories();
         }
         return;
       }
