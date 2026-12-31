@@ -1,5 +1,12 @@
-import type { SessionExecutionEngine } from "../constants/sessionExecutionEngine";
-import { normalizeSessionExecutionEngine } from "../constants/sessionExecutionEngine";
+import {
+  normalizeSessionExecutionEngine,
+  SESSION_EXECUTION_ENGINES_OFFERED,
+  type SessionExecutionEngine,
+} from "../constants/sessionExecutionEngine";
+import {
+  isExecutionEngineVisible,
+  readHiddenExecutionEngines,
+} from "../hooks/useExecutionEngineVisibility";
 import { CURSOR_SDK_DEFAULT_MODEL } from "../constants/cursorSdk";
 import { OPENCODE_DEFAULT_MODEL } from "./opencodeModel";
 import { QODER_DEFAULT_MODEL } from "./qoderModel";
@@ -88,14 +95,43 @@ export function resolveEngineSwitchComposerModel(
   return engineDefaultComposerModel(engine);
 }
 
+function pickVisibleNewSessionEngine(
+  candidates: readonly (string | null | undefined)[],
+  hiddenEngines: ReadonlySet<SessionExecutionEngine>,
+  fallbackEngine: SessionExecutionEngine,
+): SessionExecutionEngine {
+  for (const candidate of candidates) {
+    if (!candidate?.trim()) continue;
+    const normalized = normalizeSessionExecutionEngine(candidate);
+    if (isExecutionEngineVisible(normalized, hiddenEngines)) return normalized;
+  }
+  const firstVisible = SESSION_EXECUTION_ENGINES_OFFERED.find((engine) =>
+    isExecutionEngineVisible(engine, hiddenEngines),
+  );
+  return firstVisible ?? normalizeSessionExecutionEngine(fallbackEngine);
+}
+
+/** 新建会话只从显示的执行环境中选择；没有可选的显示环境时用默认执行环境兜底。 */
+export function resolveVisibleNewSessionEngine(
+  preferred: SessionExecutionEngine | string | null | undefined,
+  hiddenEngines: ReadonlySet<SessionExecutionEngine> = new Set(readHiddenExecutionEngines()),
+): SessionExecutionEngine {
+  const defaultEngine = normalizeSessionExecutionEngine(getCachedDefaultExecutionEngine());
+  return pickVisibleNewSessionEngine([preferred, defaultEngine], hiddenEngines, defaultEngine);
+}
+
 /** 新建会话执行环境：当前会话覆盖优先，其次全局「新建会话默认」，再回退仓库默认。 */
 export function resolveNewSessionComposerEngine(
   repoEngine?: string | null,
   inheritEngine?: string | null,
+  hiddenEngines: ReadonlySet<SessionExecutionEngine> = new Set(readHiddenExecutionEngines()),
 ): SessionExecutionEngine {
-  const inherited = inheritEngine?.trim();
-  if (inherited) return normalizeSessionExecutionEngine(inherited);
-  return normalizeSessionExecutionEngine(repoEngine?.trim() || getCachedDefaultExecutionEngine());
+  const defaultEngine = normalizeSessionExecutionEngine(getCachedDefaultExecutionEngine());
+  return pickVisibleNewSessionEngine(
+    [inheritEngine, repoEngine, defaultEngine],
+    hiddenEngines,
+    defaultEngine,
+  );
 }
 
 /** 新建会话推理强度：已保存的环境默认优先，其次继承当前会话，再回退引擎缺省档。 */

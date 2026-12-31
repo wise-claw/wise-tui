@@ -5,7 +5,6 @@ import {
   BranchesOutlined,
   ClockCircleOutlined,
   CompassOutlined,
-  GatewayOutlined,
   MessageOutlined,
   SettingOutlined,
 } from "@ant-design/icons";
@@ -50,7 +49,6 @@ export const ActivityBar = memo(function ActivityBar({
   onSelectAgents,
   onSelectWorkflows,
   onSelectScheduledTasks,
-  onSelectChannels,
   onSelectSettings,
   onOpenCapabilityHub,
 }: ActivityBarProps) {
@@ -64,7 +62,6 @@ export const ActivityBar = memo(function ActivityBar({
   const isScheduledTasks =
     viewMode.kind === "scheduled-tasks" ||
     (viewMode.kind === "cockpit" && viewMode.hubPane === "automation");
-  const isChannels = viewMode.kind === "channels";
   const isAuthor = viewMode.kind === "author";
 
   const botRunningCount = botBadge.runningBgTasks + botBadge.runningTasks;
@@ -82,13 +79,6 @@ export const ActivityBar = memo(function ActivityBar({
   if (pulse.incidentActiveCount > 0) workflowLabelParts.push(`${pulse.incidentActiveCount} 异常闭环`);
   const workflowLabel =
     workflowLabelParts.length > 0 ? `工作流（${workflowLabelParts.join(" · ")}）` : "工作流";
-
-  const channelsLabel =
-    pulse.connectedGatewayCount > 0
-      ? `远程入口（${pulse.connectedGatewayCount} 网关已连接）`
-      : pulse.configuredChannelCount > 0
-        ? `远程入口（${pulse.configuredChannelCount} 通道已就绪）`
-        : "远程入口";
 
   const topItems: ActivityBarItem[] = [
     {
@@ -131,14 +121,6 @@ export const ActivityBar = memo(function ActivityBar({
       active: isScheduledTasks,
       warningDot: automationPause.global,
       onClick: onSelectScheduledTasks,
-    },
-    {
-      key: "channels",
-      label: channelsLabel,
-      icon: <GatewayOutlined />,
-      active: isChannels,
-      activeDot: pulse.connectedGatewayCount > 0,
-      onClick: onSelectChannels,
     },
   ];
 

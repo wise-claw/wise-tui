@@ -24,7 +24,9 @@ import { QODER_DEFAULT_MODEL } from "./qoderModel";
 import {
   resolveEngineSwitchComposerModel,
   resolveNewSessionComposerDefaults,
+  resolveNewSessionComposerEngine,
   resolveNewSessionComposerModel,
+  resolveVisibleNewSessionEngine,
 } from "./newSessionComposerDefaults";
 
 describe("resolveNewSessionComposerModel", () => {
@@ -109,6 +111,52 @@ describe("resolveEngineSwitchComposerModel", () => {
   test("without a previous engine nothing is inherited", () => {
     expect(resolveEngineSwitchComposerModel("claude", "opus")).toBe("sonnet");
     expect(resolveEngineSwitchComposerModel("codex-rpc", "gpt-5.6-luna")).toBe("");
+  });
+});
+
+describe("new session execution environment visibility", () => {
+  beforeEach(() => {
+    getCachedDefaultExecutionEngine.mockReset();
+    getCachedDefaultExecutionEngine.mockImplementation(() => "claude");
+  });
+
+  test("skips hidden inherited and repo engines and uses the default when visible", () => {
+    const hidden = new Set<"cursor" | "claude">(["cursor", "claude"]);
+    expect(resolveNewSessionComposerEngine("cursor", "cursor", new Set(["cursor"]))).toBe("claude");
+    expect(resolveNewSessionComposerEngine("codex-rpc", "cursor", new Set(["cursor"]))).toBe("codex-rpc");
+    expect(resolveNewSessionComposerEngine("cursor", "cursor", hidden)).toBe("codex-rpc");
+  });
+
+  test("picks the first visible offered engine when candidates and default are hidden", () => {
+    const hidden = new Set<"claude" | "codex-rpc" | "cursor" | "deepseek">([
+      "claude",
+      "codex-rpc",
+      "cursor",
+      "deepseek",
+    ]);
+    expect(resolveNewSessionComposerEngine("claude", "cursor", hidden)).toBe("codebuddy");
+  });
+
+  test("falls back to the default environment when no visible environment exists", () => {
+    getCachedDefaultExecutionEngine.mockImplementation(() => "cursor");
+    const allHidden = new Set<"claude" | "codex-rpc" | "cursor" | "deepseek" | "codebuddy" | "opencode" | "qoder" | "antigravity">([
+      "claude",
+      "codex-rpc",
+      "cursor",
+      "deepseek",
+      "codebuddy",
+      "opencode",
+      "qoder",
+      "antigravity",
+    ]);
+    expect(resolveNewSessionComposerEngine("claude", "claude", allHidden)).toBe("cursor");
+    expect(resolveVisibleNewSessionEngine("claude", allHidden)).toBe("cursor");
+  });
+
+  test("resolves an already chosen engine through the visibility rule", () => {
+    expect(resolveVisibleNewSessionEngine("cursor", new Set(["cursor"]))).toBe("claude");
+    expect(resolveVisibleNewSessionEngine("codex-rpc", new Set(["codex-rpc"]))).toBe("claude");
+    expect(resolveVisibleNewSessionEngine("codex-rpc", new Set(["claude"]))).toBe("codex-rpc");
   });
 });
 

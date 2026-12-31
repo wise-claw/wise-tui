@@ -79,6 +79,7 @@ import {
   resolveEngineSwitchComposerModel,
   resolveNewSessionComposerModel,
   resolveNewSessionComposerReasoning,
+  resolveVisibleNewSessionEngine,
 } from "../utils/newSessionComposerDefaults";
 import {
   loadDefaultClaudeConnectionKind,
@@ -3660,7 +3661,9 @@ export function useClaudeSessions(options?: UseClaudeSessionsOptions): UseClaude
         createdAt: 0,
         pendingPrompt: "",
       };
-      const creationEngine = opts?.initialExecutionEngine ?? resolveSessionExecutionEngine(stubSession);
+      const creationEngine =
+        opts?.initialExecutionEngine ??
+        resolveVisibleNewSessionEngine(resolveSessionExecutionEngine(stubSession));
       await Promise.all([
         opts?.initialModel?.trim() ? undefined : loadExecutionEngineModelDefaults(),
         loadExecutionEngineReasoningDefaults(),

@@ -1,5 +1,6 @@
 import type { SessionExecutionEngine } from "../constants/sessionExecutionEngine";
 import type { ProjectItem, Repository } from "../types";
+import { resolveVisibleNewSessionEngine } from "../utils/newSessionComposerDefaults";
 import { getRoleTags } from "../utils/projectRepositoryRoles";
 import { repositoryFolderBasename, repositorySessionTabDisplayName } from "../utils/repositoryType";
 
@@ -274,7 +275,9 @@ export async function dispatchAtMentionPromptToRepos(
         sessionId = await args.createSession(repo.path, repositorySessionTabDisplayName(repo), {
           skipActivate: true,
           connectionKind: connectionKindForRepository(repo),
-          ...(repo.executionEngine ? { initialExecutionEngine: repo.executionEngine } : {}),
+          ...(repo.executionEngine
+            ? { initialExecutionEngine: resolveVisibleNewSessionEngine(repo.executionEngine) }
+            : {}),
         });
         if (!executePrompt) {
           return {
