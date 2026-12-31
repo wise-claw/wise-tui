@@ -5,16 +5,23 @@ import {
   CloseOutlined,
   DeleteOutlined,
   EditOutlined,
+  FullscreenExitOutlined,
+  FullscreenOutlined,
   PictureOutlined,
   PlusOutlined,
 } from "@ant-design/icons";
 import { App, Button, Checkbox, Empty, Spin, Tag, Tooltip } from "antd";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { defaultUrlTransform, type UrlTransform } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import { useWorkspaceTodos } from "../../hooks/useWorkspaceTodos";
-import { closeWorkspaceTodosPanel } from "../../stores/workspaceTodosPanelStore";
+import {
+  closeWorkspaceTodosPanel,
+  consumeWorkspaceTodoCreateRequest,
+  useWorkspaceTodoCreateRequestEpoch,
+} from "../../stores/workspaceTodosPanelStore";
 import {
   createWorkspaceTodoItem,
   formatWorkspaceTodoDueLabel,
@@ -29,9 +36,10 @@ import { countMarkdownImages } from "../../utils/markdownImages";
 import { shouldYieldCloseShortcutToFloatingSession } from "../../utils/floatingSessionShortcut";
 import { MarkdownBody } from "../ClaudeSessions/MarkdownElements";
 import {
-  WorkspaceTodoEditModal,
+  WorkspaceTodoEditor,
   type WorkspaceTodoEditInput,
-} from "./WorkspaceTodoEditModal";
+  type WorkspaceTodoEditorDraftSnapshot,
+} from "./WorkspaceTodoEditor";
 import "./index.css";
 
 type EditState = { mode: "create" } | { mode: "edit"; item: WorkspaceTodoItem };
@@ -173,13 +181,14 @@ const TodoDetail = memo(function TodoDetail({
         </span>
         <span className="app-workspace-todos-panel__detail-actions">
           <Button
-            type="text"
+            type="default"
             size="small"
             icon={<EditOutlined />}
             aria-label="编辑待办"
-            title="编辑"
             onClick={() => onEdit(item)}
-          />
+          >
+            编辑
+          </Button>
           <Button
             type="text"
             size="small"
@@ -227,7 +236,7 @@ const TodoDetail = memo(function TodoDetail({
 
 /**
  * 右栏待办事项：备忘录式左右栏。左栏扁平列表（前置象限行动标签），右栏选中项详情。
- * 支持完成勾选、编辑、删除；象限归属在编辑弹窗中调整；正文为富文本图文。
+ * 支持完成勾选、编辑、删除；编辑时自动收起左栏并支持放大全屏（覆盖底部输入栏）；正文为富文本图文。
  */
 export function WorkspaceTodosCenterPanel() {
   const { message, modal } = App.useApp();
@@ -235,6 +244,43 @@ export function WorkspaceTodosCenterPanel() {
   const [showCompleted, setShowCompleted] = useState(false);
   const [editState, setEditState] = useState<EditState | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [sidebarOpenWhileEditing, setSidebarOpenWhileEditing] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [fullscreenHost, setFullscreenHost] = useState<HTMLElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const draftSnapshotRef = useRef<WorkspaceTodoEditorDraftSnapshot | null>(null);
+  const editorDirtyRef = useRef(false);
+  const createRequestEpoch = useWorkspaceTodoCreateRequestEpoch();
+
+  const clearDraftState = useCallback(() => {
+    draftSnapshotRef.current = null;
+    editorDirtyRef.current = false;
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    if (fullscreen) {
+      setFullscreen(false);
+      return;
+    }
+    const panelEl = panelRef.current;
+    const host = panelEl?.closest<HTMLElement>(".app-claude-chat-main") ?? null;
+    if (host && panelEl) {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && host.contains(active) && !panelEl.contains(active)) {
+        active.blur();
+      }
+    }
+    setFullscreenHost(host);
+    setFullscreen(true);
+  }, [fullscreen]);
+
+  useEffect(() => {
+    if (!consumeWorkspaceTodoCreateRequest()) return;
+    clearDraftState();
+    setSidebarOpenWhileEditing(false);
+    setSelectedId(null);
+    setEditState({ mode: "create" });
+  }, [createRequestEpoch, clearDraftState]);
 
   const handleClose = useCallback(() => {
     closeWorkspaceTodosPanel();
@@ -245,7 +291,6 @@ export function WorkspaceTodosCenterPanel() {
       const mod = event.metaKey || event.ctrlKey;
       if (!mod || event.shiftKey || event.altKey) return;
       if (event.key !== "w" && event.key !== "W" && event.code !== "KeyW") return;
-      if (editState != null) return;
       if (shouldYieldCloseShortcutToFloatingSession(event)) return;
       const target = event.target;
       if (target instanceof Element && target.closest(".app-terminal-panel")) return;
@@ -255,14 +300,19 @@ export function WorkspaceTodosCenterPanel() {
     }
     window.addEventListener("keydown", handleCloseShortcut, { capture: true });
     return () => window.removeEventListener("keydown", handleCloseShortcut, { capture: true });
-  }, [handleClose, editState]);
+  }, [handleClose]);
 
   const visibleItems = useMemo(
     () => sortWorkspaceTodoItems(items).filter((item) => showCompleted || !item.completed),
     [items, showCompleted],
   );
 
-  const selected = visibleItems.find((item) => item.id === selectedId) ?? visibleItems[0] ?? null;
+  const selected =
+    editState?.mode === "create"
+      ? null
+      : (visibleItems.find((item) => item.id === selectedId) ??
+        (editState?.mode === "edit" ? editState.item : visibleItems[0]) ??
+        null);
 
   const incompleteCount = useMemo(
     () => items.reduce((n, item) => (item.completed ? n : n + 1), 0),
@@ -319,6 +369,8 @@ export function WorkspaceTodosCenterPanel() {
               : row,
           ),
         );
+        clearDraftState();
+        setEditState(null);
         message.success("待办已更新");
         return;
       }
@@ -327,28 +379,77 @@ export function WorkspaceTodosCenterPanel() {
       created.dueAt = input.dueAt;
       setItems([...items, created]);
       setSelectedId(created.id);
+      clearDraftState();
+      setEditState(null);
       message.success("待办已新增");
     },
-    [editState, items, message, setItems],
+    [clearDraftState, editState, items, message, setItems],
   );
 
   const openCreate = useCallback(() => {
+    clearDraftState();
+    setSidebarOpenWhileEditing(false);
+    setSelectedId(null);
     setEditState({ mode: "create" });
-  }, []);
-  const openEdit = useCallback((item: WorkspaceTodoItem) => {
-    setEditState({ mode: "edit", item });
-  }, []);
-  const handleSelect = useCallback((item: WorkspaceTodoItem) => {
-    setSelectedId(item.id);
-  }, []);
+  }, [clearDraftState]);
+
+  const openEdit = useCallback(
+    (item: WorkspaceTodoItem) => {
+      clearDraftState();
+      setSidebarOpenWhileEditing(false);
+      setEditState({ mode: "edit", item });
+    },
+    [clearDraftState],
+  );
+
+  const cancelEdit = useCallback(() => {
+    clearDraftState();
+    setEditState(null);
+  }, [clearDraftState]);
+
+  const handleSelect = useCallback(
+    (item: WorkspaceTodoItem) => {
+      if (editState != null && editorDirtyRef.current) {
+        modal.confirm({
+          title: "放弃未保存的修改？",
+          content: "切换待办将丢失当前未保存的内容。",
+          okText: "放弃修改",
+          okType: "danger",
+          cancelText: "继续编辑",
+          onOk: () => {
+            clearDraftState();
+            setEditState(null);
+            setSelectedId(item.id);
+          },
+        });
+        return;
+      }
+      clearDraftState();
+      setEditState(null);
+      setSelectedId(item.id);
+    },
+    [clearDraftState, editState, modal],
+  );
 
   const isMacShortcut =
     typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform);
   const createShortcutLabel = isMacShortcut ? "⌘⇧T" : "Ctrl+Shift+T";
   const closeShortcutLabel = isMacShortcut ? "⌘W" : "Ctrl+W";
 
-  return (
-    <div className="app-file-editor-panel app-workspace-todos-panel" aria-label="待办事项">
+  const showSidebar = visibleItems.length > 0 && (editState == null || sidebarOpenWhileEditing);
+
+  const panel = (
+    <div
+      ref={panelRef}
+      className={[
+        "app-file-editor-panel",
+        "app-workspace-todos-panel",
+        fullscreen ? "app-file-editor-panel--fullscreen" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      aria-label="待办事项"
+    >
       <div className="app-file-editor-header">
         <div className="app-file-editor-tab-bar">
           <div className="app-file-editor-tabs-scroll" role="tablist" aria-label="待办事项">
@@ -387,6 +488,16 @@ export function WorkspaceTodosCenterPanel() {
                 onClick={() => openCreate()}
               />
             </Tooltip>
+            <Tooltip title={fullscreen ? "还原大小" : "放大窗口（覆盖底部输入栏）"}>
+              <Button
+                type="text"
+                size="small"
+                icon={fullscreen ? <FullscreenExitOutlined /> : <FullscreenOutlined />}
+                aria-label={fullscreen ? "还原待办窗口大小" : "放大待办窗口"}
+                aria-pressed={fullscreen}
+                onClick={toggleFullscreen}
+              />
+            </Tooltip>
             <Tooltip title={`关闭（${closeShortcutLabel}）`}>
               <Button
                 type="text"
@@ -405,7 +516,7 @@ export function WorkspaceTodosCenterPanel() {
           <div className="app-file-editor-loading">
             <Spin size="small" />
           </div>
-        ) : items.length === 0 ? (
+        ) : editState == null && items.length === 0 ? (
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
             description={`暂无待办，点击「新增待办」或按 ${createShortcutLabel} 快速记录`}
@@ -420,25 +531,53 @@ export function WorkspaceTodosCenterPanel() {
               新增待办
             </Button>
           </Empty>
-        ) : visibleItems.length === 0 ? (
+        ) : editState == null && visibleItems.length === 0 ? (
           <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="所有待办已完成" />
         ) : (
           <div className="app-workspace-todos-panel__split">
-            <aside className="app-workspace-todos-panel__sidebar" aria-label="待办列表">
-              <ul className="app-workspace-todos-panel__rows">
-                {visibleItems.map((item) => (
-                  <TodoRow
-                    key={item.id}
-                    item={item}
-                    selected={selected?.id === item.id}
-                    onSelect={handleSelect}
-                    onToggleComplete={toggleComplete}
-                  />
-                ))}
-              </ul>
-            </aside>
-            <section className="app-workspace-todos-panel__detail-pane" aria-label="待办详情">
-              {selected ? (
+            {showSidebar ? (
+              <aside className="app-workspace-todos-panel__sidebar" aria-label="待办列表">
+                <ul className="app-workspace-todos-panel__rows">
+                  {visibleItems.map((item) => (
+                    <TodoRow
+                      key={item.id}
+                      item={item}
+                      selected={selected?.id === item.id}
+                      onSelect={handleSelect}
+                      onToggleComplete={toggleComplete}
+                    />
+                  ))}
+                </ul>
+              </aside>
+            ) : null}
+            <section
+              className={[
+                "app-workspace-todos-panel__detail-pane",
+                editState != null ? "app-workspace-todos-panel__detail-pane--editing" : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              aria-label="待办详情"
+            >
+              {editState != null ? (
+                <WorkspaceTodoEditor
+                  key={editState.mode === "edit" ? `edit:${editState.item.id}` : "create"}
+                  mode={editState.mode}
+                  initialItem={editState.mode === "edit" ? editState.item : null}
+                  defaultQuadrant="schedule"
+                  onCancel={cancelEdit}
+                  onSubmit={handleSubmit}
+                  hasSidebar={visibleItems.length > 0}
+                  sidebarVisible={sidebarOpenWhileEditing}
+                  onToggleSidebar={() => setSidebarOpenWhileEditing((v) => !v)}
+                  fullscreen={fullscreen}
+                  onToggleFullscreen={toggleFullscreen}
+                  draftSnapshotRef={draftSnapshotRef}
+                  onDirtyChange={(dirty) => {
+                    editorDirtyRef.current = dirty;
+                  }}
+                />
+              ) : selected ? (
                 <TodoDetail
                   item={selected}
                   onToggleComplete={toggleComplete}
@@ -452,15 +591,8 @@ export function WorkspaceTodosCenterPanel() {
           </div>
         )}
       </div>
-
-      <WorkspaceTodoEditModal
-        open={editState != null}
-        mode={editState?.mode === "edit" ? "edit" : "create"}
-        initialItem={editState?.mode === "edit" ? editState.item : null}
-        defaultQuadrant="schedule"
-        onClose={() => setEditState(null)}
-        onSubmit={handleSubmit}
-      />
     </div>
   );
+
+  return fullscreen && fullscreenHost?.isConnected ? createPortal(panel, fullscreenHost) : panel;
 }

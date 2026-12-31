@@ -3346,7 +3346,7 @@ export default function App() {
         void wiseMascotShow().catch(() => {});
         return;
       }
-      // ⌘⇧T / Ctrl+Shift+T：弹出「新增待办」弹窗（不打开 / 不切换待办 tab），输入框内同样可用。
+      // ⌘⇧T / Ctrl+Shift+T：打开待办 tab 并进入内联「新增待办」，输入框内同样可用。
       if (
         mod &&
         e.shiftKey &&

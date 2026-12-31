@@ -6,15 +6,15 @@ import { WISE_WORKSPACE_TODOS_OPEN } from "../constants/workspaceTodosEvents";
  * 全局待办事项中栏面板开关（独立 CenterView「todos」slot）。
  * 侧栏入口与 layout 通过本 store 解耦；与需求 / 快捷操作 / 文件 / 终端并列，打开时不互斥关闭。
  * 待办为全局作用域，无需工作区/仓库上下文。
- * 「新增待办」弹窗可独立于待办 tab 打开（供全局快捷键 ⌘⇧T / Ctrl+Shift+T 使用）。
+ * 全局快捷键 ⌘⇧T / Ctrl+Shift+T 会打开待办 tab 并请求进入内联「新增待办」。
  */
 
 type TodosPanelState = {
   open: boolean;
-  createModalOpen: boolean;
-  createModalEpoch: number;
+  createRequestEpoch: number;
+  pendingCreateRequest: boolean;
   listeners: Set<() => void>;
-  createModalListeners: Set<() => void>;
+  createRequestListeners: Set<() => void>;
 };
 
 const STATE_KEY = "__wise_workspace_todos_panel_state__";
@@ -26,10 +26,10 @@ function getState(): TodosPanelState {
   if (!g[STATE_KEY]) {
     g[STATE_KEY] = {
       open: false,
-      createModalOpen: false,
-      createModalEpoch: 0,
+      createRequestEpoch: 0,
+      pendingCreateRequest: false,
       listeners: new Set(),
-      createModalListeners: new Set(),
+      createRequestListeners: new Set(),
     };
   }
   return g[STATE_KEY]!;
@@ -45,8 +45,8 @@ function emit(): void {
   }
 }
 
-function emitCreateModal(): void {
-  for (const listener of getState().createModalListeners) {
+function emitCreateRequest(): void {
+  for (const listener of getState().createRequestListeners) {
     try {
       listener();
     } catch {
@@ -101,49 +101,39 @@ export function useWorkspaceTodosPanelOpen(): boolean {
   );
 }
 
-/** 仅弹出「新增待办」弹窗，不打开 / 不切换待办 tab。供全局快捷键 ⌘⇧T / Ctrl+Shift+T 使用。 */
+/** 打开待办 tab 并请求进入内联「新增待办」。供全局快捷键 ⌘⇧T / Ctrl+Shift+T 使用。 */
 export function requestWorkspaceTodoCreate(): void {
+  openWorkspaceTodosPanel();
   const state = getState();
-  state.createModalOpen = true;
-  state.createModalEpoch += 1;
-  emitCreateModal();
+  state.pendingCreateRequest = true;
+  state.createRequestEpoch += 1;
+  emitCreateRequest();
 }
 
-export function closeWorkspaceTodoCreateModal(): void {
+/** 待办面板消费一次待处理的新增请求；返回 true 表示应进入内联新增。 */
+export function consumeWorkspaceTodoCreateRequest(): boolean {
   const state = getState();
-  if (!state.createModalOpen) return;
-  state.createModalOpen = false;
-  emitCreateModal();
+  if (!state.pendingCreateRequest) return false;
+  state.pendingCreateRequest = false;
+  return true;
 }
 
-export function getWorkspaceTodoCreateModalOpen(): boolean {
-  return getState().createModalOpen;
+export function getWorkspaceTodoCreateRequestEpoch(): number {
+  return getState().createRequestEpoch;
 }
 
-export function getWorkspaceTodoCreateModalEpoch(): number {
-  return getState().createModalEpoch;
-}
-
-export function subscribeWorkspaceTodoCreateModal(listener: () => void): () => void {
-  const { createModalListeners } = getState();
-  createModalListeners.add(listener);
+export function subscribeWorkspaceTodoCreateRequest(listener: () => void): () => void {
+  const { createRequestListeners } = getState();
+  createRequestListeners.add(listener);
   return () => {
-    createModalListeners.delete(listener);
+    createRequestListeners.delete(listener);
   };
 }
 
-export function useWorkspaceTodoCreateModalOpen(): boolean {
+export function useWorkspaceTodoCreateRequestEpoch(): number {
   return useSyncExternalStore(
-    subscribeWorkspaceTodoCreateModal,
-    getWorkspaceTodoCreateModalOpen,
-    () => false,
-  );
-}
-
-export function useWorkspaceTodoCreateModalEpoch(): number {
-  return useSyncExternalStore(
-    subscribeWorkspaceTodoCreateModal,
-    getWorkspaceTodoCreateModalEpoch,
+    subscribeWorkspaceTodoCreateRequest,
+    getWorkspaceTodoCreateRequestEpoch,
     () => 0,
   );
 }
