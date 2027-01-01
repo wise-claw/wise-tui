@@ -328,10 +328,11 @@ describe("openChatMessagePath 仓库外文件应用内只读预览", () => {
 });
 
 describe("classifyEditorFileReadError 读盘失败分类", () => {
-  test("不存在 / 非普通文件 / 过大 / 其它", () => {
+  test("不存在 / 非普通文件 / 过大 / 二进制 / 其它", () => {
     expect(classifyEditorFileReadError("文件不存在或无法访问: No such file or directory")).toBe("missing");
     expect(classifyEditorFileReadError(new Error("目标不是普通文件"))).toBe("not-regular-file");
     expect(classifyEditorFileReadError("文件超过 4MB 编辑器上限，请用系统应用打开")).toBe("too-large");
-    expect(classifyEditorFileReadError("读取文件失败: stream did not contain valid UTF-8")).toBe("other");
+    expect(classifyEditorFileReadError("读取文件失败: stream did not contain valid UTF-8")).toBe("binary");
+    expect(classifyEditorFileReadError(new Error("permission denied"))).toBe("other");
   });
 });

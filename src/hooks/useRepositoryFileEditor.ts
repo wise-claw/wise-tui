@@ -1068,6 +1068,16 @@ export function useRepositoryFileEditor({ repositoryPath, paneIndex }: UseReposi
           message.warning(`文件不存在或无法访问（可能已被删除、移动）：${relativePath}`);
         } else if (failure === "not-regular-file") {
           message.warning(`目标不是普通文件（可能是目录），无法在编辑器打开：${relativePath}`);
+        } else if (failure === "binary") {
+          const parentDir = getParentDirectoryFromRelativePath(relativePath);
+          const parentAbsPath = parentDir
+            ? joinRepositoryAbsolutePath(rootPath, parentDir)
+            : rootPath;
+          void openInFinder(parentAbsPath).then(
+            () => message.info(`当前格式暂不支持内部预览，已打开所在目录：${parentAbsPath}`),
+            (openError) =>
+              message.error(`目录打不开：${parentAbsPath}（${toUiErrorMessage(openError)}）`),
+          );
         } else {
           void openInFinder(absPath).catch(() => undefined);
           message.error(`读取文件失败：${relativePath}（${toUiErrorMessage(error)}）`);

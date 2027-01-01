@@ -103,9 +103,9 @@ export function isEditorFileTooLargeError(error: unknown): boolean {
   return msg.includes("4MB 编辑器上限") || msg.includes("超过 4MB");
 }
 
-export type EditorFileReadFailureKind = "too-large" | "missing" | "not-regular-file" | "other";
+export type EditorFileReadFailureKind = "too-large" | "missing" | "not-regular-file" | "binary" | "other";
 
-/** 编辑器读盘失败分类：供打开文件时给出区分「不存在 / 非文件 / 过大 / 其它」的提示。 */
+/** 编辑器读盘失败分类：供打开文件时给出区分「不存在 / 非文件 / 过大 / 二进制 / 其它」的提示。 */
 export function classifyEditorFileReadError(error: unknown): EditorFileReadFailureKind {
   if (isEditorFileTooLargeError(error)) return "too-large";
   let msg = "";
@@ -119,6 +119,7 @@ export function classifyEditorFileReadError(error: unknown): EditorFileReadFailu
   }
   if (/文件不存在或无法访问|No such file|not found|cannot find/i.test(msg)) return "missing";
   if (msg.includes("目标不是普通文件")) return "not-regular-file";
+  if (/valid UTF-8|invalid utf-8|二进制/i.test(msg)) return "binary";
   return "other";
 }
 
