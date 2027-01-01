@@ -95,4 +95,80 @@ describe("compact file edits", () => {
     expect(html).toContain("<wbr/>");
     expect(html).toContain("执行 1 条命令");
   });
+
+  test("strips leading cd <repo> && prefix from command detail while keeping fullDetail", () => {
+    const parts = [
+      tool(
+        "cmd1",
+        "run_command",
+        { CommandLine: "cd /Users/me/wise-tui && bun test src/foo.test.ts" },
+        "completed",
+      ),
+    ];
+    expect(latestToolActivity(parts, "/Users/me/wise-tui")).toMatchObject({
+      action: "已执行",
+      detail: "bun test src/foo.test.ts",
+      fullDetail: "cd /Users/me/wise-tui && bun test src/foo.test.ts",
+      running: false,
+    });
+    expect(
+      latestToolActivity(
+        [
+          tool(
+            "cmd2",
+            "Bash",
+            { command: 'cd "/Users/me/wise-tui/" ; bun run build' },
+            "completed",
+          ),
+        ],
+        "/Users/me/wise-tui",
+      ),
+    ).toMatchObject({
+      detail: "bun run build",
+      fullDetail: 'cd "/Users/me/wise-tui/" ; bun run build',
+    });
+    expect(
+      latestToolActivity(
+        [tool("cmd3", "Bash", { command: "cd /Users/me/wise-tui" }, "completed")],
+        "/Users/me/wise-tui",
+      ),
+    ).toMatchObject({
+      detail: "cd /Users/me/wise-tui",
+    });
+  });
+
+  test("suppresses completed redundant edit latest-activity when edit file rows are shown", () => {
+    const parts = [
+      tool(
+        "e1",
+        "Edit",
+        { file_path: "/repo/src/a.ts", old_string: "old", new_string: "new" },
+        "completed",
+      ),
+    ];
+    const html = renderToStaticMarkup(
+      <ChatRepositoryProvider repositoryPath="/repo">
+        <ToolGroupDisplay
+          parts={parts.map((part, originalIndex) => ({ part, originalIndex }))}
+        />
+      </ChatRepositoryProvider>,
+    );
+    expect(html).not.toContain("app-tool-latest-activity");
+    expect(html).toContain("app-turn-files-changed__filename");
+  });
+
+  test("renders turnTiming badge inside ToolGroupDisplay summary aside", () => {
+    const parts = [
+      tool("cmd1", "Bash", { command: "bun test" }, "completed"),
+    ];
+    const html = renderToStaticMarkup(
+      <ToolGroupDisplay
+        parts={parts.map((part, originalIndex) => ({ part, originalIndex }))}
+        turnTiming={{ startedAt: 1000, completedAt: 16000 }}
+      />,
+    );
+    expect(html).toContain("app-message-parts__tool-group-summary__aside");
+    expect(html).toContain("app-message-process__duration");
+    expect(html).toContain("用时 15秒");
+  });
 });

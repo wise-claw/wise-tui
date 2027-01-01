@@ -405,4 +405,18 @@ describe("MessagePartsDisplay 层级展示", () => {
     expect(textHost.querySelector(".app-message-turn-duration__spinner")).not.toBeNull();
     expect(textHost.querySelector(".app-message-turn-duration__text.app-status-text-shimmer")).not.toBeNull();
   });
+
+  test("单工具组 + 最终回答回合将用时嵌入工具组标题栏，不渲染悬空的独立用时行", () => {
+    const parts: MessagePart[] = [
+      makeTool("t1", "Read", { file_path: "/repo/src/a.ts" }),
+      makeTool("t2", "Bash", { command: "bun test" }),
+      { type: "text", text: "已完成检查。" },
+    ];
+    const host = renderParts(parts, false, { startedAt: 1000, completedAt: 160000 });
+    expect(host.querySelector(".app-message-turn-duration")).toBeNull();
+    const summaryAside = host.querySelector(
+      ".app-message-parts__tool-group-summary__aside .app-message-process__duration",
+    );
+    expect(summaryAside?.textContent).toBe("用时 2分39秒");
+  });
 });

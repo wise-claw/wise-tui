@@ -106,4 +106,35 @@ describe("buildToolGroupActivitySummary", () => {
     expect(summary.label).not.toContain("个工具");
     expect(summary.toolCount).toBe(3);
   });
+
+  test("deduplicates repeated edits and reads of the same file while preserving totals and toolCount", () => {
+    const summary = buildToolGroupActivitySummary(
+      [
+        tool("Edit", {
+          file_path: "/repo/src/utils/a.ts",
+          old_string: "a",
+          new_string: "a\nb",
+        }),
+        tool("Edit", {
+          file_path: "src/utils/a.ts",
+          old_string: "b",
+          new_string: "b\nc\nd",
+        }),
+        tool("Edit", {
+          file_path: "/repo/src/utils/b.ts",
+          old_string: "x\ny",
+          new_string: "x",
+        }),
+        tool("Read", { file_path: "/repo/src/utils/a.ts" }),
+        tool("Read", { file_path: "src/utils/a.ts" }),
+        tool("Read", { file_path: "/repo/src/utils/c.ts" }),
+      ],
+      "/repo",
+    );
+    expect(summary.label).toContain("编辑了 2 个文件");
+    expect(summary.label).toContain("探索了 a.ts 等 2 个文件");
+    expect(summary.addedLines).toBe(3);
+    expect(summary.removedLines).toBe(1);
+    expect(summary.toolCount).toBe(6);
+  });
 });

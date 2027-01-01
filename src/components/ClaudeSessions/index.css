@@ -11707,24 +11707,33 @@ button.app-message-part-header:disabled:hover {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
+  width: 0;
   height: 22px;
+  margin-left: -6px;
   padding: 0;
   border: 0;
   border-radius: 4px;
   background: transparent;
   color: var(--ant-color-text-tertiary);
   opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
   cursor: pointer;
   transition:
+    width var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out),
+    margin-left var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out),
     opacity var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out),
     color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out),
     background-color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out);
 }
 
 .app-turn-files-changed__row:hover .app-turn-files-changed__source-btn,
+.app-turn-files-changed__row:focus-within .app-turn-files-changed__source-btn,
 .app-turn-files-changed__source-btn:focus-visible {
+  width: 22px;
+  margin-left: 0;
   opacity: 1;
+  pointer-events: auto;
 }
 
 .app-turn-files-changed__source-btn:hover {
@@ -11805,13 +11814,36 @@ button.app-message-part-header:disabled:hover {
   height: 14px;
 }
 
-.app-turn-files-changed__filename {
+.app-turn-files-changed__file-btn {
   flex: 1 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  overflow: hidden;
+}
+
+.app-turn-files-changed__file-btn:focus-visible {
+  outline: 2px solid var(--ant-color-primary);
+  outline-offset: 1px;
+  border-radius: 3px;
+}
+
+.app-turn-files-changed__filename {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: 12.5px;
+  font-weight: 500;
   color: var(--ant-color-text);
   text-align: left;
 }
@@ -11824,17 +11856,30 @@ button.app-message-part-header:disabled:hover {
   cursor: pointer;
 }
 
-.app-turn-files-changed__filename--clickable:hover {
+.app-turn-files-changed__filename--clickable:hover,
+.app-turn-files-changed__file-btn:hover .app-turn-files-changed__filename--clickable {
   color: var(--ant-color-primary);
   text-decoration: underline;
 }
 
+.app-turn-files-changed__dir {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--ant-color-text-tertiary);
+}
+
 .app-turn-files-changed__stats {
-  flex: 0 0 64px;
+  flex: 0 0 auto;
+  min-width: 48px;
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 6px;
+  gap: 5px;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   font-weight: 500;
@@ -12875,8 +12920,8 @@ button.app-message-part-header:disabled:hover {
 /* 折叠态：弱化为无外框、无底色的轻量单行摘要，避免与上方用户卡、下方产物卡叠出多层边框 */
 .app-message-process__toggle--collapsed {
   width: 100%;
-  padding: 4px 2px;
-  border-radius: 6px;
+  padding: 5px 8px;
+  border-radius: 8px;
   border: none;
   background: transparent;
   color: var(--ant-color-text-secondary);
@@ -12884,22 +12929,23 @@ button.app-message-part-header:disabled:hover {
 }
 
 .app-message-process__toggle--collapsed:hover {
-  background: transparent;
+  background: var(--ant-color-fill-quaternary);
   color: var(--ant-color-text);
 }
 
 /* 展开态：对齐时间轴的轻量顶栏，清晰标识当前处于过程视图且可一键收起 */
 .app-message-process__toggle--expanded {
   width: 100%;
-  padding: 4px 2px;
+  padding: 5px 8px;
   margin-bottom: 6px;
   border: none;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   color: var(--ant-color-text-secondary);
 }
 
 .app-message-process__toggle--expanded:hover {
+  background: var(--ant-color-fill-quaternary);
   color: var(--ant-color-text);
 }
 
@@ -13128,29 +13174,30 @@ button.app-message-part-header:disabled:hover {
   margin-bottom: 0;
 }
 
-/* 过程内的工具组：收进克制的浅底辅助条，与上方叙述正文拉开明显主次层级 */
+/* 过程内的工具组：统一为单层卡片，内含摘要栏 / 最新活动行 / 文件变更列表 / 展开详情 */
 .app-claude-messages .app-message-process__step .app-message-parts__tool-group--compact {
   margin: 0;
-  padding: 5px 10px 6px;
-  border-radius: 7px;
-  border: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 64%, transparent);
-  background: color-mix(in srgb, var(--ant-color-fill-quaternary) 64%, var(--ant-color-bg-container));
+  padding: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--ant-color-border-secondary);
+  background: var(--wise-surface-elevated);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
   transition:
     border-color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out),
     background-color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out);
 }
 
-.app-claude-messages .app-message-process__step .app-message-parts__tool-group--compact:hover {
-  border-color: color-mix(in srgb, var(--ant-color-border) 82%, transparent);
-  background: color-mix(in srgb, var(--ant-color-fill-quaternary) 94%, var(--ant-color-bg-container));
+:root[data-wise-theme="dark"] .app-claude-messages .app-message-process__step .app-message-parts__tool-group--compact {
+  box-shadow: none;
 }
 
-.app-claude-messages .app-message-process__step--edit .app-message-parts__tool-group--compact {
-  border-color: color-mix(in srgb, var(--ant-color-success) 26%, var(--ant-color-border-secondary));
+.app-claude-messages .app-message-process__step .app-message-parts__tool-group--compact:hover {
+  border-color: color-mix(in srgb, var(--ant-color-border) 92%, transparent);
 }
 
 .app-claude-messages .app-message-process__step--error .app-message-parts__tool-group--compact {
-  border-color: color-mix(in srgb, var(--ant-color-error) 30%, var(--ant-color-border-secondary));
+  border-color: color-mix(in srgb, var(--ant-color-error) 34%, var(--ant-color-border-secondary));
 }
 
 .app-claude-messages .app-message-process__step .app-message-part--process-note + .app-message-parts__tool-group,
@@ -13159,19 +13206,26 @@ button.app-message-part-header:disabled:hover {
 }
 
 .app-claude-messages .app-message-process__step .app-message-parts__tool-group-summary {
-  min-height: 20px;
-  padding: 0;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--ant-color-text-tertiary);
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 34px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ant-color-text-secondary);
+  background: color-mix(in srgb, var(--wise-surface-recessed) 68%, var(--wise-surface-elevated));
+  transition:
+    background-color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out),
+    color var(--wise-motion-fast, 140ms) var(--wise-ease-out, ease-out);
 }
 
-.app-claude-messages .app-message-process__step .app-message-parts__tool-group-summary:hover {
-  color: var(--ant-color-text-secondary);
+.app-claude-messages .app-message-process__step .app-message-parts__tool-group-summary:hover:not(:disabled) {
+  background: var(--wise-surface-recessed);
+  color: var(--ant-color-text);
 }
 
 .app-claude-messages .app-message-process__step .app-message-parts__tool-group-summary .app-tool-group-spinner {
-  margin-top: calc((1.4em - 10px) / 2);
+  margin-top: calc((1.45em - 10px) / 2);
 }
 
 .app-claude-messages .app-message-process__step .app-message-parts__tool-group-summary__text {
@@ -13183,16 +13237,32 @@ button.app-message-part-header:disabled:hover {
   font-weight: 500;
 }
 
-.app-claude-messages .app-message-process__step .app-message-parts__tool-group-summary__chevron {
-  height: 1.4em;
+.app-message-parts__tool-group-summary__aside {
   margin-left: auto;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 1.45em;
+}
+
+.app-claude-messages .app-message-process__step .app-message-parts__tool-group-summary__chevron {
+  height: 1.45em;
+  margin-left: 0;
 }
 
 .app-claude-messages .app-message-process__step .app-tool-latest-activity {
-  padding: 2px 0 0;
+  padding: 6px 12px;
+  border-top: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 72%, transparent);
+  background: color-mix(in srgb, var(--ant-color-fill-quaternary) 38%, var(--wise-surface-elevated));
+  border-radius: 0;
   color: var(--ant-color-text-tertiary);
   font-size: 12px;
   line-height: 1.5;
+}
+
+.app-claude-messages .app-message-process__step .app-tool-latest-activity--running {
+  background: color-mix(in srgb, var(--ant-color-primary) 4%, var(--wise-surface-elevated));
 }
 
 .app-claude-messages .app-message-process__step .app-tool-latest-activity__detail {
@@ -13202,13 +13272,32 @@ button.app-message-part-header:disabled:hover {
 }
 
 .app-claude-messages .app-message-process__step .app-message-parts__tool-group-details {
-  margin: 6px 0 0;
-  padding: 6px 0 0;
-  border-top: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 55%, transparent);
+  margin: 0;
+  padding: 6px 10px 8px;
+  border-top: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 72%, transparent);
+  background: color-mix(in srgb, var(--ant-color-fill-quaternary) 26%, var(--wise-surface-elevated));
 }
 
 .app-claude-messages .app-message-process__step .app-message-parts__tool-group-edits {
-  margin: 6px 0 0;
+  margin: 0;
+  border-top: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 72%, transparent);
+}
+
+.app-message-parts__tool-group-edits .app-turn-files-changed--compact {
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.app-message-parts__tool-group-edits .app-turn-files-changed--compact .app-turn-files-changed__list {
+  padding: 4px 6px;
+}
+
+.app-message-parts__tool-group-edits .app-turn-files-changed--compact .app-turn-files-changed__row {
+  min-height: 30px;
+  padding: 4px 6px;
 }
 
 .app-claude-messages .app-message-process__body > :first-child {
@@ -13229,13 +13318,13 @@ button.app-message-part-header:disabled:hover {
 }
 
 .app-message-answer--after-expanded {
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 55%, transparent);
+  margin-top: 12px;
+  padding-top: 0;
+  border-top: none;
 }
 
 .app-message-answer--after-collapsed {
-  margin-top: 10px;
+  margin-top: 12px;
 }
 
 /* 最终回答区自身已带顶距，内部首块（含 completion-summary / long-prose）不再重复叠加 margin-top */

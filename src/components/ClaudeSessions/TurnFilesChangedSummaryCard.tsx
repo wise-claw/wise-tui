@@ -19,6 +19,27 @@ function hasRecordedLineCounts(file: TurnFileChangeEntry): boolean {
   return file.addedLineCount > 0 || file.removedLineCount > 0;
 }
 
+function formatRelativeDirectoryLabel(
+  filePath: string,
+  repositoryPath: string | null,
+): string {
+  let rel = "";
+  if (repositoryPath) {
+    rel = relativePathInRepository(repositoryPath, filePath) ?? "";
+  } else {
+    const normalized = filePath.replace(/\\/g, "/").replace(/^file:\/\//i, "").trim();
+    const isAbsolute =
+      normalized.startsWith("/") || /^[A-Za-z]:\//.test(normalized);
+    if (!isAbsolute) {
+      rel = normalized.replace(/^\.\//, "");
+    }
+  }
+  if (!rel) return "";
+  const segments = rel.replace(/\\/g, "/").split("/").filter(Boolean);
+  if (segments.length < 2) return "";
+  return segments.slice(0, -1).join("/");
+}
+
 /** 工具入参没有 +/- 时，用工作区或最近一次提交的 diff 补行数。 */
 function useRecoveredLineCounts(
   files: readonly TurnFileChangeEntry[],
@@ -174,6 +195,7 @@ export const TurnFilesChangedSummaryCard = memo(
             const removed = recorded
               ? file.removedLineCount
               : (recoveredCounts[file.filePath]?.removed ?? 0);
+            const dirLabel = formatRelativeDirectoryLabel(file.filePath, repositoryPath);
             return (
               <li key={file.filePath} className="app-turn-files-changed__row">
                 <ExplorerTreeFileIcon
@@ -182,11 +204,16 @@ export const TurnFilesChangedSummaryCard = memo(
                 />
                 <button
                   type="button"
-                  className="app-turn-files-changed__filename app-turn-files-changed__filename--clickable"
+                  className="app-turn-files-changed__file-btn"
                   title={`查看 Diff：${file.filePath}`}
                   onClick={(event) => handleOpenFileDiff(event, file)}
                 >
-                  {file.fileName}
+                  <span className="app-turn-files-changed__filename app-turn-files-changed__filename--clickable">
+                    {file.fileName}
+                  </span>
+                  {dirLabel ? (
+                    <span className="app-turn-files-changed__dir">{dirLabel}</span>
+                  ) : null}
                 </button>
                 {added > 0 || removed > 0 ? (
                   <span className="app-turn-files-changed__stats">

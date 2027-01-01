@@ -1087,8 +1087,35 @@ function toolActivityIcon(kind: string) {
   );
 }
 
-export function latestToolActivity(parts: readonly ToolUsePart[]): {
-  part: ToolUsePart; action: string; detail: string; running: boolean; kind: string;
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function stripWorkspaceCdPrefix(
+  command: string,
+  repositoryPath: string | null,
+): string {
+  const repo = repositoryPath?.trim().replace(/\\/g, "/").replace(/\/+$/, "") ?? "";
+  if (!repo) return command;
+  const normalizedRepo = escapeRegExp(repo);
+  const pattern = new RegExp(
+    `^cd\\s+(?:"${normalizedRepo}\\/?"|'${normalizedRepo}\\/?'|${normalizedRepo}\\/?)\\s*(?:&&|;)\\s*(.+)$`,
+  );
+  const match = pattern.exec(command);
+  const rest = match?.[1]?.trim();
+  return rest ? rest : command;
+}
+
+export function latestToolActivity(
+  parts: readonly ToolUsePart[],
+  repositoryPath: string | null = null,
+): {
+  part: ToolUsePart;
+  action: string;
+  detail: string;
+  fullDetail: string;
+  running: boolean;
+  kind: string;
 } | null {
   const named = parts.filter((part) => classifyToolActivity(part) !== null);
   const part = [...named].reverse().find((item) => item.status === "running" || item.status === "pending") ?? named[named.length - 1];
@@ -1106,8 +1133,9 @@ export function latestToolActivity(parts: readonly ToolUsePart[]): {
   const display = kind === "tool" && info.subtitle && info.label !== info.subtitle
     ? `${info.label} · ${info.subtitle}`
     : info.subtitle || fallback;
-  const detail = display.replace(/\s*\n\s*/g, " ").trim();
-  return { part, action, detail, running, kind };
+  const fullDetail = display.replace(/\s*\n\s*/g, " ").trim();
+  const detail = kind === "command" ? stripWorkspaceCdPrefix(fullDetail, repositoryPath) : fullDetail;
+  return { part, action, detail, fullDetail, running, kind };
 }
 
 /** Merge consecutive edit events into one row per file, retaining all line counts. */
@@ -1137,10 +1165,11 @@ type ToolGroupEntry = { part: ToolUsePart; originalIndex: number };
 
 /** 流式 tick 会重建 parts 数组；按渲染指纹比较，避免整组工具卡每 tick 重渲。 */
 function toolGroupDisplayEqual(
-  prev: Readonly<{ parts: ToolGroupEntry[]; shimmerActive?: boolean }>,
-  next: Readonly<{ parts: ToolGroupEntry[]; shimmerActive?: boolean }>,
+  prev: Readonly<{ parts: ToolGroupEntry[]; shimmerActive?: boolean; turnTiming?: ClaudeSession["turnTiming"] }>,
+  next: Readonly<{ parts: ToolGroupEntry[]; shimmerActive?: boolean; turnTiming?: ClaudeSession["turnTiming"] }>,
 ): boolean {
   if (prev.shimmerActive !== next.shimmerActive) return false;
+  if (!turnTimingEqual(prev.turnTiming, next.turnTiming)) return false;
   if (prev.parts === next.parts) return true;
   if (prev.parts.length !== next.parts.length) return false;
   for (let i = 0; i < prev.parts.length; i += 1) {
@@ -1157,14 +1186,23 @@ export const ToolGroupDisplay = memo(function ToolGroupDisplay({
   parts,
   /** 流式末段工具组：即便工具已结束，仍在摘要行播光波（承接原「思考中」提示）。 */
   shimmerActive = false,
+  /** 单工具组回合时嵌入摘要行右侧展示本轮用时，避免卡片上方悬空一行。 */
+  turnTiming,
 }: {
   parts: { part: ToolUsePart; originalIndex: number }[];
   shimmerActive?: boolean;
+  turnTiming?: ClaudeSession["turnTiming"];
 }) {
   const repositoryPath = useChatRepositoryPath();
   const toolParts = useMemo(() => parts.map(({ part }) => part), [parts]);
-  const summary = useMemo(() => buildToolGroupActivitySummary(toolParts), [toolParts]);
-  const latest = useMemo(() => latestToolActivity(toolParts), [toolParts]);
+  const summary = useMemo(
+    () => buildToolGroupActivitySummary(toolParts, repositoryPath),
+    [toolParts, repositoryPath],
+  );
+  const latest = useMemo(
+    () => latestToolActivity(toolParts, repositoryPath),
+    [toolParts, repositoryPath],
+  );
   const { editItems, otherItems } = useMemo(() => {
     const edits: { part: ToolUsePart; originalIndex: number }[] = [];
     const others: { part: ToolUsePart; originalIndex: number }[] = [];
@@ -1190,6 +1228,10 @@ export const ToolGroupDisplay = memo(function ToolGroupDisplay({
     [parts],
   );
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const showLatestActivity =
+    !detailsOpen &&
+    Boolean(latest) &&
+    !(latest && !latest.running && latest.kind === "edit" && editFiles.length > 0);
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
   const { onPointerDown, consumeHadTextSelection } = useClickAfterSelectionGuard();
   const showShimmer = summary.running || shimmerActive;
@@ -1288,18 +1330,23 @@ export const ToolGroupDisplay = memo(function ToolGroupDisplay({
             </>
           ) : null}
         </span>
-        {hasOtherDetails ? (
-          <span className="app-message-parts__tool-group-summary__chevron" aria-hidden>
-            <ChevronIcon expanded={detailsOpen} />
+        {turnTiming || hasOtherDetails ? (
+          <span className="app-message-parts__tool-group-summary__aside">
+            {turnTiming ? <TurnDurationBadge timing={turnTiming} variant="process" /> : null}
+            {hasOtherDetails ? (
+              <span className="app-message-parts__tool-group-summary__chevron" aria-hidden>
+                <ChevronIcon expanded={detailsOpen} />
+              </span>
+            ) : null}
           </span>
         ) : null}
       </button>
-      {!detailsOpen && latest ? (
+      {showLatestActivity && latest ? (
         <div
           key={latest.part.id}
           className={`app-tool-latest-activity${latest.running ? " app-tool-latest-activity--running" : ""}`}
           data-tool-kind={latest.kind}
-          title={`${latest.action} ${latest.detail}`}
+          title={`${latest.action} ${latest.fullDetail}`}
         >
           <span className="app-tool-latest-activity__status">
             {rollExit ? (
@@ -2021,9 +2068,15 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
   const processSummary = useMemo(
     () =>
       partition.processToolParts.length > 0
-        ? buildToolGroupActivitySummary(partition.processToolParts)
+        ? buildToolGroupActivitySummary(partition.processToolParts, repositoryPath)
         : null,
-    [partition.processToolParts],
+    [partition.processToolParts, repositoryPath],
+  );
+  const embedTurnTimingInSingleToolGroup = Boolean(
+    turnTiming &&
+      !canCollapseProcess &&
+      partition.processGroups.length === 1 &&
+      partition.processGroups[0]?.type === "tool_group",
   );
   const collapsedProcessEditFiles = useMemo(
     () =>
@@ -2080,6 +2133,7 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
           key={`tool-group-${groupIdx}`}
           parts={group.parts}
           shimmerActive={isPendingTail}
+          turnTiming={embedTurnTimingInSingleToolGroup && groupIdx === 0 ? turnTiming : undefined}
         />
       );
     }
@@ -2153,7 +2207,7 @@ export const MessagePartsDisplay = memo(function MessagePartsDisplay({
 
   return (
     <div className={`app-message-parts${hasProcess && partition.hasFinalAnswer ? " app-message-parts--structured" : ""}`}>
-      {!canCollapseProcess && turnTiming ? (
+      {!canCollapseProcess && !embedTurnTimingInSingleToolGroup && turnTiming ? (
         <TurnDurationBadge
           timing={turnTiming}
           variant="inline"

@@ -1,7 +1,9 @@
 import type { ToolUsePart } from "../types";
 import {
+  expandFileEditToolParts,
   extractToolFileEditPreview,
   isFileEditToolName,
+  relativePathInRepository,
 } from "./toolFileEditPreview";
 
 export type ToolActivityKind = "explore" | "edit" | "search" | "command" | "browser" | "desktop" | "tool";
@@ -21,9 +23,9 @@ export interface ToolGroupActivitySummary {
   toolCount: number;
 }
 
-function pickPathBasename(part: ToolUsePart): string {
-  const previewName = extractToolFileEditPreview(part)?.fileName;
-  if (previewName) return previewName;
+function pickActivityFilePath(part: ToolUsePart): string {
+  const previewPath = extractToolFileEditPreview(part)?.filePath;
+  if (previewPath) return previewPath;
   const input =
     part.input && typeof part.input === "object" && !Array.isArray(part.input)
       ? (part.input as Record<string, unknown>)
@@ -47,14 +49,31 @@ function pickPathBasename(part: ToolUsePart): string {
   ]) {
     const value = input[key];
     if (typeof value === "string" && value.trim()) {
-      const normalized = value.replace(/\\/g, "/").replace(/^file:\/\//i, "");
-      const base = normalized.split("/").filter(Boolean).pop();
-      return base || normalized;
+      return value.trim();
     }
   }
   const location = part.locations?.find((item) => item.path?.trim());
-  if (!location?.path) return "";
-  const normalized = location.path.replace(/\\/g, "/");
+  return location?.path?.trim() ?? "";
+}
+
+function normalizeActivityFileKey(
+  rawPath: string,
+  repositoryPath: string | null,
+): string {
+  const normalized = rawPath.replace(/\\/g, "/").replace(/^file:\/\//i, "").trim();
+  if (!normalized) return "";
+  const rel = repositoryPath
+    ? relativePathInRepository(repositoryPath, normalized) ?? normalized
+    : normalized;
+  return rel.replace(/^\.\//, "").replace(/\/+$/, "");
+}
+
+function pickPathBasename(part: ToolUsePart): string {
+  const previewName = extractToolFileEditPreview(part)?.fileName;
+  if (previewName) return previewName;
+  const raw = pickActivityFilePath(part);
+  if (!raw) return "";
+  const normalized = raw.replace(/\\/g, "/").replace(/^file:\/\//i, "");
   return normalized.split("/").filter(Boolean).pop() || normalized;
 }
 
@@ -181,9 +200,10 @@ function joinZhParts(parts: string[]): string {
  */
 export function buildToolGroupActivitySummary(
   parts: readonly ToolUsePart[],
+  repositoryPath: string | null = null,
 ): ToolGroupActivitySummary {
-  let explore = 0;
-  let edit = 0;
+  let exploreCalls = 0;
+  let editCalls = 0;
   let search = 0;
   let command = 0;
   let browser = 0;
@@ -196,6 +216,10 @@ export function buildToolGroupActivitySummary(
   let liveFocus: string | null = null;
   let firstExploreName = "";
   let firstEditName = "";
+  const editedFileKeys = new Set<string>();
+  let unnamedEditCount = 0;
+  const exploredFileKeys = new Set<string>();
+  let unnamedExploreCount = 0;
 
   for (const part of parts) {
     const isActivePart = part.status === "running" || part.status === "pending";
@@ -211,15 +235,42 @@ export function buildToolGroupActivitySummary(
 
     const basename = pickPathBasename(part);
     if (kind === "explore") {
-      explore += 1;
+      exploreCalls += 1;
       if (!firstExploreName && basename) firstExploreName = basename;
+      const rawPath = pickActivityFilePath(part);
+      const key = normalizeActivityFileKey(rawPath, repositoryPath);
+      if (key) {
+        exploredFileKeys.add(key);
+      } else {
+        unnamedExploreCount += 1;
+      }
     } else if (kind === "edit") {
-      edit += 1;
-      if (!firstEditName && basename) firstEditName = basename;
-      const preview = extractToolFileEditPreview(part);
-      if (preview) {
+      editCalls += 1;
+      const expanded = expandFileEditToolParts(part);
+      let matchedPreview = false;
+      for (const slice of expanded) {
+        const preview = extractToolFileEditPreview(slice);
+        if (!preview) continue;
+        matchedPreview = true;
         addedLines += preview.addedLineCount;
         removedLines += preview.removedLineCount;
+        if (!firstEditName && preview.fileName) firstEditName = preview.fileName;
+        const key = normalizeActivityFileKey(preview.filePath, repositoryPath);
+        if (key) {
+          editedFileKeys.add(key);
+        } else {
+          unnamedEditCount += 1;
+        }
+      }
+      if (!matchedPreview) {
+        if (!firstEditName && basename) firstEditName = basename;
+        const rawPath = pickActivityFilePath(part);
+        const key = normalizeActivityFileKey(rawPath, repositoryPath);
+        if (key) {
+          editedFileKeys.add(key);
+        } else {
+          unnamedEditCount += 1;
+        }
       }
     } else if (kind === "search") {
       search += 1;
@@ -234,26 +285,28 @@ export function buildToolGroupActivitySummary(
     }
   }
 
-  const toolCount = explore + edit + search + command + browser + desktop + tool;
+  const editFileCount = editedFileKeys.size + unnamedEditCount;
+  const exploreFileCount = exploredFileKeys.size + unnamedExploreCount;
+  const toolCount = exploreCalls + editCalls + search + command + browser + desktop + tool;
   const segments: string[] = [];
 
-  if (edit > 0) {
-    if (edit === 1 && firstEditName) {
+  if (editFileCount > 0) {
+    if (editFileCount === 1 && firstEditName) {
       segments.push(`编辑了 ${firstEditName}`);
     } else {
-      segments.push(`编辑了 ${edit} 个文件`);
+      segments.push(`编辑了 ${editFileCount} 个文件`);
     }
   }
 
-  if (explore > 0) {
+  if (exploreFileCount > 0) {
     // 对照 Codex 桌面端：即使同组里有编辑，也保留首个被探索文件名（「探索了 a.ts 等 3 个文件」），
     // 而不是退化成「探索了 3 个文件」，让读者能立刻定位到这一轮读的是什么。
-    if (explore === 1 && firstExploreName) {
+    if (exploreFileCount === 1 && firstExploreName) {
       segments.push(`探索了 ${firstExploreName}`);
-    } else if (explore > 1 && firstExploreName) {
-      segments.push(`探索了 ${firstExploreName} 等 ${explore} 个文件`);
+    } else if (exploreFileCount > 1 && firstExploreName) {
+      segments.push(`探索了 ${firstExploreName} 等 ${exploreFileCount} 个文件`);
     } else {
-      segments.push(`探索了 ${explore} 个文件`);
+      segments.push(`探索了 ${exploreFileCount} 个文件`);
     }
   }
 

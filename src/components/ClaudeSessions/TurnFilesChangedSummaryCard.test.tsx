@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { TurnFileChangeEntry } from "../../utils/turnFileChangeSummary";
 import { TurnFilesChangedSummaryCard } from "./TurnFilesChangedSummaryCard";
+import { ChatRepositoryProvider } from "./chatRepositoryContext";
 
 /** 回归测试：文件变更总结卡在文件数超过上限时默认折叠，可展开/收起。 */
 
@@ -130,5 +131,36 @@ describe("TurnFilesChangedSummaryCard 折叠展示", () => {
   test("空列表不渲染卡片", () => {
     const host = renderCard([]);
     expect(host.querySelector(".app-turn-files-changed")).toBeNull();
+  });
+
+  test("提供 repositoryPath 时展示相对目录，同时保持 filename 仅为文件名", () => {
+    act(() => {
+      root?.render(
+        <ChatRepositoryProvider repositoryPath="/repo">
+          <TurnFilesChangedSummaryCard
+            compact
+            files={[
+              {
+                filePath: "/repo/src/utils/newSessionComposerDefaults.ts",
+                fileName: "newSessionComposerDefaults.ts",
+                addedLineCount: 41,
+                removedLineCount: 5,
+              },
+              {
+                filePath: "/repo/README.md",
+                fileName: "README.md",
+                addedLineCount: 2,
+                removedLineCount: 0,
+              },
+            ]}
+          />
+        </ChatRepositoryProvider>,
+      );
+    });
+    expect(fileRows(container)).toEqual(["newSessionComposerDefaults.ts", "README.md"]);
+    const dirs = Array.from(container.querySelectorAll(".app-turn-files-changed__dir")).map(
+      (el) => el.textContent,
+    );
+    expect(dirs).toEqual(["src/utils"]);
   });
 });
