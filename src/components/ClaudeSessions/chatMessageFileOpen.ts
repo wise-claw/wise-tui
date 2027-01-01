@@ -118,6 +118,14 @@ function captureChatScrollAnchorForFileOpen(event: MouseEvent<HTMLElement>): voi
   getClaudeChatMessageScrollBridge().pauseFollowForMessageNavigation();
 }
 
+function openContainingDirectoryInFinder(absolutePath: string, messagePrefix: string): void {
+  const parentDir = splitExternalAbsoluteFilePath(absolutePath)?.rootPath ?? absolutePath;
+  void openInFinder(parentDir).then(
+    () => message.info(`${messagePrefix}：${parentDir}`),
+    (error) => message.error(`目录打不开：${parentDir}（${toUiErrorMessage(error)}）`),
+  );
+}
+
 function openExternalFileInAppOrFallback(
   absolutePath: string,
   options?: { line?: number | null; endLine?: number | null },
@@ -136,13 +144,13 @@ function openExternalFileInAppOrFallback(
     });
     return;
   }
-  void openInFinder(absolutePath).then(
-    () => message.info(`当前格式暂不支持内部预览，已用系统默认应用打开：${absolutePath}`),
-    (error) => message.error(`文件打不开：${absolutePath}（${toUiErrorMessage(error)}）`),
+  openContainingDirectoryInFinder(
+    absolutePath,
+    `当前格式暂不支持内部预览，已打开所在目录`,
   );
 }
 
-/** 会话消息内文件行（编辑卡 / 变更汇总卡）统一打开入口；支持格式在应用内打开，不支持格式回退系统默认应用。 */
+/** 会话消息内文件行（编辑卡 / 变更汇总卡）统一打开入口；支持格式在应用内打开，不支持格式打开所在目录。 */
 export function openChatMessageFileFromRow(
   event: MouseEvent<HTMLElement>,
   repositoryPath: string | null | undefined,
@@ -203,7 +211,7 @@ export function openChatMessageFileFromRow(
  * 会话消息正文/行内代码/本地链接中已验证存在的路径点击入口：
  * - 仓库内文件：打开编辑器（支持行号跳转）并在文件树定位；
  * - 仓库内目录：打开并定位到文件树目录；
- * - 仓库外 / `~/` 可预览文件：在应用内只读预览；目录或非预览二进制回退到系统默认应用。
+ * - 仓库外 / `~/` 可预览文件：在应用内只读预览；非预览二进制打开所在目录；目录打开自身。
  */
 export function openChatMessagePath(
   event: MouseEvent<HTMLElement>,
@@ -251,10 +259,12 @@ export function openChatMessagePath(
         });
         return;
       }
+      openContainingDirectoryInFinder(absolutePath, "当前格式暂不支持内部预览，已打开所在目录");
+      return;
     }
     void openInFinder(absolutePath).then(
-      () => message.info(`已用系统默认应用打开${targetLabel}：${absolutePath}`),
-      (error) => message.error(`${targetLabel}打不开：${absolutePath}（${toUiErrorMessage(error)}）`),
+      () => message.info(`已打开目录：${absolutePath}`),
+      (error) => message.error(`目录打不开：${absolutePath}（${toUiErrorMessage(error)}）`),
     );
   };
 

@@ -222,12 +222,12 @@ describe("openChatMessageFileFromRow 打开与提示", () => {
     expect(takeChatScrollFileOpenAnchor()).toEqual({ scrollTop: 120, messageId: "42" });
   });
 
-  test("仓库外不支持格式回退到系统默认应用打开并提示", async () => {
+  test("仓库外不支持格式直接打开所在目录并提示", async () => {
     openChatMessageFileFromRow(rowClickEvent(), "/repo", "/tmp/archive.dmg");
     await flush();
-    expect(openInFinderMock).toHaveBeenCalledWith("/tmp/archive.dmg");
+    expect(openInFinderMock).toHaveBeenCalledWith("/tmp");
     expect(spies[0]).toHaveBeenCalledTimes(1);
-    expect(String(spies[0].mock.calls[0]?.[0])).toContain("/tmp/archive.dmg");
+    expect(String(spies[0].mock.calls[0]?.[0])).toContain("/tmp");
   });
 
   test("仓库外支持预览的 Office 文档（xlsx/pptx）也在应用内打开", async () => {
@@ -315,11 +315,15 @@ describe("openChatMessagePath 仓库外文件应用内只读预览", () => {
     ]);
   });
 
-  test("目录或非预览二进制回退到系统 Finder 打开", async () => {
+  test("非预览二进制打开所在目录，目录打开自身", async () => {
     expect(splitExternalPreviewableAbsolutePath("/tmp/archive.dmg")).toBeNull();
     openChatMessagePath(rowClickEvent(), "/repo", "/tmp/archive.dmg");
     await flush();
-    expect(openInFinderMock).toHaveBeenCalledWith("/tmp/archive.dmg");
+    expect(openInFinderMock).toHaveBeenCalledWith("/tmp");
+    openInFinderMock.mockClear();
+    openChatMessagePath(rowClickEvent(), "/repo", "/tmp/release", { isDirectory: true });
+    await flush();
+    expect(openInFinderMock).toHaveBeenCalledWith("/tmp/release");
   });
 });
 
